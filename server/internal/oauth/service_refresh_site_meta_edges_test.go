@@ -32,8 +32,8 @@ func TestEnsureConnectionFreshRejectsProviderMismatchOffline(t *testing.T) {
 		tx.AddError(errors.New("ensure provider mismatch should not save"))
 	})
 
-	if _, err := service.EnsureAntigravityConnectionFresh(context.Background(), *connection.SiteID); err == nil || !strings.Contains(err.Error(), "does not support antigravity refresh") {
-		t.Fatalf("EnsureAntigravityConnectionFresh error = %v, want provider mismatch", err)
+	if _, err := service.EnsureClaudeCodeConnectionFresh(context.Background(), *connection.SiteID); err == nil || !strings.Contains(err.Error(), "does not support claude code refresh") {
+		t.Fatalf("EnsureClaudeCodeConnectionFresh error = %v, want provider mismatch", err)
 	}
 }
 
@@ -179,9 +179,6 @@ func TestUpdateImportedSiteMetaRebuildsOauthFieldsOffline(t *testing.T) {
 	}
 	if meta["kept"] != "yes" || meta["oauth_provider"] != codexProvider || meta["oauth_connection_id"] != connectionID.String() || meta["oauth_plan_type"] != "plus" || meta["proxy_id"] != "proxy-main" {
 		t.Fatalf("saved meta = %#v, want rebuilt oauth metadata", meta)
-	}
-	if _, ok := meta["oauth_subscription_tier"]; ok {
-		t.Fatalf("saved meta should not keep unrelated oauth fields: %#v", meta)
 	}
 }
 

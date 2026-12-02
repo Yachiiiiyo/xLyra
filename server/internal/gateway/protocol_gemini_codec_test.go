@@ -5,56 +5,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/google/uuid"
-
-	routeengine "xlyra/server/internal/router"
 )
 
-func TestAntigravityProtocolBuildsV1InternalPayload(t *testing.T) {
-	protocol := antigravityProtocolAdapter{}
-	request := gatewayRequest{
-		DownstreamPath: gatewayEndpointChatCompletions,
-		Payload: map[string]any{
-			"messages": []any{
-				map[string]any{"role": "system", "content": "Be concise."},
-				map[string]any{"role": "user", "content": "Hello"},
-			},
-			"temperature": 0.2,
-			"max_tokens":  128,
-		},
-	}
-
-	payload, err := protocol.BuildUpstreamPayload(request, routeengine.Candidate{
-		Site:  routeengine.CandidateSite{ID: uuid.MustParse("11111111-1111-1111-1111-111111111111")},
-		Model: routeengine.CandidateModel{UpstreamName: "gemini-3-pro"},
-	})
-	if err == nil {
-		t.Fatal("expected missing project error without db metadata")
-	}
-
-	protocol = antigravityProtocolAdapter{}
-	canonical, err := canonicalRequestFromOpenAIChatPayload(request.Payload, "alias")
-	if err != nil {
-		t.Fatal(err)
-	}
-	inner := encodeCanonicalRequestToAntigravityGemini(canonical, "gemini-3-pro")
-	if inner["model"] != "gemini-3-pro" {
-		t.Fatalf("model = %#v, want gemini-3-pro", inner["model"])
-	}
-	contents := inner["contents"].([]any)
-	if len(contents) != 1 {
-		t.Fatalf("contents len = %d, want 1", len(contents))
-	}
-	gen := inner["generationConfig"].(map[string]any)
-	if gen["maxOutputTokens"] != 128 {
-		t.Fatalf("maxOutputTokens = %#v, want 128", gen["maxOutputTokens"])
-	}
-
-	_ = payload
-}
-
-func TestAntigravityMapsReasoningEffortToThinkingBudget(t *testing.T) {
+func TestGoogleGeminiMapsReasoningEffortToThinkingBudget(t *testing.T) {
 	t.Parallel()
 
 	canonical, err := canonicalRequestFromOpenAIResponsesPayload(map[string]any{
@@ -65,7 +18,7 @@ func TestAntigravityMapsReasoningEffortToThinkingBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inner := encodeCanonicalRequestToAntigravityGemini(canonical, "gemini-3.8-flash-tiered")
+	inner := encodeCanonicalRequestToGoogleGeminiPayload(canonical, "gemini-3.8-flash-tiered")
 	thinking, ok := inner["generationConfig"].(map[string]any)["thinkingConfig"].(map[string]any)
 	if !ok {
 		t.Fatalf("thinkingConfig missing: %#v", inner["generationConfig"])
@@ -74,7 +27,7 @@ func TestAntigravityMapsReasoningEffortToThinkingBudget(t *testing.T) {
 		t.Fatalf("thinkingConfig = %#v, want low effort with thinkingBudget", thinking)
 	}
 	if _, ok := thinking["budgetTokens"]; ok {
-		t.Fatalf("Antigravity must not emit legacy budgetTokens: %#v", thinking)
+		t.Fatalf("Google Gemini must not emit legacy budgetTokens: %#v", thinking)
 	}
 
 	canonical, err = canonicalRequestFromOpenAIChatPayload(map[string]any{
@@ -87,7 +40,7 @@ func TestAntigravityMapsReasoningEffortToThinkingBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inner = encodeCanonicalRequestToAntigravityGemini(canonical, "gemini-3.8-flash-tiered")
+	inner = encodeCanonicalRequestToGoogleGeminiPayload(canonical, "gemini-3.8-flash-tiered")
 	thinking = inner["generationConfig"].(map[string]any)["thinkingConfig"].(map[string]any)
 	if thinking["includeThoughts"] != true || thinking["thinkingBudget"] != 2048 {
 		t.Fatalf("anthropic-style thinking map = %#v, want thinkingBudget 2048", thinking)
@@ -97,20 +50,18 @@ func TestAntigravityMapsReasoningEffortToThinkingBudget(t *testing.T) {
 	}
 }
 
-func TestAntigravityProtocolTransformsGeminiResponseToChat(t *testing.T) {
-	protocol := antigravityProtocolAdapter{}
+func TestGoogleProtocolTransformsGeminiResponseToChat(t *testing.T) {
+	protocol := &googleProtocolAdapter{}
 	body := []byte(`{
-		"response": {
-			"model": "gemini-3-pro",
-			"candidates": [{
-				"content": {"parts": [{"text": "Hello from Antigravity"}]},
-				"finishReason": "STOP"
-			}],
-			"usageMetadata": {
-				"promptTokenCount": 5,
-				"candidatesTokenCount": 7,
-				"totalTokenCount": 12
-			}
+		"model": "gemini-3-pro",
+		"candidates": [{
+			"content": {"parts": [{"text": "Hello from Gemini"}]},
+			"finishReason": "STOP"
+		}],
+		"usageMetadata": {
+			"promptTokenCount": 5,
+			"candidatesTokenCount": 7,
+			"totalTokenCount": 12
 		}
 	}`)
 
@@ -124,7 +75,7 @@ func TestAntigravityProtocolTransformsGeminiResponseToChat(t *testing.T) {
 	}
 	choices := out["choices"].([]any)
 	message := choices[0].(map[string]any)["message"].(map[string]any)
-	if message["content"] != "Hello from Antigravity" {
+	if message["content"] != "Hello from Gemini" {
 		t.Fatalf("content = %#v", message["content"])
 	}
 	if transformed.Usage.TotalTokens != 12 {
@@ -132,9 +83,9 @@ func TestAntigravityProtocolTransformsGeminiResponseToChat(t *testing.T) {
 	}
 }
 
-func TestAntigravityProtocolTransformsGeminiResponseToResponses(t *testing.T) {
-	protocol := antigravityProtocolAdapter{downstreamProtocol: canonicalProtocolOpenAIResponses}
-	body := []byte(`{"response":{"candidates":[{"content":{"parts":[{"text":"Hi"}]}}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":3,"totalTokenCount":5}}}`)
+func TestGoogleProtocolTransformsGeminiResponseToResponses(t *testing.T) {
+	protocol := &googleProtocolAdapter{downstreamProtocol: canonicalProtocolOpenAIResponses}
+	body := []byte(`{"candidates":[{"content":{"parts":[{"text":"Hi"}]}}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":3,"totalTokenCount":5}}`)
 
 	transformed, err := protocol.TransformBufferedResponse(http.StatusOK, http.Header{}, body)
 	if err != nil {
@@ -152,9 +103,9 @@ func TestAntigravityProtocolTransformsGeminiResponseToResponses(t *testing.T) {
 	}
 }
 
-func TestAntigravityProtocolTransformsGeminiResponseToMessages(t *testing.T) {
-	protocol := antigravityProtocolAdapter{downstreamProtocol: canonicalProtocolAnthropicMessages}
-	body := []byte(`{"response":{"model":"gemini-3-pro","candidates":[{"content":{"parts":[{"text":"Hi from Gemini"}]}}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":3,"totalTokenCount":5}}}`)
+func TestGoogleProtocolTransformsGeminiResponseToMessages(t *testing.T) {
+	protocol := &googleProtocolAdapter{downstreamProtocol: canonicalProtocolAnthropicMessages}
+	body := []byte(`{"model":"gemini-3-pro","candidates":[{"content":{"parts":[{"text":"Hi from Gemini"}]}}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":3,"totalTokenCount":5}}`)
 
 	transformed, err := protocol.TransformBufferedResponse(http.StatusOK, http.Header{}, body)
 	if err != nil {
@@ -176,29 +127,7 @@ func TestAntigravityProtocolTransformsGeminiResponseToMessages(t *testing.T) {
 	}
 }
 
-func TestAntigravityProtocolConvertsTextualAnthropicToolUseToMessagesToolUse(t *testing.T) {
-	protocol := antigravityProtocolAdapter{downstreamProtocol: canonicalProtocolAnthropicMessages}
-	body := []byte(`{"response":{"model":"gemini-3-pro","candidates":[{"content":{"parts":[{"text":"[{\"id\":\"call_123\",\"type\":\"tool_use\",\"name\":\"TaskCreate\",\"input\":{\"subject\":\"分析许言回归状态\"}}]"}]}}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":3,"totalTokenCount":5}}}`)
-
-	transformed, err := protocol.TransformBufferedResponse(http.StatusOK, http.Header{}, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out map[string]any
-	if err := json.Unmarshal(transformed.Body, &out); err != nil {
-		t.Fatal(err)
-	}
-	if out["stop_reason"] != "tool_use" {
-		t.Fatalf("stop_reason = %#v, want tool_use; body=%s", out["stop_reason"], string(transformed.Body))
-	}
-	content := out["content"].([]any)
-	first := content[0].(map[string]any)
-	if first["type"] != "tool_use" || first["name"] != "TaskCreate" || first["id"] != "call_123" {
-		t.Fatalf("unexpected tool_use block: %#v", first)
-	}
-}
-
-func TestAntigravityAnthropicToolResultPreservesToolUseID(t *testing.T) {
+func TestGoogleGeminiAnthropicToolResultPreservesToolUseID(t *testing.T) {
 	canonical, err := canonicalRequestFromAnthropicMessagesPayload(map[string]any{
 		"model":      "claude-opus-4-6",
 		"max_tokens": 128,
@@ -215,7 +144,7 @@ func TestAntigravityAnthropicToolResultPreservesToolUseID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	payload := encodeCanonicalRequestToAntigravityGemini(canonical, "claude-opus-4-6-thinking")
+	payload := encodeCanonicalRequestToGoogleGeminiPayload(canonical, "gemini-2.5-pro")
 	contents := payload["contents"].([]any)
 	if len(contents) != 2 {
 		t.Fatalf("contents len = %d, want 2: %#v", len(contents), contents)
@@ -240,10 +169,10 @@ func TestAntigravityAnthropicToolResultPreservesToolUseID(t *testing.T) {
 	}
 }
 
-func TestProxyCanonicalStreamAntigravityFunctionCallPreservesThoughtSignatureToMessages(t *testing.T) {
+func TestProxyCanonicalStreamGoogleGeminiFunctionCallPreservesThoughtSignatureToMessages(t *testing.T) {
 	rec, capture, started, err := proxyCanonicalStreamTest(t,
-		"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"id\":\"ag_call\",\"name\":\"Bash\",\"args\":{\"command\":\"pwd\"}},\"thoughtSignature\":\"sig_agent\"}]}}]}}\n\n",
-		canonicalProtocolAntigravity, canonicalProtocolAnthropicMessages, canonicalStreamOptions{})
+		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"id\":\"gem_call\",\"name\":\"Bash\",\"args\":{\"command\":\"pwd\"}},\"thoughtSignature\":\"sig_agent\"}]}}]}\n\n",
+		canonicalProtocolGoogleGemini, canonicalProtocolAnthropicMessages, canonicalStreamOptions{})
 	if err != nil {
 		t.Fatalf("proxyCanonicalStream returned error: %v", err)
 	}
@@ -251,19 +180,19 @@ func TestProxyCanonicalStreamAntigravityFunctionCallPreservesThoughtSignatureToM
 		t.Fatalf("expected completed stream, started=%v capture=%+v", started, capture)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{`"type":"tool_use"`, `"id":"ag_call"`, `"name":"Bash"`, `"thought_signature":"sig_agent"`} {
+	for _, want := range []string{`"type":"tool_use"`, `"id":"gem_call"`, `"name":"Bash"`, `"thought_signature":"sig_agent"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected %q in stream, got %q", want, body)
 		}
 	}
 }
 
-func TestAntigravityUnpairedToolResultDegradesToText(t *testing.T) {
-	payload := encodeCanonicalRequestToAntigravityGemini(canonicalRequest{
+func TestGoogleGeminiUnpairedToolResultDegradesToText(t *testing.T) {
+	payload := encodeCanonicalRequestToGoogleGeminiPayload(canonicalRequest{
 		Messages: []canonicalMessage{
 			{Type: "function_call_output", Role: "user", ToolCallID: "toolu_missing", Output: "late result"},
 		},
-	}, "claude-opus-4-6-thinking")
+	}, "gemini-2.5-pro")
 
 	contents := payload["contents"].([]any)
 	if len(contents) != 1 {
@@ -279,8 +208,8 @@ func TestAntigravityUnpairedToolResultDegradesToText(t *testing.T) {
 	}
 }
 
-func TestAntigravityMissingThoughtSignatureToolCallDegradesToText(t *testing.T) {
-	payload := encodeCanonicalRequestToAntigravityGemini(canonicalRequest{
+func TestGoogleGeminiMissingThoughtSignatureToolCallDegradesToText(t *testing.T) {
+	payload := encodeCanonicalRequestToGoogleGeminiPayload(canonicalRequest{
 		Messages: []canonicalMessage{
 			{Type: "message", Role: "assistant", ToolCalls: []canonicalToolCall{
 				{ID: "call_signed", Name: "Bash", Arguments: `{"command":"pwd"}`, Metadata: map[string]any{"thought_signature": "sig_ok"}},
@@ -289,7 +218,7 @@ func TestAntigravityMissingThoughtSignatureToolCallDegradesToText(t *testing.T) 
 			{Type: "function_call_output", ToolCallID: "call_signed", Output: "ok"},
 			{Type: "function_call_output", ToolCallID: "call_missing", Output: "edited"},
 		},
-	}, "gemini-pro-agent")
+	}, "gemini-2.5-pro")
 
 	contents := payload["contents"].([]any)
 	modelParts := contents[0].(map[string]any)["parts"].([]any)
@@ -316,25 +245,7 @@ func TestAntigravityMissingThoughtSignatureToolCallDegradesToText(t *testing.T) 
 	}
 }
 
-func TestProxyCanonicalStreamAntigravityTextualToolUseToMessages(t *testing.T) {
-	rec, capture, started, err := proxyCanonicalStreamTest(t,
-		"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"[{\\\"id\\\":\\\"call_123\\\",\\\"type\\\":\\\"tool_use\\\",\\\"name\\\":\\\"TaskCreate\\\",\\\"input\\\":{\\\"subject\\\":\\\"x\\\"}}]\"}]}}]}}\n\n",
-		canonicalProtocolAntigravity, canonicalProtocolAnthropicMessages, canonicalStreamOptions{})
-	if err != nil {
-		t.Fatalf("proxyCanonicalStream returned error: %v", err)
-	}
-	if !started || !capture.streamCompleted {
-		t.Fatalf("expected completed stream, started=%v capture=%+v", started, capture)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{`"type":"tool_use"`, `"id":"call_123"`, `"name":"TaskCreate"`, `"partial_json":"{\"subject\":\"x\"}"`, `"stop_reason":"tool_use"`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected %q in stream, got %q", want, body)
-		}
-	}
-}
-
-func TestAntigravitySanitizesClaudeCodeToolSchemas(t *testing.T) {
+func TestGoogleGeminiSanitizesClaudeCodeToolSchemas(t *testing.T) {
 	canonical, err := canonicalRequestFromAnthropicMessagesPayload(map[string]any{
 		"model":      "gemini-alias",
 		"max_tokens": 128,
@@ -368,7 +279,7 @@ func TestAntigravitySanitizesClaudeCodeToolSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	payload := encodeCanonicalRequestToAntigravityGemini(canonical, "gemini-3-pro")
+	payload := encodeCanonicalRequestToGoogleGeminiPayload(canonical, "gemini-3-pro")
 	tools := payload["tools"].([]any)
 	declarations := tools[0].(map[string]any)["functionDeclarations"].([]any)
 	params := declarations[0].(map[string]any)["parameters"].(map[string]any)
@@ -385,58 +296,29 @@ func TestAntigravitySanitizesClaudeCodeToolSchemas(t *testing.T) {
 	}
 }
 
-func TestAntigravityImagePayloadBuildsV1InternalImageRequest(t *testing.T) {
-	canonical := canonicalRequestFromOpenAIImagesPayload(map[string]any{
-		"prompt":          "A tiny robot",
-		"size":            "1280x720",
-		"quality":         "hd",
-		"image_size":      "2K",
-		"style":           "natural",
-		"response_format": "b64_json",
-	}, "gpt-image-2")
-	payload := antigravityCanonicalImagePayload(canonical, "gemini-3-pro-image-4k", "project-123")
-
-	if payload["requestType"] != "image_gen" {
-		t.Fatalf("requestType = %#v, want image_gen", payload["requestType"])
-	}
-	if payload["model"] != "gemini-3-pro-image" {
-		t.Fatalf("model = %#v, want gemini-3-pro-image", payload["model"])
-	}
-	request := payload["request"].(map[string]any)
-	config := request["generationConfig"].(map[string]any)
-	imageConfig := config["imageConfig"].(map[string]any)
-	if imageConfig["aspectRatio"] != "16:9" {
-		t.Fatalf("aspectRatio = %#v, want 16:9", imageConfig["aspectRatio"])
-	}
-	if imageConfig["imageSize"] != "2K" {
-		t.Fatalf("imageSize = %#v, want 2K", imageConfig["imageSize"])
-	}
-	if len(request["safetySettings"].([]any)) == 0 {
-		t.Fatal("expected safetySettings")
-	}
-}
-
-func TestAntigravityProtocolTransformsImageResponse(t *testing.T) {
-	protocol := antigravityProtocolAdapter{downstreamImages: true, imageResponseFormat: "url"}
+func TestGoogleGeminiTransformsImageResponseToOpenAIURL(t *testing.T) {
 	body := []byte(`{
-		"response": {
-			"candidates": [{
-				"content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": "ZmFrZQ=="}}]}
-			}],
-			"usageMetadata": {
-				"promptTokenCount": 11,
-				"candidatesTokenCount": 22,
-				"totalTokenCount": 33
-			}
+		"candidates": [{
+			"content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": "ZmFrZQ=="}}]}
+		}],
+		"usageMetadata": {
+			"promptTokenCount": 11,
+			"candidatesTokenCount": 22,
+			"totalTokenCount": 33
 		}
 	}`)
 
-	transformed, err := protocol.TransformBufferedResponse(http.StatusOK, http.Header{"Content-Type": []string{"application/json"}}, body)
+	converted, usage, err := convertResponseBetweenProtocols(
+		canonicalProtocolGoogleGemini,
+		canonicalProtocolOpenAIImages,
+		body,
+		responseConversionOptions{ImageResponseFormat: "url"},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out map[string]any
-	if err := json.Unmarshal(transformed.Body, &out); err != nil {
+	if err := json.Unmarshal(converted, &out); err != nil {
 		t.Fatal(err)
 	}
 	items := out["data"].([]any)
@@ -444,16 +326,16 @@ func TestAntigravityProtocolTransformsImageResponse(t *testing.T) {
 	if first["url"] != "data:image/png;base64,ZmFrZQ==" {
 		t.Fatalf("url = %#v", first["url"])
 	}
-	if transformed.Usage.ImageCount != 1 {
-		t.Fatalf("image count = %d, want 1", transformed.Usage.ImageCount)
+	if usage.ImageCount != 1 {
+		t.Fatalf("image count = %d, want 1", usage.ImageCount)
 	}
-	if transformed.Usage.TotalTokens != 33 {
-		t.Fatalf("usage total = %d, want 33", transformed.Usage.TotalTokens)
+	if usage.TotalTokens != 33 {
+		t.Fatalf("usage total = %d, want 33", usage.TotalTokens)
 	}
 }
 
-func TestEncodeCanonicalRequestToAntigravityGeminiIncludesFile(t *testing.T) {
-	payload := encodeCanonicalRequestToAntigravityGemini(canonicalRequest{
+func TestEncodeCanonicalRequestToGoogleGeminiIncludesFile(t *testing.T) {
+	payload := encodeCanonicalRequestToGoogleGeminiPayload(canonicalRequest{
 		Messages: []canonicalMessage{{
 			Role: "user",
 			Content: []canonicalContentPart{
@@ -473,5 +355,43 @@ func TestEncodeCanonicalRequestToAntigravityGeminiIncludesFile(t *testing.T) {
 	}
 	if inlineData["data"] != "ZmFrZQ==" {
 		t.Fatalf("data = %#v, want ZmFrZQ==", inlineData["data"])
+	}
+}
+
+func TestGoogleGeminiFinishReasonAndScalarHelpers(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		raw  string
+		want string
+	}{
+		{raw: "MAX_TOKENS", want: "length"},
+		{raw: "SAFETY", want: "content_filter"},
+		{raw: "TOOL_CODE", want: "tool_calls"},
+		{raw: "OTHER", want: "stop"},
+	} {
+		body := map[string]any{"candidates": []any{map[string]any{"finishReason": tt.raw}}}
+		if got := googleGeminiFinishReason(body); got != tt.want {
+			t.Fatalf("finish reason %q = %q, want %q", tt.raw, got, tt.want)
+		}
+	}
+
+	body := []byte(`{"error":{"message":"upstream failed"}}`)
+	transformed, err := (&googleProtocolAdapter{}).TransformBufferedResponse(http.StatusBadGateway, http.Header{"Content-Type": []string{"application/json; charset=utf-8"}}, body)
+	if err != nil {
+		t.Fatalf("TransformBufferedResponse error pass-through returned error: %v", err)
+	}
+	if transformed.StatusCode != http.StatusBadGateway || transformed.ContentType != "application/json; charset=utf-8" || string(transformed.Body) != string(body) {
+		t.Fatalf("unexpected pass-through response: %#v", transformed)
+	}
+
+	if got := firstNonEmptyGatewayString(" ", "\tvalue\t", "later"); got != "value" {
+		t.Fatalf("firstNonEmptyGatewayString = %q, want value", got)
+	}
+	if got := intFromAnyGateway(int64(9)); got != 9 {
+		t.Fatalf("intFromAnyGateway(int64) = %d, want 9", got)
+	}
+	if got := intFromAnyGateway("9"); got != 0 {
+		t.Fatalf("intFromAnyGateway(string) = %d, want 0", got)
 	}
 }

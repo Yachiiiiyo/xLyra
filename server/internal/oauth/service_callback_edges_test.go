@@ -110,34 +110,19 @@ func TestHandleOAuthCallbacksRejectNonPendingMismatchedOrExpiredSessionsOffline(
 			want: "oauth session is no longer pending",
 		},
 		{
-			name: "antigravity provider mismatch",
+			name: "codex provider mismatch",
 			session: store.OAuthSession{
 				ID:        uuid.New(),
-				Provider:  codexProvider,
+				Provider:  claudeCodeProvider,
 				State:     "provider-mismatch-state",
 				Status:    "pending",
 				ExpiresAt: time.Now().Add(time.Hour),
 			},
 			call: func(service *Service) error {
-				_, _, _, err := service.HandleAntigravityCallback(context.Background(), "provider-mismatch-state", "code")
+				_, _, _, err := service.HandleCodexCallback(context.Background(), "provider-mismatch-state", "code")
 				return err
 			},
 			want: "oauth session provider mismatch",
-		},
-		{
-			name: "antigravity expired session",
-			session: store.OAuthSession{
-				ID:        uuid.New(),
-				Provider:  antigravityProvider,
-				State:     "expired-session-state",
-				Status:    "pending",
-				ExpiresAt: time.Now().Add(-time.Minute),
-			},
-			call: func(service *Service) error {
-				_, _, _, err := service.HandleAntigravityCallback(context.Background(), "expired-session-state", "code")
-				return err
-			},
-			want: "oauth session has expired",
 		},
 	}
 

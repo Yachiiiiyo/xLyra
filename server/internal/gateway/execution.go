@@ -438,9 +438,6 @@ credentialLoop:
 			if isCodexSite(candidate.Site.SiteType) {
 				applyCodexGatewayHeaders(req, accountID, upstreamStream)
 			}
-			if isAntigravitySite(candidate.Site.SiteType) {
-				applyAntigravityGatewayHeaders(req)
-			}
 			if isGoogleSite(candidate.Site.SiteType) {
 				applyGoogleGatewayHeaders(req, upstreamKey)
 			}

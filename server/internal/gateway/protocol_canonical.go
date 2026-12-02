@@ -20,7 +20,6 @@ const (
 	canonicalProtocolOpenAIEmbeddings  canonicalProtocol = "openai_embeddings"
 	canonicalProtocolOpenAIAudioSpeech canonicalProtocol = "openai_audio_speech"
 	canonicalProtocolCodexResponses    canonicalProtocol = "codex_responses"
-	canonicalProtocolAntigravity       canonicalProtocol = "antigravity_gemini"
 	canonicalProtocolGoogleGemini      canonicalProtocol = "google_gemini"
 	canonicalProtocolAnthropicMessages canonicalProtocol = "anthropic_messages"
 	canonicalProtocolGrok              canonicalProtocol = "grok"
@@ -240,14 +239,6 @@ func buildProtocolSpecs() map[canonicalProtocol]protocolSpec {
 				return encodeCanonicalResponseAsResponses(response, options)
 			},
 		},
-		canonicalProtocolAntigravity: {
-			Name: canonicalProtocolAntigravity,
-			Path: "/v1internal:generateContent",
-			EncodeRequest: func(request canonicalRequest, candidate routeengine.Candidate) (map[string]any, error) {
-				return encodeCanonicalRequestToAntigravityGemini(request, candidate.Model.UpstreamName), nil
-			},
-			DecodeResponse: decodeCanonicalResponseFromAntigravityBody,
-		},
 		canonicalProtocolGoogleGemini: {
 			Name:         canonicalProtocolGoogleGemini,
 			EndpointType: upstreamEndpointTypeGoogleGemini,
@@ -256,7 +247,7 @@ func buildProtocolSpecs() map[canonicalProtocol]protocolSpec {
 				return canonicalRequestFromGoogleGeminiPayload(payload, requestedModel, boolFromMap(payload, "stream"))
 			},
 			EncodeRequest:  encodeCanonicalRequestToGoogleGemini,
-			DecodeResponse: decodeCanonicalResponseFromAntigravityBody,
+			DecodeResponse: decodeCanonicalResponseFromGoogleGeminiBody,
 			EncodeResponse: encodeCanonicalResponseAsGoogleGemini,
 		},
 	}
@@ -1583,22 +1574,22 @@ func decodeCanonicalResponseFromResponsesBody(body []byte) (canonicalResponse, e
 	return canonicalResponseFromResponsesResponse(response), nil
 }
 
-func decodeCanonicalResponseFromAntigravityBody(body []byte) (canonicalResponse, error) {
-	gemini, err := antigravityUnwrapGeminiBody(body)
+func decodeCanonicalResponseFromGoogleGeminiBody(body []byte) (canonicalResponse, error) {
+	gemini, err := parseGoogleGeminiResponseBody(body)
 	if err != nil {
 		return canonicalResponse{}, err
 	}
-	if images := canonicalImageOutputFromAntigravityGemini(gemini); len(images) > 0 {
+	if images := canonicalImageOutputFromGoogleGemini(gemini); len(images) > 0 {
 		response := canonicalResponse{
 			ID:        "resp_" + uuid.NewString(),
-			Model:     stringFromMapAny(gemini, "model"),
+			Model:     firstNonEmptyGatewayString(stringFromMapAny(gemini, "modelVersion"), stringFromMapAny(gemini, "model")),
 			CreatedAt: time.Now().Unix(),
-			Usage:     antigravityUsage(gemini),
+			Usage:     googleGeminiUsage(gemini),
 			Output:    images,
 		}
 		return response, nil
 	}
-	return canonicalResponseFromAntigravityGemini(gemini), nil
+	return canonicalResponseFromGoogleGemini(gemini), nil
 }
 
 func canonicalResponseFromResponsesResponse(response responsesResponse) canonicalResponse {
@@ -1934,9 +1925,9 @@ func encodeCanonicalResponseAsImagesWithFormat(response canonicalResponse, respo
 	return encoded, parseOpenAIImagesUsage(encoded), nil
 }
 
-func canonicalImageOutputFromAntigravityGemini(gemini map[string]any) []canonicalOutputItem {
+func canonicalImageOutputFromGoogleGemini(gemini map[string]any) []canonicalOutputItem {
 	output := make([]canonicalOutputItem, 0)
-	for _, image := range antigravityGeminiImages(gemini) {
+	for _, image := range googleGeminiImages(gemini) {
 		data := strings.TrimSpace(stringFromMapAny(image, "data"))
 		if data == "" {
 			continue

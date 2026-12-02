@@ -54,9 +54,6 @@ func (r openAIProtocolResolver) Resolve(ctx context.Context, request gatewayRequ
 		if isCodexSite(candidate.Site.SiteType) {
 			return newCodexProtocolAdapter(request), nil
 		}
-		if isAntigravitySite(candidate.Site.SiteType) {
-			return newAntigravityProtocolAdapter(request, r.db), nil
-		}
 		if isGoogleSite(candidate.Site.SiteType) {
 			return newGoogleProtocolAdapter(request), nil
 		}
@@ -73,9 +70,6 @@ func (r openAIProtocolResolver) Resolve(ctx context.Context, request gatewayRequ
 
 	if isCodexSite(candidate.Site.SiteType) {
 		return newCodexProtocolAdapter(request), nil
-	}
-	if isAntigravitySite(candidate.Site.SiteType) {
-		return newAntigravityProtocolAdapter(request, r.db), nil
 	}
 	if isGoogleSite(candidate.Site.SiteType) {
 		return newGoogleProtocolAdapter(request), nil

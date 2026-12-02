@@ -206,34 +206,6 @@ func TestGatewayOpenAIResponsesBuildPayloadCanonicalAndConvertedBranches(t *test
 	}
 }
 
-func TestGatewayAntigravityProtocolNamesPathsAndMissingProject(t *testing.T) {
-	t.Parallel()
-
-	if got := (antigravityProtocolAdapter{stream: true}).ProtocolName(); got != "antigravity_stream_generate_content" {
-		t.Fatalf("stream protocol name = %q", got)
-	}
-	if got := (antigravityProtocolAdapter{downstreamImages: true}).ProtocolName(); got != "antigravity_image_generate_content" {
-		t.Fatalf("image protocol name = %q", got)
-	}
-	if got := (antigravityProtocolAdapter{stream: true}).UpstreamPath("https://example.test/v1internal"); got != "https://example.test/v1internal:streamGenerateContent?alt=sse" {
-		t.Fatalf("stream v1internal path = %q", got)
-	}
-	if got := (antigravityProtocolAdapter{}).UpstreamPath(" https://example.test/root/ "); got != "https://example.test/root/v1internal:generateContent" {
-		t.Fatalf("buffered path = %q", got)
-	}
-
-	_, err := (antigravityProtocolAdapter{downstreamImages: true}).BuildUpstreamPayload(gatewayRequest{
-		DownstreamPath: gatewayEndpointImagesGenerations,
-		Payload:        map[string]any{"model": "alias", "prompt": "draw"},
-	}, routeengine.Candidate{
-		Site:  routeengine.CandidateSite{ID: uuid.New()},
-		Model: routeengine.CandidateModel{UpstreamName: "gemini-3-pro-image"},
-	})
-	if err == nil {
-		t.Fatal("expected missing antigravity project_id error for image payload without OAuth metadata")
-	}
-}
-
 func TestGatewayRateLimitAcquireAndSettleNilBackends(t *testing.T) {
 	t.Parallel()
 

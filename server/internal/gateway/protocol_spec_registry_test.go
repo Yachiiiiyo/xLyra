@@ -20,7 +20,7 @@ func TestProtocolSpecRegistryLoadsCurrentFamilies(t *testing.T) {
 		"openai_responses",
 		"codex_responses",
 		"anthropic_messages",
-		"antigravity_gemini",
+		"google_gemini",
 		"openai_images",
 		"openai_embeddings",
 	} {
@@ -915,5 +915,15 @@ func TestMoonshotMessagesEndpointSelection(t *testing.T) {
 				t.Fatalf("endpoint = %q, want %q", got, tc.wantPath)
 			}
 		})
+	}
+}
+
+func TestInferCanonicalProtocolRecognizesGoogleGenerateContent(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"google_gemini", "google_generate_content", "google_stream_generate_content"} {
+		if got := inferCanonicalProtocol(name); got != canonicalProtocolGoogleGemini {
+			t.Fatalf("inferCanonicalProtocol(%q) = %q, want %q", name, got, canonicalProtocolGoogleGemini)
+		}
 	}
 }

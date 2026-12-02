@@ -249,14 +249,6 @@ func TestOpenAIResolverPureProtocolBranches(t *testing.T) {
 			},
 		},
 		{
-			name:     "antigravity image endpoint",
-			request:  gatewayRequest{DownstreamPath: gatewayEndpointImagesGenerations, Payload: map[string]any{"model": "gemini-image", "prompt": "draw"}},
-			wantName: "antigravity_image_generate_content",
-			candidate: routeengine.Candidate{
-				Site: routeengine.CandidateSite{SiteType: "antigravity"},
-			},
-		},
-		{
 			name:     "codex chat endpoint",
 			request:  gatewayRequest{DownstreamPath: gatewayEndpointChatCompletions, Payload: map[string]any{"model": "gpt-5-codex", "messages": []any{}}},
 			wantName: "codex_responses",

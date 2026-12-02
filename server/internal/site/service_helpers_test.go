@@ -116,7 +116,7 @@ func TestSiteTypeAndCredentialTypeHelpersNormalizeDefaults(t *testing.T) {
 		{siteType: "newapi", want: "system_token"},
 		{siteType: "xlyra", want: "xlyra"},
 		{siteType: "codex", want: "oauth"},
-		{siteType: " antigravity ", want: "oauth"},
+		{siteType: " claude_code ", want: "oauth"},
 		{siteType: "openai", want: "api_key"},
 	} {
 		if got := CredentialTypeForSiteType(tc.siteType); got != tc.want {
@@ -135,7 +135,7 @@ func TestSiteTypeAndCredentialTypeHelpersNormalizeDefaults(t *testing.T) {
 			t.Fatalf("site type %q should support multiple api keys", siteType)
 		}
 	}
-	for _, siteType := range []string{"newapi", "xlyra", "codex", "antigravity", "claude_code", "grok"} {
+	for _, siteType := range []string{"newapi", "xlyra", "codex", "claude_code", "grok"} {
 		if SupportsMultipleAPIKeys(siteType) {
 			t.Fatalf("site type %q should not support multiple api keys", siteType)
 		}
@@ -632,7 +632,7 @@ func TestCapabilityProviderForSiteMapsSupportedAdapters(t *testing.T) {
 		{siteType: "zhipu", want: "zhipuai"},
 		{siteType: "glm_code", want: "zhipuai"},
 		{siteType: "codex", want: "openai"},
-		{siteType: "antigravity", want: "google"},
+		{siteType: "claude_code", want: "anthropic"},
 		{siteType: "anthropic", want: "anthropic"},
 		{siteType: " unknown ", want: ""},
 	} {

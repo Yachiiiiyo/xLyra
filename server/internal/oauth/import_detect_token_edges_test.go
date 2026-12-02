@@ -105,26 +105,23 @@ func TestMergeIDTokenMetadataPreservesExistingValuesWhenClaimsAreUnusable(t *tes
 func TestImportTokenHelpersTrimCPAFieldsAndResolveProviderDefaults(t *testing.T) {
 	t.Parallel()
 
-	antigravity := CPAExport{
-		Type:      "google",
+	account := CPAExport{
+		Type:      "codex",
+		AccountID: " acct-123 ",
 		Email:     " agent@example.com ",
-		ProjectID: " project-123 ",
 	}
-	if got := cpaAccountID(antigravityProvider, antigravity); got != "agent@example.com" {
-		t.Fatalf("antigravity fallback account id = %q, want trimmed email", got)
+	if got := cpaAccountID(codexProvider, account); got != "acct-123" {
+		t.Fatalf("codex account id = %q, want trimmed account_id", got)
 	}
 
-	profile := cpaRawProfile(antigravity)
-	if profile["email"] != "agent@example.com" || profile["project_id"] != "project-123" {
-		t.Fatalf("CPA raw profile = %#v, want trimmed email and project_id", profile)
+	profile := cpaRawProfile(account)
+	if profile["email"] != "agent@example.com" {
+		t.Fatalf("CPA raw profile = %#v, want trimmed email", profile)
 	}
 	if got := cpaRawProfile(CPAExport{}); got != nil {
 		t.Fatalf("empty CPA raw profile = %#v, want nil", got)
 	}
 
-	if got := oauthImportedDefaultBaseURL(" ANTIGRAVITY "); got != "https://daily-cloudcode-pa.sandbox.googleapis.com" {
-		t.Fatalf("antigravity default base URL = %q", got)
-	}
 	if got := oauthImportedDefaultBaseURL("openai"); got != codexDefaultBackendBaseURL {
 		t.Fatalf("codex default base URL = %q, want %q", got, codexDefaultBackendBaseURL)
 	}

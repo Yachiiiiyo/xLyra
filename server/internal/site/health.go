@@ -373,7 +373,7 @@ func (s *Service) runSiteHealthCheck(ctx context.Context, item store.Site) siteH
 	}
 
 	validator, ok := adapter.AsCredentialValidator(module)
-	if normalizeSiteType(item.SiteType) == "codex" || normalizeSiteType(item.SiteType) == "antigravity" || normalizeSiteType(item.SiteType) == "claude_code" {
+	if normalizeSiteType(item.SiteType) == "codex" || normalizeSiteType(item.SiteType) == "claude_code" {
 		systemValidator, ok := adapter.AsSystemCredentialValidator(module)
 		if !ok {
 			check.latency = time.Since(start)

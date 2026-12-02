@@ -2,12 +2,10 @@ package oauth
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -157,38 +155,6 @@ func TestHTTPClientForConnectionNilGuardsReturnConfiguredClient(t *testing.T) {
 				t.Fatalf("httpClientForConnection client = %p, want configured client %p", client, configuredClient)
 			}
 		})
-	}
-}
-
-func TestRefreshAntigravityConnectionUsesAccessTokenOnlyMetadataWithoutStoreAccess(t *testing.T) {
-	t.Parallel()
-
-	service := NewService(nil, "master-key")
-	encryptedAccess, _, err := service.credentials.Encrypt("access-token")
-	if err != nil {
-		t.Fatalf("encrypt access token: %v", err)
-	}
-
-	futureConnection := store.OAuthConnection{
-		ID:                   uuid.New(),
-		Provider:             antigravityProvider,
-		AccountID:            "acct-123",
-		Email:                "user@example.com",
-		EncryptedAccessToken: encryptedAccess,
-		ExpiresAt:            sql.NullTime{Time: time.Now().Add(time.Hour), Valid: true},
-	}
-	details, err := service.refreshAntigravityConnection(context.Background(), store.OAuthConnectionRepository{}, futureConnection)
-	if err != nil {
-		t.Fatalf("refreshAntigravityConnection access-token-only future expiry: %v", err)
-	}
-	if details.AccessToken != "access-token" || details.AccountID != "acct-123" || details.Email != "user@example.com" {
-		t.Fatalf("unexpected access-token-only details: %#v", details)
-	}
-
-	expiredConnection := futureConnection
-	expiredConnection.ExpiresAt = sql.NullTime{Time: time.Now().Add(-time.Hour), Valid: true}
-	if _, err := service.refreshAntigravityConnection(context.Background(), store.OAuthConnectionRepository{}, expiredConnection); err == nil || !strings.Contains(err.Error(), "access token has expired") {
-		t.Fatalf("expired access-token-only error = %v, want expired token error", err)
 	}
 }
 

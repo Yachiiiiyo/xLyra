@@ -70,18 +70,6 @@ func TestSiteNameFromEmailUsesClaudePrefix(t *testing.T) {
 	}
 }
 
-func TestImportedSiteNameUsesAntigravityPrefix(t *testing.T) {
-	t.Parallel()
-
-	got, err := ImportedSiteName(" ANTIGRAVITY ", "agent@example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !regexp.MustCompile(`^Antigravity_agen_[a-z]{4}$`).MatchString(got) {
-		t.Fatalf("ImportedSiteName = %q, want Antigravity_agen_[a-z]{4}", got)
-	}
-}
-
 func TestImportedSiteNameDefaultsToCodexPrefix(t *testing.T) {
 	t.Parallel()
 

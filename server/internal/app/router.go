@@ -295,8 +295,13 @@ func NewRouterWithGatewayWithOAuth(ctx context.Context, tasks *sync.WaitGroup, c
 			return nil
 		}
 	}
-	if authService != nil || jsPluginManager != nil {
+	if db != nil || authService != nil || jsPluginManager != nil {
 		databaseRestored = func(ctx context.Context) error {
+			if db != nil {
+				if err := store.CleanupDeprecatedOAuthProviders(ctx, db.DB()); err != nil {
+					logger.Warn("deprecated oauth cleanup after restore failed", "error", err)
+				}
+			}
 			if authService != nil {
 				if err := authService.RefreshBootstrapCache(ctx); err != nil {
 					authService.ClearBootstrapCache()
@@ -309,6 +314,7 @@ func NewRouterWithGatewayWithOAuth(ctx context.Context, tasks *sync.WaitGroup, c
 					logger.Warn("js plugin reload after restore failed", "error", err)
 				}
 			}
+			gatewayHandler.InvalidateModelsCache()
 			return nil
 		}
 	}
@@ -355,7 +361,6 @@ func NewRouterWithGatewayWithOAuth(ctx context.Context, tasks *sync.WaitGroup, c
 				httpx.JSON(w, http.StatusOK, version.Current())
 			})
 			v1.Get("/oauth/providers/codex/callback", adminHandler.CodexOAuthCallback)
-			v1.Get("/oauth/providers/antigravity/callback", adminHandler.AntigravityOAuthCallback)
 			v1.Get("/site-types", adminHandler.ListSiteTypes)
 
 			v1.Group(func(protected chi.Router) {
@@ -499,7 +504,6 @@ func NewRouterWithGatewayWithOAuth(ctx context.Context, tasks *sync.WaitGroup, c
 				protected.Post("/sites/{siteID}/newapi/api-key-summary", adminHandler.SiteNewAPIAPIKeySummary)
 				protected.Post("/sites/{siteID}/newapi/checkin", adminHandler.SiteNewAPICheckin)
 				protected.Post("/oauth/providers/codex/authorize", adminHandler.StartCodexOAuth)
-				protected.Post("/oauth/providers/antigravity/authorize", adminHandler.StartAntigravityOAuth)
 				protected.Post("/oauth/providers/claude_code/authorize", adminHandler.StartClaudeCodeOAuth)
 				protected.Post("/oauth/providers/claude_code/complete", adminHandler.CompleteClaudeCodeOAuth)
 				protected.Post("/oauth/providers/{provider}/callback-url", adminHandler.CompleteOAuthCallbackURL)

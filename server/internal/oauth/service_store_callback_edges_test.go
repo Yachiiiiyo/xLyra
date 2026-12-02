@@ -73,68 +73,6 @@ func TestHandleCodexCallbackMarksSessionFailedWhenExchangeFailsOffline(t *testin
 	}
 }
 
-func TestHandleAntigravityCallbackMarksSessionFailedWhenUserInfoFailsOffline(t *testing.T) {
-	t.Parallel()
-
-	sessionID := uuid.New()
-	queryCount := 0
-	var savedSession store.OAuthSession
-	service := oauthServiceWithQueryUpdate(t, func(tx *gorm.DB) {
-		session, ok := tx.Statement.Dest.(*store.OAuthSession)
-		if !ok {
-			tx.AddError(errors.New("unexpected antigravity callback query destination"))
-			return
-		}
-		queryCount++
-		*session = store.OAuthSession{
-			ID:          sessionID,
-			Provider:    antigravityProvider,
-			State:       "antigravity-callback-state",
-			Status:      "pending",
-			RedirectURI: antigravityRedirectURI,
-			ExpiresAt:   time.Now().Add(time.Hour),
-			Metadata:    store.JSON(`{"oauth_client_key":"antigravity-client"}`),
-		}
-		tx.Statement.RowsAffected = 1
-	}, func(tx *gorm.DB) {
-		session, ok := tx.Statement.Dest.(*store.OAuthSession)
-		if !ok {
-			tx.AddError(errors.New("unexpected antigravity callback save destination"))
-			return
-		}
-		savedSession = *session
-		tx.Statement.RowsAffected = 1
-	})
-	service.httpClient = &http.Client{Transport: oauthRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		switch req.URL.String() {
-		case antigravityTokenURL:
-			if req.Method != http.MethodPost {
-				t.Fatalf("unexpected antigravity token method: %s", req.Method)
-			}
-			return oauthHTTPResponse(http.StatusOK, `{"access_token":"access-token","refresh_token":"refresh-token","token_type":"Bearer","expires_in":900}`), nil
-		case antigravityUserInfoURL:
-			if req.Method != http.MethodGet || req.Header.Get("Authorization") != "Bearer access-token" {
-				t.Fatalf("unexpected antigravity userinfo request: %s %#v", req.Method, req.Header)
-			}
-			return oauthHTTPResponse(http.StatusForbidden, ` forbidden `), nil
-		default:
-			t.Fatalf("unexpected antigravity callback URL: %s", req.URL.String())
-			return nil, nil
-		}
-	})}
-
-	_, _, _, err := service.HandleAntigravityCallback(context.Background(), "antigravity-callback-state", "code")
-	if err == nil || !strings.Contains(err.Error(), "antigravity userinfo returned 403: forbidden") {
-		t.Fatalf("HandleAntigravityCallback error = %v, want userinfo failure", err)
-	}
-	if queryCount != 2 {
-		t.Fatalf("query count = %d, want get-by-state and complete get-by-id", queryCount)
-	}
-	if savedSession.ID != sessionID || savedSession.Status != "failed" || !savedSession.CompletedAt.Valid {
-		t.Fatalf("saved session = %#v, want failed completed session", savedSession)
-	}
-}
-
 func TestRefreshCodexConnectionMarksReconnectRequiredOnRefreshFailureOffline(t *testing.T) {
 	t.Parallel()
 
@@ -266,49 +204,6 @@ func TestRefreshCodexConnectionPreservesQuotaMetadataOffline(t *testing.T) {
 	}
 	if _, ok := meta["last_error_at"]; ok {
 		t.Fatalf("saved metadata = %#v, want last_error_at cleared", meta)
-	}
-}
-
-func TestRefreshAntigravityConnectionMarksReconnectRequiredOnRefreshFailureOffline(t *testing.T) {
-	t.Parallel()
-
-	connectionID := uuid.New()
-	service := NewService(nil, "master-key")
-	encryptedRefresh, _, err := service.credentials.Encrypt("refresh-token")
-	if err != nil {
-		t.Fatalf("encrypt refresh token: %v", err)
-	}
-	connection := store.OAuthConnection{
-		ID:                    connectionID,
-		Provider:              antigravityProvider,
-		Status:                "connected",
-		EncryptedRefreshToken: encryptedRefresh,
-		Metadata:              store.JSON(`{"oauth_client_key":"antigravity-client"}`),
-	}
-	service.httpClient = &http.Client{Transport: oauthRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.Method != http.MethodPost || req.URL.String() != antigravityTokenURL {
-			t.Fatalf("unexpected antigravity refresh request: %s %s", req.Method, req.URL.String())
-		}
-		return oauthHTTPResponse(http.StatusBadRequest, ` invalid_grant `), nil
-	})}
-
-	_, err = service.refreshAntigravityConnection(context.Background(), store.OAuthConnectionRepository{}, connection)
-	if err == nil || !strings.Contains(err.Error(), "antigravity token refresh returned 400: invalid_grant") {
-		t.Fatalf("refreshAntigravityConnection error = %v, want refresh failure", err)
-	}
-	var fail *refreshFail
-	if !errors.As(err, &fail) {
-		t.Fatalf("refreshAntigravityConnection error = %v, want refreshFail carrying the reconnection state", err)
-	}
-	if fail.connection.ID != connectionID || fail.connection.Status != "reconnect_required" {
-		t.Fatalf("refresh fail connection = %#v, want reconnect_required", fail.connection)
-	}
-	var meta map[string]any
-	if err := json.Unmarshal(fail.connection.Metadata, &meta); err != nil {
-		t.Fatalf("decode saved metadata: %v", err)
-	}
-	if meta["oauth_client_key"] != "antigravity-client" || meta["last_error"] != "antigravity token refresh returned 400: invalid_grant" || strings.TrimSpace(stringFromAny(meta["last_error_at"])) == "" {
-		t.Fatalf("saved metadata = %#v, want merged antigravity refresh error", meta)
 	}
 }
 

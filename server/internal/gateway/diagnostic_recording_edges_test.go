@@ -53,7 +53,7 @@ func TestSiteModelTestCredentialRejectsOAuthSitesWithoutService(t *testing.T) {
 		wantError string
 	}{
 		{name: "codex", siteType: " codex ", wantError: "codex_oauth_unavailable"},
-		{name: "antigravity", siteType: "ANTIGRAVITY", wantError: "antigravity_oauth_unavailable"},
+		{name: "claude_code", siteType: "CLAUDE_CODE", wantError: "claude_code_oauth_unavailable"},
 	}
 
 	for _, tt := range tests {

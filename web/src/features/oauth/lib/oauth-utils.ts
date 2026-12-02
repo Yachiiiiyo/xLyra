@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next'
 import { localeFromLanguage } from '@/lib/locale'
 import { copyToClipboard } from '@/components/common/copy-to-clipboard'
 import type { OAuthConnectionListItem, OAuthConnectionModel, OAuthProvider } from '@/features/oauth/api/oauth'
-import type { OAuthCreateState, OAuthQuotaWindowLike, OAuthSourceItem } from '@/features/oauth/lib/types'
+import type { OAuthCreateState, OAuthSourceItem } from '@/features/oauth/lib/types'
 
 export function getOAuthSources(t?: TFunction): OAuthSourceItem[] {
   return [
@@ -11,13 +11,6 @@ export function getOAuthSources(t?: TFunction): OAuthSourceItem[] {
       label: 'Codex',
       subtitle: t ? t('sources.codexSubtitle') : '通过 OAuth 接入 OpenAI Codex 账号',
       iconPath: '/oauth-icons/codex.svg',
-      enabled: true,
-    },
-    {
-      value: 'antigravity',
-      label: 'Antigravity',
-      subtitle: t ? t('sources.antigravitySubtitle') : '通过 OAuth 接入 Antigravity 账号',
-      iconPath: '/oauth-icons/antigravity.png',
       enabled: true,
     },
     {
@@ -34,28 +27,6 @@ export const DEFAULT_CREATE_STATE: OAuthCreateState = {
   source: 'codex',
   authorize: null,
   callbackInput: '',
-}
-
-export const PRIMARY_ANTIGRAVITY_QUOTA_MODEL_KEYS = [
-  'geminiproagent',
-  'claudeopus46',
-] as const
-
-const PRIMARY_ANTIGRAVITY_QUOTA_MODEL_ALIASES: Record<(typeof PRIMARY_ANTIGRAVITY_QUOTA_MODEL_KEYS)[number], string[]> = {
-  geminiproagent: [
-    'gemini-pro-agent',
-    'gemini pro agent',
-  ],
-  claudeopus46: [
-    'claude-opus-4.6',
-    'claude opus 4.6',
-    'claude-opus-4-6',
-    'claude opus 4 6',
-    'claude-opus-4.6-thinking',
-    'claude opus 4.6 thinking',
-    'claude-opus-4-6-thinking',
-    'claude opus 4 6 thinking',
-  ],
 }
 
 const OAUTH_UPDATED_AT_MODE_KEY = 'xlyra:oauth:updated-at-display-mode'
@@ -106,7 +77,6 @@ export function sortOAuthConnectionsForDisplay(items: OAuthConnectionListItem[])
 
 export function providerLabel(provider: string) {
   if (provider === 'codex') return 'Codex'
-  if (provider === 'antigravity') return 'Antigravity'
   if (provider === 'claude_code') return 'Claude Code'
   return provider || '-'
 }
@@ -413,28 +383,4 @@ export function parseQuotaResetAt(value: unknown) {
 export function clampPercent(value?: number | null) {
   if (typeof value !== 'number' || Number.isNaN(value)) return null
   return Math.min(100, Math.max(0, value))
-}
-
-export function isAntigravityProvider(provider: string) {
-  return provider.trim().toLowerCase() === 'antigravity'
-}
-
-export function getPrimaryAntigravityQuotaModelKey(item: OAuthQuotaWindowLike) {
-  const labels = [
-    item.display_name,
-    item.name,
-  ].map(canonicalQuotaModelName)
-
-  return PRIMARY_ANTIGRAVITY_QUOTA_MODEL_KEYS.find((key) => {
-    const aliases = PRIMARY_ANTIGRAVITY_QUOTA_MODEL_ALIASES[key].map(canonicalQuotaModelName)
-    return labels.some((label) => aliases.includes(label))
-  }) ?? null
-}
-
-function canonicalQuotaModelName(value?: string | null) {
-  return value
-    ?.trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '')
-    ?? ''
 }

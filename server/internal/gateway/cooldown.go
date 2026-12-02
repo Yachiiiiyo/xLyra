@@ -296,7 +296,7 @@ func cooldownInputForFailure(candidate routeengine.Candidate, result gatewayAtte
 		base.Reason = store.CooldownReasonUpstreamCredentialsExhausted
 		base.Duration = transientCooldownBaseDuration
 		return base, true
-	case (isCodexSite(candidate.Site.SiteType) || isAntigravitySite(candidate.Site.SiteType)) && result.cooldownScope == "model":
+	case isCodexSite(candidate.Site.SiteType) && result.cooldownScope == "model":
 		base.SiteModelID = &siteModelID
 		base.Scope = "model"
 		if base.Reason == "" {
@@ -306,7 +306,7 @@ func cooldownInputForFailure(candidate routeengine.Candidate, result gatewayAtte
 			base.Duration = 2 * time.Minute
 		}
 		return base, true
-	case (isCodexSite(candidate.Site.SiteType) || isAntigravitySite(candidate.Site.SiteType)) && result.cooldownScope == "credential" && credentialID != uuid.Nil:
+	case isCodexSite(candidate.Site.SiteType) && result.cooldownScope == "credential" && credentialID != uuid.Nil:
 		base.SiteCredentialID = &credentialID
 		base.Scope = "credential"
 		if base.Reason == "" {
@@ -484,7 +484,7 @@ func escalatableModelCooldown(input routeengine.CooldownInput, result gatewayAtt
 		return false
 	}
 	switch input.Reason {
-	case store.CooldownReasonUpstreamModelNotFound, "upstream_no_response", "codex_model_capacity", "antigravity_model_rate_limited":
+	case store.CooldownReasonUpstreamModelNotFound, "upstream_no_response", "codex_model_capacity":
 		return false
 	}
 	return true

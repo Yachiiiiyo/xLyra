@@ -1,7 +1,6 @@
 {
   "sources": {
     "codexSubtitle": "Connect OpenAI Codex account via OAuth",
-    "antigravitySubtitle": "Connect Antigravity account via OAuth",
     "claudeCodeSubtitle": "Connect Claude Code subscription via OAuth",
     "comingSoon": "Coming soon",
     "generating": "Generating"
@@ -133,7 +132,7 @@
     "authorizeUrl": "Official auth URL",
     "copyLink": "Copy link",
     "openPage": "Open page",
-    "instructions": "Open the official login page. For Codex/Antigravity, paste the final URL; for Claude Code, paste authorization_code#state.",
+    "instructions": "Open the official login page. For Codex, paste the final URL; for Claude Code, paste authorization_code#state.",
     "resultUrl": "Post-login result",
     "resultPlaceholder": "Paste the final URL or authorization_code#state",
     "submit": "Submit",
@@ -262,7 +261,6 @@
   },
   "quota": {
     "title": "Quota",
-    "allModels": "All model quotas",
     "allQuotas": "All quotas",
     "estimateTitle": "Quota details",
     "modelQuota": "Model quota",

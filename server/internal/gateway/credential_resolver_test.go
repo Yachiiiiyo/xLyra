@@ -14,28 +14,20 @@ import (
 )
 
 type stubGatewayOAuth struct {
-	codex            oauthsvc.CodexConnection
-	codexErr         error
-	codexCalls       []uuid.UUID
-	antigravity      oauthsvc.CodexConnection
-	antigravityErr   error
-	antigravityCalls []uuid.UUID
-	claude           oauthsvc.CodexConnection
-	claudeErr        error
-	claudeCalls      []uuid.UUID
-	grokToken        string
-	grokErr          error
-	grokCalls        []uuid.UUID
+	codex       oauthsvc.CodexConnection
+	codexErr    error
+	codexCalls  []uuid.UUID
+	claude      oauthsvc.CodexConnection
+	claudeErr   error
+	claudeCalls []uuid.UUID
+	grokToken   string
+	grokErr     error
+	grokCalls   []uuid.UUID
 }
 
 func (s *stubGatewayOAuth) EnsureCodexConnectionFresh(_ context.Context, siteID uuid.UUID) (oauthsvc.CodexConnection, error) {
 	s.codexCalls = append(s.codexCalls, siteID)
 	return s.codex, s.codexErr
-}
-
-func (s *stubGatewayOAuth) EnsureAntigravityConnectionFresh(_ context.Context, siteID uuid.UUID) (oauthsvc.CodexConnection, error) {
-	s.antigravityCalls = append(s.antigravityCalls, siteID)
-	return s.antigravity, s.antigravityErr
 }
 
 func (s *stubGatewayOAuth) EnsureClaudeCodeConnectionFresh(_ context.Context, siteID uuid.UUID) (oauthsvc.CodexConnection, error) {
@@ -56,8 +48,6 @@ func (s *stubGatewayOAuth) calls(kind string) []uuid.UUID {
 	switch kind {
 	case "codex":
 		return s.codexCalls
-	case "antigravity":
-		return s.antigravityCalls
 	case "claude_code":
 		return s.claudeCalls
 	case "grok":
@@ -105,19 +95,6 @@ func TestCredentialResolverSuccess(t *testing.T) {
 			}},
 			wantKey:    "codex-access",
 			wantAcct:   "codex-acct",
-			wantCalled: siteID,
-		},
-		{
-			name:      "antigravity",
-			siteType:  "ANTIGRAVITY",
-			kind:      "antigravity",
-			accountID: "meta-account",
-			stub: stubGatewayOAuth{antigravity: oauthsvc.CodexConnection{
-				AccessToken: "antigravity-access",
-				AccountID:   "antigravity-acct",
-			}},
-			wantKey:    "antigravity-access",
-			wantAcct:   "antigravity-acct",
 			wantCalled: siteID,
 		},
 		{
@@ -191,14 +168,6 @@ func TestCredentialResolverFailure(t *testing.T) {
 			called:   siteID,
 		},
 		{
-			name:     "antigravity",
-			siteType: "antigravity",
-			kind:     "antigravity",
-			err:      plain,
-			wantType: "antigravity_oauth_refresh_failed",
-			called:   siteID,
-		},
-		{
 			name:     "claude_code",
 			siteType: "claude_code",
 			kind:     "claude_code",
@@ -254,8 +223,6 @@ func TestCredentialResolverFailure(t *testing.T) {
 			switch tt.kind {
 			case "codex":
 				stub.codexErr = tt.err
-			case "antigravity":
-				stub.antigravityErr = tt.err
 			case "claude_code":
 				stub.claudeErr = tt.err
 			case "grok":
@@ -296,7 +263,7 @@ func resolveCredentialForTest(t *testing.T, siteType string, stub *stubGatewayOA
 func assertOAuthCalls(t *testing.T, stub *stubGatewayOAuth, kind string, want uuid.UUID) {
 	t.Helper()
 
-	for _, name := range []string{"codex", "antigravity", "claude_code", "grok"} {
+	for _, name := range []string{"codex", "claude_code", "grok"} {
 		calls := stub.calls(name)
 		if name != kind {
 			if len(calls) != 0 {

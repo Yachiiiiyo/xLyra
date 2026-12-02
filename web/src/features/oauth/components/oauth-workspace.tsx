@@ -36,7 +36,6 @@ import {
   listOAuthConnections,
   oauthQueryKeys,
   refreshOAuthConnection,
-  startAntigravityOAuth,
   startClaudeCodeOAuth,
   startCodexOAuth,
   type ImportOAuthAccountsInput,
@@ -82,7 +81,7 @@ type OAuthDisclaimerAction =
   | { type: 'import' }
   | { type: 'reauth'; item: OAuthConnectionListItem }
 
-const PROVIDER_GROUP_ORDER: string[] = ['codex', 'claude_code', 'antigravity']
+const PROVIDER_GROUP_ORDER: string[] = ['codex', 'claude_code']
 
 type StartOAuthFlowInput = {
   source: OAuthProvider
@@ -217,7 +216,6 @@ export function OAuthWorkspace() {
         redirectURL,
         failureRedirectURL: redirectURL,
       }
-      if (input.source === 'antigravity') return startAntigravityOAuth(payload)
       if (input.source === 'claude_code') return startClaudeCodeOAuth(payload)
       return startCodexOAuth(payload)
     },
@@ -265,7 +263,7 @@ export function OAuthWorkspace() {
         }
       }
 
-      const provider = createState.authorize?.provider ?? inferOAuthCallbackProvider(parsed.callbackURL)
+      const provider = createState.authorize?.provider ?? 'codex'
       if (provider === 'claude_code') {
         if (!createState.authorize?.session_id) {
           throw new Error(t('callback.missingClaudeCodeSession'))
@@ -520,7 +518,7 @@ export function OAuthWorkspace() {
   }
 
   function startReconnectOAuth(item: OAuthConnectionListItem) {
-    if (item.provider !== 'codex' && item.provider !== 'antigravity' && item.provider !== 'claude_code') {
+    if (item.provider !== 'codex' && item.provider !== 'claude_code') {
       toast.error(t('workspace.toast.linkFailed'), { description: item.provider })
       return
     }
@@ -953,16 +951,6 @@ function siteGroupLabelForSite(siteId: string | null | undefined, groups: SiteGr
   if (names.length === 0) return '-'
   if (names.length <= 2) return names.join(' / ')
   return `${names.slice(0, 2).join(' / ')} +${names.length - 2}`
-}
-
-function inferOAuthCallbackProvider(callbackURL: string): OAuthProvider {
-  try {
-    const parsed = new URL(callbackURL)
-    if (parsed.pathname.toLowerCase().includes('antigravity')) return 'antigravity'
-  } catch {
-    // Fall through to the Codex loopback path used by OpenAI OAuth.
-  }
-  return 'codex'
 }
 
 function claudeCodeAuthorizationResultFromURL(callbackURL: string) {

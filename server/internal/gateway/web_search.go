@@ -244,7 +244,7 @@ func webSearchSupportFor(protocol canonicalProtocol, upstreamModel string) webSe
 			}
 		}
 		return webSearchNative
-	case canonicalProtocolGoogleGemini, canonicalProtocolAntigravity:
+	case canonicalProtocolGoogleGemini:
 		if !strings.HasPrefix(model, "gemini-") {
 			return webSearchUnsupported
 		}

@@ -212,9 +212,6 @@ func TestSmallImportHelpers(t *testing.T) {
 	if got := platformToProvider(" openai "); got != "codex" {
 		t.Fatalf("openai platform provider = %q, want codex", got)
 	}
-	if got := platformToProvider("ANTIGRAVITY"); got != "antigravity" {
-		t.Fatalf("antigravity platform provider = %q, want antigravity", got)
-	}
 	if got := platformToProvider("unknown"); got != "" {
 		t.Fatalf("unknown platform provider = %q, want empty", got)
 	}
@@ -223,9 +220,6 @@ func TestSmallImportHelpers(t *testing.T) {
 	}
 	if got := safeAccountIDPrefix(" 1234567890 "); got != "12345678" {
 		t.Fatalf("safe account prefix = %q, want first 8 chars", got)
-	}
-	if got := oauthImportedDefaultBaseURL("antigravity"); got != antigravityDefaultBackendBaseURL {
-		t.Fatalf("antigravity default base url = %q", got)
 	}
 	if got := oauthImportedDefaultBaseURL("codex"); got != codexDefaultBackendBaseURL {
 		t.Fatalf("codex default base url = %q", got)
@@ -275,34 +269,26 @@ func TestMergeAndDecodeIDTokenMetadata(t *testing.T) {
 	}
 }
 
-func TestCPAAccountIDAllowsAntigravityEmailFallback(t *testing.T) {
+func TestCPAAccountIDRequiresExplicitAccountID(t *testing.T) {
 	t.Parallel()
 
 	account := CPAExport{
-		Type:      "antigravity",
-		Email:     "dysongbo@gmail.com",
-		ProjectID: "sound-spirit-123",
-	}
-	if got := cpaAccountID("antigravity", account); got != "dysongbo@gmail.com" {
-		t.Fatalf("unexpected antigravity account id: got %q", got)
+		Type:  "codex",
+		Email: "user@example.com",
 	}
 	if got := cpaAccountID("codex", account); got != "" {
 		t.Fatalf("expected codex to reject missing account_id, got %q", got)
 	}
 }
 
-func TestCPARawProfileIncludesAntigravityProjectID(t *testing.T) {
+func TestCPARawProfileIncludesEmail(t *testing.T) {
 	t.Parallel()
 
 	profile := cpaRawProfile(CPAExport{
-		Email:     "dysongbo@gmail.com",
-		ProjectID: "sound-spirit-123",
+		Email: "user@example.com",
 	})
-	if profile["email"] != "dysongbo@gmail.com" {
+	if profile["email"] != "user@example.com" {
 		t.Fatalf("unexpected email profile: %#v", profile)
-	}
-	if profile["project_id"] != "sound-spirit-123" {
-		t.Fatalf("unexpected project profile: %#v", profile)
 	}
 }
 

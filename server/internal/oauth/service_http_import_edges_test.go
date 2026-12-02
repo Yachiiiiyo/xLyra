@@ -46,40 +46,6 @@ func TestOAuthHTTPHelpersCoverExchangeDecodeAndTransportErrors(t *testing.T) {
 			},
 			wantParts: []string{"exchange codex code", "codex exchange transport failed"},
 		},
-		{
-			name: "antigravity_exchange_bad_json",
-			call: func(service *Service) error {
-				_, err := service.exchangeAntigravityCode(context.Background(), "code", "http://localhost/callback", antigravityOAuthClient{
-					ClientID:     "client-id",
-					ClientSecret: "client-secret",
-				})
-				return err
-			},
-			transport: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.String() != antigravityTokenURL {
-					t.Fatalf("unexpected antigravity exchange request: %s %s", req.Method, req.URL.String())
-				}
-				return oauthHTTPResponse(http.StatusOK, `{not-json`), nil
-			},
-			wantParts: []string{"decode antigravity token exchange"},
-		},
-		{
-			name: "antigravity_exchange_non_2xx",
-			call: func(service *Service) error {
-				_, err := service.exchangeAntigravityCode(context.Background(), "code", "http://localhost/callback", antigravityOAuthClient{
-					ClientID:     "client-id",
-					ClientSecret: "client-secret",
-				})
-				return err
-			},
-			transport: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.String() != antigravityTokenURL {
-					t.Fatalf("unexpected antigravity exchange request: %s %s", req.Method, req.URL.String())
-				}
-				return oauthHTTPResponse(http.StatusBadGateway, ` google down `), nil
-			},
-			wantParts: []string{"antigravity token exchange returned 502: google down"},
-		},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {

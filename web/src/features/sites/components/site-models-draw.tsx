@@ -829,7 +829,6 @@ function defaultManualEndpointTypes(site: Site | null) {
     case 'google':
       return ['google-gemini']
     case 'codex':
-    case 'antigravity':
       return ['openai-response']
     case 'typesafe':
       return ['typesafe-systemone']

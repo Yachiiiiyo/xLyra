@@ -36,18 +36,6 @@ func TestOAuthSiteStartRejectsMalformedOrMissingSitePayloads(t *testing.T) {
 			body: `{}`,
 			code: "invalid_oauth_site",
 		},
-		{
-			name: "antigravity invalid json",
-			call: handler.StartAntigravityOAuth,
-			body: `{"site":`,
-			code: "invalid_json",
-		},
-		{
-			name: "antigravity missing site slug",
-			call: handler.StartAntigravityOAuth,
-			body: `{"site":{"name":"Team"}}`,
-			code: "invalid_oauth_site",
-		},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -85,18 +73,6 @@ func TestOAuthSiteCallbacksReturnOrRedirectProviderErrors(t *testing.T) {
 			target:     "/api/v1/oauth/providers/codex/callback?state=s&error=access_denied&redirect_url=https%3A%2F%2Fevil.example%2Fdone",
 			wantStatus: http.StatusBadRequest,
 		},
-		{
-			name:       "antigravity error without redirect",
-			call:       handler.AntigravityOAuthCallback,
-			target:     "/api/v1/oauth/providers/antigravity/callback?state=s&error=access_denied",
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:       "antigravity error ignores attacker redirect_url",
-			call:       handler.AntigravityOAuthCallback,
-			target:     "/api/v1/oauth/providers/antigravity/callback?state=s&error=access_denied&redirect_url=https%3A%2F%2Fevil.example%2Fdone",
-			wantStatus: http.StatusBadRequest,
-		},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -130,7 +106,7 @@ func TestOAuthSiteCompleteCallbackURLRejectsBadInputAndProviderErrors(t *testing
 		},
 		{
 			name:     "callback error redirect becomes bad request",
-			provider: "antigravity",
+			provider: "codex",
 			body:     `{"callback_url":"https://xlyra.example/callback?state=s&error=access_denied&redirect_url=https%3A%2F%2Fclient.example%2Fdone","proxy_id":" direct "}`,
 			code:     "oauth_callback_failed",
 		},

@@ -70,7 +70,7 @@ export function isSiteAbnormal(site: Site, validationOverride?: SiteValidationRe
 
   if (site.sync_state?.failure_class === 'credential_invalid') return true
 
-  const oauthStatus = (site.auth_config?.codex?.status ?? site.auth_config?.antigravity?.status ?? site.auth_config?.claude_code?.status)?.trim().toLowerCase()
+  const oauthStatus = (site.auth_config?.codex?.status ?? site.auth_config?.claude_code?.status)?.trim().toLowerCase()
   if (oauthStatus && oauthStatus !== 'connected') return true
 
   return false
@@ -88,7 +88,6 @@ export function formatSiteTypeLabel(siteType: string, siteTypes?: SiteTypeInfo[]
   }
   const t = siteType.trim().toLowerCase()
   if (t === 'codex') return 'Codex OAuth'
-  if (t === 'antigravity') return 'Antigravity OAuth'
   if (t === 'claude_code') return 'Claude Code OAuth'
   if (t === 'newapi') return 'NewAPI'
   if (t === 'xlyra') return 'xLyra'
@@ -125,7 +124,6 @@ export function siteTypeColor(siteType: string): string | null {
   if (type === 'anthropic') return '#de7b54'
   if (type === 'claude_code') return '#d87656'
   if (type === 'google_gemini') return '#4285f4'
-  if (type === 'antigravity') return '#5983b9'
   if (type === 'deepseek') return '#4c6afd'
   if (type === 'minimax') return '#f4406c'
   if (type === 'xiaomi_mimo') return '#ff6b04'
@@ -201,7 +199,7 @@ export function normalizedSiteTypeFilter(siteType: string): string {
 export function isOAuthSite(site: Site, siteTypes?: SiteTypeInfo[]): boolean {
   const credType = siteTypes?.find((siteTypeInfo) => siteTypeInfo.site_type === site.site_type)?.credential_type
   if (credType) return credType === 'oauth'
-  return site.site_type === 'codex' || site.site_type === 'antigravity' || site.site_type === 'claude_code'
+  return site.site_type === 'codex' || site.site_type === 'claude_code'
 }
 
 export function isNewAPISite(site: Site, siteTypes?: SiteTypeInfo[]): boolean {
@@ -249,7 +247,7 @@ export function siteDisplayUpdatedAt(site: Site) {
 }
 
 export function siteAccountEmail(site: Site) {
-  return getString(site.auth_config?.codex?.email) || getString(site.auth_config?.antigravity?.email) || getString(site.auth_config?.claude_code?.email) || stringFromRecord(site.meta, 'oauth_email') || stringFromRecord(site.meta, 'email') || '-'
+  return getString(site.auth_config?.codex?.email) || getString(site.auth_config?.claude_code?.email) || stringFromRecord(site.meta, 'oauth_email') || stringFromRecord(site.meta, 'email') || '-'
 }
 
 function getObject(value: unknown): Record<string, unknown> | undefined {

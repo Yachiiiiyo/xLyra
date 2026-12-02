@@ -37,9 +37,6 @@ func TestUpstreamRateLimitWaitable(t *testing.T) {
 	if upstreamRateLimitWaitable(waitTestCandidate("codex"), limited) {
 		t.Fatal("codex 429 signals quota exhaustion and must not be waitable")
 	}
-	if upstreamRateLimitWaitable(waitTestCandidate("antigravity"), limited) {
-		t.Fatal("antigravity 429 must not be waitable")
-	}
 
 	serverError := gatewayAttemptResult{statusCode: http.StatusBadGateway, upstreamStatusCode: http.StatusBadGateway}
 	if upstreamRateLimitWaitable(waitTestCandidate("openai"), serverError) {

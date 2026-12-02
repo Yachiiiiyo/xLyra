@@ -116,5 +116,5 @@ function groupUptimeSites(sites: SiteUptimeItem[]): Record<UptimeSiteGroup, Site
 }
 
 function isOAuthSite(siteType: string) {
-  return siteType === 'codex' || siteType === 'antigravity'
+  return siteType === 'codex' || siteType === 'claude_code'
 }

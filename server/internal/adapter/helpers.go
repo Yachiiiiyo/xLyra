@@ -142,3 +142,8 @@ func mapKeys(values map[string]struct{}) []string {
 	}
 	return items
 }
+
+func mapFromAny(value any) map[string]any {
+	mapped, _ := value.(map[string]any)
+	return mapped
+}

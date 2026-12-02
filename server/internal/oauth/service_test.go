@@ -45,45 +45,18 @@ func TestStartOAuthFlowsRejectMissingStoreBeforeExternalWork(t *testing.T) {
 	}); err == nil || !strings.Contains(err.Error(), "oauth store is not available") {
 		t.Fatalf("StartCodexFlow missing store error = %v", err)
 	}
-	if _, err := service.StartAntigravityFlow(context.Background(), StartAntigravityFlowParams{
-		PublicBaseURL: "https://xlyra.example.com",
-	}); err == nil || !strings.Contains(err.Error(), "oauth store is not available") {
-		t.Fatalf("StartAntigravityFlow missing store error = %v", err)
-	}
 }
 
 func TestStartOAuthFlowsRejectInvalidPublicBaseURLBeforeRelay(t *testing.T) {
 	t.Parallel()
 
 	service := NewService(&store.Store{}, "master-key")
-	for _, tc := range []struct {
-		name string
-		run  func(context.Context, StartCodexFlowParams) error
-	}{
-		{
-			name: "codex",
-			run: func(ctx context.Context, params StartCodexFlowParams) error {
-				_, err := service.StartCodexFlow(ctx, params)
-				return err
-			},
-		},
-		{
-			name: "antigravity",
-			run: func(ctx context.Context, params StartCodexFlowParams) error {
-				_, err := service.StartAntigravityFlow(ctx, StartAntigravityFlowParams(params))
-				return err
-			},
-		},
-	} {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			err := tc.run(context.Background(), StartCodexFlowParams{PublicBaseURL: "localhost:5173"})
-			if err == nil || !strings.Contains(err.Error(), "public_base_url must be a valid backend origin") {
-				t.Fatalf("Start%sFlow invalid base URL error = %v", tc.name, err)
-			}
-		})
+	err := func(ctx context.Context, params StartCodexFlowParams) error {
+		_, err := service.StartCodexFlow(ctx, params)
+		return err
+	}(context.Background(), StartCodexFlowParams{PublicBaseURL: "localhost:5173"})
+	if err == nil || !strings.Contains(err.Error(), "public_base_url must be a valid backend origin") {
+		t.Fatalf("StartCodexFlow invalid base URL error = %v", err)
 	}
 }
 
@@ -125,14 +98,11 @@ func TestOAuthTokenExpiryHelpers(t *testing.T) {
 	if got := codexTokenExpiry(now, 3600); !got.Equal(now.Add(time.Hour)) {
 		t.Fatalf("codexTokenExpiry = %s, want %s", got, now.Add(time.Hour))
 	}
-	if got := antigravityTokenExpiry(now, 1800); !got.Equal(now.Add(30 * time.Minute)) {
-		t.Fatalf("antigravityTokenExpiry = %s, want %s", got, now.Add(30*time.Minute))
-	}
 	if got := codexTokenExpiry(now, 0); !got.IsZero() {
 		t.Fatalf("codexTokenExpiry zero = %s, want zero", got)
 	}
-	if got := antigravityTokenExpiry(now, -1); !got.IsZero() {
-		t.Fatalf("antigravityTokenExpiry negative = %s, want zero", got)
+	if got := codexTokenExpiry(now, -1); !got.IsZero() {
+		t.Fatalf("codexTokenExpiry negative = %s, want zero", got)
 	}
 }
 
@@ -159,28 +129,6 @@ func TestCodexAuthorizeLinkIncludesPKCEChallengeAndState(t *testing.T) {
 	}
 	if query.Get("prompt") != "login" || query.Get("codex_cli_simplified_flow") != "true" {
 		t.Fatalf("expected Codex-specific authorize flags, got %s", rawURL)
-	}
-}
-
-func TestAntigravityAuthorizeLinkIncludesOfflineConsent(t *testing.T) {
-	t.Parallel()
-
-	rawURL := antigravityAuthorizeLink("state-abc", "http://localhost/callback", antigravityOAuthClient{
-		ClientID: "client-id",
-	})
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		t.Fatalf("parse antigravity authorize link: %v", err)
-	}
-	query := parsed.Query()
-	if query.Get("client_id") != "client-id" || query.Get("state") != "state-abc" {
-		t.Fatalf("unexpected antigravity authorize query: %s", rawURL)
-	}
-	if query.Get("access_type") != "offline" || query.Get("prompt") != "consent" || query.Get("include_granted_scopes") != "true" {
-		t.Fatalf("expected offline consent query, got %s", rawURL)
-	}
-	if query.Get("scope") == "" {
-		t.Fatalf("expected scopes in authorize query, got %s", rawURL)
 	}
 }
 
@@ -272,243 +220,6 @@ func TestOAuthHTTPHelpersSurfaceDecodeAndTransportErrors(t *testing.T) {
 
 			assertOAuthHelperErrorContains(t, "refreshCodexTokens", err, tc.wantParts...)
 		})
-	}
-}
-
-func TestExchangeAntigravityCodeEncodesFormAndRequiresRefreshToken(t *testing.T) {
-	t.Parallel()
-
-	clientConfig := antigravityOAuthClient{ClientID: "client-id", ClientSecret: "client-secret"}
-	for _, tc := range []struct {
-		name    string
-		body    string
-		wantErr string
-	}{
-		{name: "success", body: `{"access_token":"access","refresh_token":"refresh","token_type":"Bearer","scope":"scope","expires_in":1800}`},
-		{name: "missing_refresh", body: `{"access_token":"access","token_type":"Bearer"}`, wantErr: "google did not return refresh_token"},
-	} {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			service := NewService(nil, "master-key")
-			service.httpClient = &http.Client{Transport: oauthRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-				if req.Header.Get("User-Agent") != antigravityUserAgent || req.Header.Get("Accept") != "application/json" {
-					t.Fatalf("unexpected antigravity exchange headers: %#v", req.Header)
-				}
-				assertOAuthFormRequest(t, req, antigravityTokenURL, "antigravity exchange", map[string]string{
-					"grant_type":    "authorization_code",
-					"code":          "auth-code",
-					"redirect_uri":  "http://localhost/callback",
-					"client_id":     "client-id",
-					"client_secret": "client-secret",
-				})
-				return oauthHTTPResponse(http.StatusOK, tc.body), nil
-			})}
-
-			token, err := service.exchangeAntigravityCode(context.Background(), "auth-code", "http://localhost/callback", clientConfig)
-
-			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("exchangeAntigravityCode error = %v, want %q", err, tc.wantErr)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("exchangeAntigravityCode: %v", err)
-			}
-			if token.AccessToken != "access" || token.RefreshToken != "refresh" || token.ExpiresIn != 1800 {
-				t.Fatalf("unexpected antigravity token response: %#v", token)
-			}
-		})
-	}
-}
-
-func TestRefreshAntigravityTokensAndFetchUserInfo(t *testing.T) {
-	t.Parallel()
-
-	service := NewService(nil, "master-key")
-	clientConfig := antigravityOAuthClient{ClientID: "client-id", ClientSecret: "client-secret"}
-	client := &http.Client{Transport: oauthRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		switch req.URL.String() {
-		case antigravityTokenURL:
-			assertOAuthFormRequest(t, req, antigravityTokenURL, "antigravity refresh", map[string]string{
-				"grant_type":    "refresh_token",
-				"refresh_token": "refresh-token",
-				"client_id":     "client-id",
-				"client_secret": "client-secret",
-			})
-			if req.Header.Get("User-Agent") != antigravityUserAgent {
-				t.Fatalf("unexpected antigravity refresh user agent: %q", req.Header.Get("User-Agent"))
-			}
-			return oauthHTTPResponse(http.StatusOK, `{"access_token":"access-2","token_type":"Bearer","scope":"scope","expires_in":900}`), nil
-		case antigravityUserInfoURL:
-			if req.Method != http.MethodGet || req.Header.Get("Authorization") != "Bearer access-2" || req.Header.Get("User-Agent") != antigravityUserAgent {
-				t.Fatalf("unexpected antigravity userinfo request: %s %#v", req.Method, req.Header)
-			}
-			return oauthHTTPResponse(http.StatusOK, `{"id":"user-123","email":"user@example.com","verified_email":true,"name":"User Example"}`), nil
-		default:
-			t.Fatalf("unexpected OAuth URL: %s", req.URL.String())
-			return nil, nil
-		}
-	})}
-
-	token, err := service.refreshAntigravityTokens(context.Background(), "refresh-token", clientConfig, client)
-	if err != nil {
-		t.Fatalf("refreshAntigravityTokens: %v", err)
-	}
-	if token.AccessToken != "access-2" || token.ExpiresIn != 900 {
-		t.Fatalf("unexpected refreshed antigravity token: %#v", token)
-	}
-
-	info, raw, err := service.fetchAntigravityUserInfo(context.Background(), token.AccessToken, client)
-	if err != nil {
-		t.Fatalf("fetchAntigravityUserInfo: %v", err)
-	}
-	if info.ID != "user-123" || info.Email != "user@example.com" || !info.VerifiedEmail || raw["email"] != "user@example.com" {
-		t.Fatalf("unexpected antigravity user info: info=%#v raw=%#v", info, raw)
-	}
-}
-
-func TestAntigravityHTTPHelpersSurfaceRefreshAndUserInfoErrors(t *testing.T) {
-	t.Parallel()
-
-	clientConfig := antigravityOAuthClient{ClientID: "client-id", ClientSecret: "client-secret"}
-	for _, tc := range []struct {
-		name      string
-		call      func(*Service, *http.Client) error
-		transport oauthRoundTripFunc
-		wantParts []string
-	}{
-		{
-			name: "refresh_bad_json",
-			call: func(service *Service, client *http.Client) error {
-				_, err := service.refreshAntigravityTokens(context.Background(), "refresh-token", clientConfig, client)
-				return err
-			},
-			transport: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.String() != antigravityTokenURL {
-					t.Fatalf("unexpected antigravity refresh request: %s %s", req.Method, req.URL.String())
-				}
-				return oauthHTTPResponse(http.StatusOK, `{not-json`), nil
-			},
-			wantParts: []string{"decode antigravity token refresh"},
-		},
-		{
-			name: "refresh_transport_error",
-			call: func(service *Service, client *http.Client) error {
-				_, err := service.refreshAntigravityTokens(context.Background(), "refresh-token", clientConfig, client)
-				return err
-			},
-			transport: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.String() != antigravityTokenURL {
-					t.Fatalf("unexpected antigravity refresh request: %s %s", req.Method, req.URL.String())
-				}
-				return nil, errors.New("antigravity refresh transport failed")
-			},
-			wantParts: []string{"refresh antigravity token", "antigravity refresh transport failed"},
-		},
-		{
-			name: "refresh_non_2xx",
-			call: func(service *Service, client *http.Client) error {
-				_, err := service.refreshAntigravityTokens(context.Background(), "refresh-token", clientConfig, client)
-				return err
-			},
-			transport: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.String() != antigravityTokenURL {
-					t.Fatalf("unexpected antigravity refresh request: %s %s", req.Method, req.URL.String())
-				}
-				return oauthHTTPResponse(http.StatusTooManyRequests, ` slow down `), nil
-			},
-			wantParts: []string{"antigravity token refresh returned 429: slow down"},
-		},
-		{
-			name: "userinfo_bad_json",
-			call: func(service *Service, client *http.Client) error {
-				_, _, err := service.fetchAntigravityUserInfo(context.Background(), "access-token", client)
-				return err
-			},
-			transport: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.String() != antigravityUserInfoURL {
-					t.Fatalf("unexpected antigravity userinfo request: %s %s", req.Method, req.URL.String())
-				}
-				return oauthHTTPResponse(http.StatusOK, `{not-json`), nil
-			},
-			wantParts: []string{"decode antigravity userinfo"},
-		},
-		{
-			name: "userinfo_transport_error",
-			call: func(service *Service, client *http.Client) error {
-				_, _, err := service.fetchAntigravityUserInfo(context.Background(), "access-token", client)
-				return err
-			},
-			transport: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.String() != antigravityUserInfoURL {
-					t.Fatalf("unexpected antigravity userinfo request: %s %s", req.Method, req.URL.String())
-				}
-				return nil, errors.New("antigravity userinfo transport failed")
-			},
-			wantParts: []string{"fetch antigravity userinfo", "antigravity userinfo transport failed"},
-		},
-		{
-			name: "userinfo_non_2xx",
-			call: func(service *Service, client *http.Client) error {
-				_, _, err := service.fetchAntigravityUserInfo(context.Background(), "access-token", client)
-				return err
-			},
-			transport: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.String() != antigravityUserInfoURL {
-					t.Fatalf("unexpected antigravity userinfo request: %s %s", req.Method, req.URL.String())
-				}
-				return oauthHTTPResponse(http.StatusForbidden, ` forbidden `), nil
-			},
-			wantParts: []string{"antigravity userinfo returned 403: forbidden"},
-		},
-	} {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			service := NewService(nil, "master-key")
-			client := &http.Client{Transport: tc.transport}
-
-			err := tc.call(service, client)
-
-			assertOAuthHelperErrorContains(t, "antigravity HTTP helper", err, tc.wantParts...)
-		})
-	}
-}
-
-func TestAntigravityOAuthClientFromEnvUsesExplicitKeyAndEnvSecrets(t *testing.T) {
-	t.Setenv("ANTIGRAVITY_OAUTH_CLIENT_KEY", "env-key")
-	t.Setenv("ANTIGRAVITY_OAUTH_CLIENT_ID", "env-client")
-	t.Setenv("ANTIGRAVITY_OAUTH_CLIENT_SECRET", "env-secret")
-
-	client := antigravityOAuthClientFromEnv(" explicit-key ")
-	if client.Key != "explicit-key" || client.ClientID != "env-client" || client.ClientSecret != "env-secret" {
-		t.Fatalf("unexpected explicit client: %#v", client)
-	}
-
-	client = antigravityOAuthClientFromEnv(" ")
-	if client.Key != "env-key" || client.ClientID != "env-client" || client.ClientSecret != "env-secret" {
-		t.Fatalf("unexpected env client: %#v", client)
-	}
-}
-
-func TestAntigravityOAuthClientFromEnvFallsBackToBundledDefaults(t *testing.T) {
-	t.Setenv("ANTIGRAVITY_OAUTH_CLIENT_KEY", "")
-	t.Setenv("ANTIGRAVITY_OAUTH_CLIENT_ID", "")
-	t.Setenv("ANTIGRAVITY_OAUTH_CLIENT_SECRET", "")
-
-	client := antigravityOAuthClientFromEnv("")
-	if client.Key != antigravityDefaultClientKey {
-		t.Fatalf("key = %q, want %q", client.Key, antigravityDefaultClientKey)
-	}
-	if client.ClientID != antigravityDefaultClientID {
-		t.Fatalf("client id = %q, want bundled default", client.ClientID)
-	}
-	if client.ClientSecret != antigravityDefaultClientSecret {
-		t.Fatalf("client secret = %q, want bundled default", client.ClientSecret)
 	}
 }
 
@@ -702,9 +413,6 @@ func TestCallbackRelayEnsureRejectsMissingStoreWithoutStartingListener(t *testin
 	if err := ensureCodexCallbackRelay(nil); err == nil || !strings.Contains(err.Error(), "oauth store is not available") {
 		t.Fatalf("ensureCodexCallbackRelay(nil) error = %v", err)
 	}
-	if err := ensureAntigravityCallbackRelay(nil); err == nil || !strings.Contains(err.Error(), "oauth store is not available") {
-		t.Fatalf("ensureAntigravityCallbackRelay(nil) error = %v", err)
-	}
 }
 
 func TestCallbackRelaySuccessHandlersWriteHTML(t *testing.T) {
@@ -716,7 +424,6 @@ func TestCallbackRelaySuccessHandlersWriteHTML(t *testing.T) {
 		want    string
 	}{
 		{name: "codex", handler: (&codexCallbackRelay{}).handleSuccess, want: "Codex login complete"},
-		{name: "antigravity", handler: (&antigravityCallbackRelay{}).handleSuccess, want: "Antigravity login complete"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -938,70 +645,5 @@ func TestClaudeCodeQuotaForDetailsReadaptsStoredSummaryFromRaw(t *testing.T) {
 	models, _ := got["models"].([]map[string]any)
 	if len(models) != 1 || models[0]["display_name"] != "Fable" || models[0]["used_percent"] != 55.0 {
 		t.Fatalf("stale summary should gain scoped model windows: %#v", got["models"])
-	}
-}
-
-func TestAntigravityQuotaForDetailsRebuildsPerModelPayloadFromNestedSnapshots(t *testing.T) {
-	t.Parallel()
-
-	models := []map[string]any{
-		{
-			"id":           "gemini-pro-agent",
-			"name":         "gemini-pro-agent",
-			"display_name": "Gemini 3.1 Pro (High)",
-			"quota": map[string]any{
-				"name":              "gemini-pro-agent",
-				"display_name":      "Gemini 3.1 Pro (High)",
-				"remaining_percent": 66,
-				"used_percent":      34,
-				"reset_time":        "2026-09-26T21:45:01Z",
-				"reset_at":          int64(1790459101),
-			},
-		},
-		{
-			"name": "claude-opus-4-6-thinking",
-			"quota": map[string]any{
-				"remaining_percent": 100,
-				"used_percent":      0,
-				"reset_time":        "2026-09-26T21:45:01Z",
-			},
-		},
-		{
-			"name": "no-quota-model",
-		},
-	}
-
-	got := antigravityQuotaForDetails(nil, models)
-	if got["type"] != "per_model" {
-		t.Fatalf("type = %#v, want per_model", got["type"])
-	}
-	items, _ := got["models"].([]map[string]any)
-	if len(items) != 2 {
-		t.Fatalf("models = %#v, want 2 rebuilt entries", got["models"])
-	}
-	if items[0]["name"] != "gemini-pro-agent" || items[0]["remaining_percent"] != 66 || items[0]["display_name"] != "Gemini 3.1 Pro (High)" {
-		t.Fatalf("first rebuilt model = %#v", items[0])
-	}
-	if items[1]["name"] != "claude-opus-4-6-thinking" || items[1]["remaining_percent"] != 100 {
-		t.Fatalf("second rebuilt model = %#v", items[1])
-	}
-
-	existing := map[string]any{
-		"type": "per_model",
-		"models": []map[string]any{
-			{"name": "gemini-pro-agent", "remaining_percent": 10},
-		},
-	}
-	kept := antigravityQuotaForDetails(existing, models)
-	keptModels, _ := kept["models"].([]map[string]any)
-	if len(keptModels) != 1 || keptModels[0]["remaining_percent"] != 10 {
-		t.Fatalf("existing quota.models should win: %#v", kept)
-	}
-
-	typed := antigravityQuotaForDetails(map[string]any{
-		"models": []any{map[string]any{"name": "gemini-pro-agent", "remaining_percent": 5}},
-	}, nil)
-	if typed["type"] != "per_model" {
-		t.Fatalf("missing type should be filled: %#v", typed)
 	}
 }

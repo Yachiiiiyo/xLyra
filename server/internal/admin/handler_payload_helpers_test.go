@@ -156,7 +156,7 @@ func TestPayloadIconURLMappingsNormalizeKnownProviders(t *testing.T) {
 		{name: "trim and lowercase", siteType: " OpenAI ", want: "/brand-icons/openai.png"},
 		{name: "opencode go icon", siteType: "OPENCODE_GO", want: "/brand-icons/opencode.png"},
 		{name: "codex oauth icon", siteType: "codex", want: "/oauth-icons/codex.svg"},
-		{name: "antigravity oauth icon", siteType: "antigravity", want: "/oauth-icons/antigravity.png"},
+		{name: "claude code oauth icon", siteType: "claude_code", want: "/oauth-icons/claudecode.png"},
 		{name: "kimi moonshot icon", siteType: "KIMI_CODE", want: "/brand-icons/moonshot.png"},
 		{name: "unknown", siteType: "unknown", want: ""},
 	} {

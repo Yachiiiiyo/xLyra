@@ -33,8 +33,10 @@ func TestSiteTypeAvailableAndProviderStatus(t *testing.T) {
 	}{
 		{name: "builtin", siteType: "openai", available: true, status: ""},
 		{name: "builtin case and space", siteType: " OpenAI ", available: true, status: ""},
-		{name: "unknown builtin-shaped", siteType: "not-a-plugin", available: true, status: ""},
-		{name: "empty", siteType: "  ", available: true, status: ""},
+		{name: "legacy openai_compatible", siteType: "openai_compatible", available: true, status: ""},
+		{name: "unknown builtin-shaped", siteType: "not-a-plugin", available: false, status: ""},
+		{name: "retired builtin", siteType: "antigravity", available: false, status: ""},
+		{name: "empty", siteType: "  ", available: false, status: ""},
 		{name: "enabled plugin", siteType: "acme.example/chat", available: true, status: "enabled"},
 		{name: "enabled plugin case and space", siteType: " ACME.EXAMPLE/Chat ", available: true, status: "enabled"},
 		{name: "disabled plugin", siteType: "paused.example/chat", available: false, status: "unavailable"},

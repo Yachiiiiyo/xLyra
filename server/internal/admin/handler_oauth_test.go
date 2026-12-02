@@ -111,7 +111,6 @@ func TestOAuthCallbacksRequireState(t *testing.T) {
 		call func(http.ResponseWriter, *http.Request)
 	}{
 		{name: "codex", call: handler.CodexOAuthCallback},
-		{name: "antigravity", call: handler.AntigravityOAuthCallback},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -268,8 +267,8 @@ func TestOAuthRequestBaseURLAndErrorHelpers(t *testing.T) {
 	if got := errorMessage(assertionError("refresh failed")); got != "refresh failed" {
 		t.Fatalf("error message = %q, want refresh failed", got)
 	}
-	if !strings.Contains(codexSuccessPage(), "Codex OAuth complete") || !strings.Contains(antigravitySuccessPage(), "Antigravity OAuth complete") {
-		t.Fatal("success pages should include provider-specific completion text")
+	if !strings.Contains(codexSuccessPage(), "Codex OAuth complete") {
+		t.Fatal("success page should include provider-specific completion text")
 	}
 }
 
@@ -367,16 +366,14 @@ func TestApplyOAuthCallbackProxyOverrideAndSiteMeta(t *testing.T) {
 		AccountID: "acct_123",
 		Email:     "alice@example.com",
 		Metadata: store.JSON(`{
-			"plan_type":" plus ",
-			"subscription_tier":" team ",
-			"project_id":" proj_123 "
+			"plan_type":" plus "
 		}`),
 	})
 	if meta["oauth_account_id"] != "acct_123" || meta["oauth_email"] != "alice@example.com" {
 		t.Fatalf("account/email meta missing: %#v", meta)
 	}
-	if meta["oauth_plan_type"] != "team" || meta["oauth_subscription_tier"] != "team" || meta["oauth_project_id"] != "proj_123" {
-		t.Fatalf("oauth metadata should be trimmed with subscription tier overriding plan type, got %#v", meta)
+	if meta["oauth_plan_type"] != "plus" {
+		t.Fatalf("oauth metadata plan_type should be trimmed, got %#v", meta)
 	}
 }
 

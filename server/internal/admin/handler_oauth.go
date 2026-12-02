@@ -66,50 +66,6 @@ func (h Handler) StartCodexOAuth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h Handler) StartAntigravityOAuth(w http.ResponseWriter, r *http.Request) {
-	if h.oauth == nil || h.sites == nil {
-		h.writeError(w, r, http.StatusServiceUnavailable, "oauth_service_unavailable", "oauth service is not available")
-		return
-	}
-
-	var payload oauthAuthorizeRequest
-	if !h.decodeJSON(w, r, &payload) {
-		return
-	}
-
-	sitePayload, err := oauthPendingSitePayload(payload)
-	if err != nil {
-		h.writeError(w, r, http.StatusBadRequest, "invalid_oauth_site", err.Error())
-		return
-	}
-	publicBaseURL := strings.TrimSpace(payload.PublicBaseURL)
-	if publicBaseURL == "" {
-		publicBaseURL = requestPublicBaseURL(r)
-	}
-	result, err := h.oauth.StartAntigravityFlow(r.Context(), oauthsvc.StartAntigravityFlowParams{
-		PublicBaseURL:      publicBaseURL,
-		SuccessRedirectURL: payload.RedirectURL,
-		FailureRedirectURL: payload.FailureRedirectURL,
-		Site:               sitePayload,
-		Metadata:           payload.Metadata,
-	})
-	if err != nil {
-		h.writeError(w, r, http.StatusBadRequest, "oauth_authorize_failed", err.Error())
-		return
-	}
-
-	h.writePayload(w, http.StatusCreated, map[string]any{
-		"provider":         "antigravity",
-		"session_id":       result.SessionID.String(),
-		"state":            result.State,
-		"authorize_url":    result.AuthorizeURL,
-		"callback_url":     result.CallbackURL,
-		"callback_port":    result.CallbackPort,
-		"relay_target_url": result.RelayTargetURL,
-		"expires_at":       timeString(result.ExpiresAt),
-	})
-}
-
 func (h Handler) StartClaudeCodeOAuth(w http.ResponseWriter, r *http.Request) {
 	if h.oauth == nil || h.sites == nil {
 		h.writeError(w, r, http.StatusServiceUnavailable, "oauth_service_unavailable", "oauth service is not available")
@@ -252,106 +208,6 @@ func (h Handler) CodexOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(codexSuccessPage()))
 }
 
-func (h Handler) AntigravityOAuthCallback(w http.ResponseWriter, r *http.Request) {
-	if h.oauth == nil || h.sites == nil {
-		h.writeError(w, r, http.StatusServiceUnavailable, "oauth_service_unavailable", "oauth service is not available")
-		return
-	}
-
-	state := strings.TrimSpace(r.URL.Query().Get("state"))
-	if state == "" {
-		h.writeError(w, r, http.StatusBadRequest, "invalid_oauth_state", "state is required")
-		return
-	}
-	if rawErr := strings.TrimSpace(r.URL.Query().Get("error")); rawErr != "" {
-		// Redirect only to the trusted target captured on the session at authorize
-		// time; never to an attacker-supplied redirect_url query parameter.
-		if session, sessErr := h.oauth.SessionByState(r.Context(), state); sessErr == nil {
-			target := oauthRedirectTarget(session, map[string]string{
-				"status":  "error",
-				"message": rawErr,
-				"state":   state,
-			})
-			if target != "" {
-				http.Redirect(w, r, target, http.StatusFound)
-				return
-			}
-		}
-		h.writeError(w, r, http.StatusBadRequest, "oauth_callback_failed", rawErr)
-		return
-	}
-	code := strings.TrimSpace(r.URL.Query().Get("code"))
-	session, connection, pendingSite, err := h.oauth.HandleAntigravityCallback(r.Context(), state, code)
-	if err != nil {
-		target := oauthRedirectTarget(session, map[string]string{
-			"status":  "error",
-			"message": err.Error(),
-			"state":   state,
-		})
-		if target != "" {
-			http.Redirect(w, r, target, http.StatusFound)
-			return
-		}
-		h.writeError(w, r, http.StatusBadRequest, "oauth_callback_failed", err.Error())
-		return
-	}
-	applyOAuthCallbackProxyOverride(r, &pendingSite)
-
-	siteItem, err := h.oauthUpsertAntigravitySite(r, pendingSite, connection)
-	if err != nil {
-		target := oauthRedirectTarget(session, map[string]string{
-			"status":  "error",
-			"message": err.Error(),
-			"state":   state,
-		})
-		if target != "" {
-			http.Redirect(w, r, target, http.StatusFound)
-			return
-		}
-		h.writeError(w, r, http.StatusBadRequest, "oauth_site_bind_failed", err.Error())
-		return
-	}
-
-	refreshResult, refreshErr := h.sites.RefreshState(r.Context(), siteItem.ID)
-	if refreshResult.Site.ID != uuid.Nil {
-		siteItem = refreshResult.Site
-	}
-	if refreshErr != nil {
-		if h.markOAuthConnectionUnavailableOnRefreshAuthFailure(r.Context(), connection.ID, connection.Provider, refreshErr) {
-			siteItem.Enabled = false
-		}
-	} else {
-		h.invalidateGatewayModelsCache()
-	}
-	target := oauthRedirectTarget(session, map[string]string{
-		"status":        successOrPartial(refreshErr),
-		"provider":      "antigravity",
-		"connection_id": connection.ID.String(),
-		"site_id":       siteItem.ID.String(),
-	})
-	if refreshErr != nil {
-		target = appendQuery(target, map[string]string{"message": refreshErr.Error()})
-	}
-	if target != "" {
-		http.Redirect(w, r, target, http.StatusFound)
-		return
-	}
-
-	if refreshErr != nil {
-		h.writePayload(w, http.StatusOK, map[string]any{
-			"ok":            false,
-			"message":       refreshErr.Error(),
-			"provider":      "antigravity",
-			"site":          h.sitePayloadWithState(siteItem, refreshResult.State),
-			"connection_id": connection.ID.String(),
-		})
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(antigravitySuccessPage()))
-}
-
 func (h Handler) CompleteClaudeCodeOAuth(w http.ResponseWriter, r *http.Request) {
 	if h.oauth == nil || h.sites == nil {
 		h.writeError(w, r, http.StatusServiceUnavailable, "oauth_service_unavailable", "oauth service is not available")
@@ -443,8 +299,8 @@ func (h Handler) CompleteOAuthCallbackURL(w http.ResponseWriter, r *http.Request
 	}
 
 	provider := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "provider")))
-	if provider != "codex" && provider != "antigravity" {
-		h.writeError(w, r, http.StatusBadRequest, "unsupported_oauth_provider", "provider must be codex or antigravity")
+	if provider != "codex" {
+		h.writeError(w, r, http.StatusBadRequest, "unsupported_oauth_provider", "provider must be codex")
 		return
 	}
 
@@ -483,12 +339,7 @@ func (h Handler) CompleteOAuthCallbackURL(w http.ResponseWriter, r *http.Request
 	}
 
 	recorder := httptest.NewRecorder()
-	switch provider {
-	case "codex":
-		h.CodexOAuthCallback(recorder, proxyReq)
-	case "antigravity":
-		h.AntigravityOAuthCallback(recorder, proxyReq)
-	}
+	h.CodexOAuthCallback(recorder, proxyReq)
 
 	location := strings.TrimSpace(recorder.Header().Get("Location"))
 	if location != "" {
@@ -959,86 +810,6 @@ func (h Handler) oauthUpsertCodexSite(r *http.Request, pending oauthsvc.PendingS
 	return h.sites.AttachOAuthConnection(r.Context(), created.ID, "codex", connection.ID, oauthSiteMeta(connection))
 }
 
-func (h Handler) oauthUpsertAntigravitySite(r *http.Request, pending oauthsvc.PendingSite, connection store.OAuthConnection) (store.Site, error) {
-	desiredName, err := oauthsvc.SiteNameFromEmail("Antigravity", connection.Email)
-	if err != nil {
-		return store.Site{}, err
-	}
-	if pending.SiteID != uuid.Nil {
-		item, err := h.sites.Get(r.Context(), pending.SiteID)
-		if err != nil {
-			return store.Site{}, err
-		}
-		if strings.TrimSpace(item.SiteType) != "antigravity" {
-			return store.Site{}, fmt.Errorf("existing site must have site_type \"antigravity\" to bind an antigravity oauth connection")
-		}
-		if err := h.oauth.BindConnectionSite(r.Context(), connection.ID, item.ID); err != nil {
-			return store.Site{}, err
-		}
-		updated, err := h.sites.AttachOAuthConnection(r.Context(), item.ID, "antigravity", connection.ID, oauthSiteMeta(connection))
-		if err != nil {
-			return store.Site{}, err
-		}
-		if shouldAutoRenameOAuthSite(updated.Name, desiredName, "antigravity", "antigravity oauth") {
-			renamed, _, err := h.sites.Update(r.Context(), site.UpdateSiteParams{
-				ID:              updated.ID,
-				Name:            desiredName,
-				Slug:            updated.Slug,
-				SiteType:        updated.SiteType,
-				BaseURL:         updated.BaseURL,
-				Enabled:         updated.Enabled,
-				RoutingPriority: &updated.RoutingPriority,
-				ProxyID:         pending.ProxyID,
-			})
-			if err != nil {
-				return store.Site{}, err
-			}
-			updated = renamed
-		}
-		return updated, nil
-	}
-	if existing, ok, err := h.oauthExistingSite(r.Context(), "antigravity", connection); err != nil {
-		return store.Site{}, err
-	} else if ok {
-		return h.attachOAuthSite(r, existing, "antigravity", pending, connection, desiredName, func(currentName string, desiredName string) bool {
-			return shouldAutoRenameOAuthSite(currentName, desiredName, "antigravity", "antigravity oauth")
-		})
-	}
-
-	gatewayConfig := (*site.GatewayConfig)(nil)
-	if len(pending.GatewayConfig) > 0 {
-		var cfg site.GatewayConfig
-		if err := json.Unmarshal(pending.GatewayConfig, &cfg); err == nil {
-			gatewayConfig = &cfg
-		}
-	}
-	baseURL := strings.TrimSpace(pending.BaseURL)
-	if baseURL == "" {
-		baseURL = "https://daily-cloudcode-pa.sandbox.googleapis.com"
-	}
-	siteName := desiredName
-	if siteName == "" {
-		siteName = pending.Name
-	}
-	created, _, err := h.sites.Create(r.Context(), site.CreateSiteParams{
-		Name:            siteName,
-		Slug:            pending.Slug,
-		SiteType:        "antigravity",
-		BaseURL:         baseURL,
-		Enabled:         pending.Enabled,
-		RoutingPriority: pending.RoutingPriority,
-		GatewayConfig:   gatewayConfig,
-		ProxyID:         pending.ProxyID,
-	})
-	if err != nil {
-		return store.Site{}, err
-	}
-	if err := h.oauth.BindConnectionSite(r.Context(), connection.ID, created.ID); err != nil {
-		return store.Site{}, err
-	}
-	return h.sites.AttachOAuthConnection(r.Context(), created.ID, "antigravity", connection.ID, oauthSiteMeta(connection))
-}
-
 func (h Handler) oauthUpsertClaudeCodeSite(r *http.Request, pending oauthsvc.PendingSite, connection store.OAuthConnection) (store.Site, error) {
 	desiredName, err := oauthsvc.SiteNameFromEmail("Claude", connection.Email)
 	if err != nil {
@@ -1176,13 +947,6 @@ func oauthSiteMeta(connection store.OAuthConnection) map[string]any {
 	if planType, _ := connectionMeta["plan_type"].(string); strings.TrimSpace(planType) != "" {
 		meta["oauth_plan_type"] = strings.TrimSpace(planType)
 	}
-	if tier, _ := connectionMeta["subscription_tier"].(string); strings.TrimSpace(tier) != "" {
-		meta["oauth_plan_type"] = strings.TrimSpace(tier)
-		meta["oauth_subscription_tier"] = strings.TrimSpace(tier)
-	}
-	if projectID, _ := connectionMeta["project_id"].(string); strings.TrimSpace(projectID) != "" {
-		meta["oauth_project_id"] = strings.TrimSpace(projectID)
-	}
 	return meta
 }
 
@@ -1294,10 +1058,6 @@ func errorMessage(err error) string {
 
 func codexSuccessPage() string {
 	return `<html><head><meta charset="utf-8"><title>Codex OAuth complete</title></head><body><h1>Codex OAuth complete</h1><p>You can close this window.</p></body></html>`
-}
-
-func antigravitySuccessPage() string {
-	return `<html><head><meta charset="utf-8"><title>Antigravity OAuth complete</title></head><body><h1>Antigravity OAuth complete</h1><p>You can close this window.</p></body></html>`
 }
 
 func (h Handler) oauthConnectionPayload(r *http.Request, connection store.OAuthConnection) map[string]any {

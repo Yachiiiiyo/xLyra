@@ -58,7 +58,7 @@ func TestBuildTrafficFlowTopologyMatchesManagementOrdering(t *testing.T) {
 		},
 		[]store.Site{
 			{ID: disabledSiteID, Name: "Disabled High Weight", SiteType: "openai", Enabled: false, RoutingPriority: 9, CreatedAt: base},
-			{ID: secondOAuthID, Name: "Antigravity OAuth", SiteType: "antigravity", Enabled: true, RoutingPriority: 1, CreatedAt: base.Add(3 * time.Hour)},
+			{ID: secondOAuthID, Name: "Claude Code OAuth", SiteType: "claude_code", Enabled: true, RoutingPriority: 1, CreatedAt: base.Add(3 * time.Hour)},
 			{ID: regularID, Name: "Regular", SiteType: "openai", Enabled: true, RoutingPriority: 3, CreatedAt: base.Add(2 * time.Hour)},
 			{ID: oauthID, Name: "Codex OAuth", SiteType: "codex", Enabled: true, RoutingPriority: 5, CreatedAt: base.Add(time.Hour)},
 		},
@@ -83,7 +83,7 @@ func TestBuildTrafficFlowTopologyMatchesManagementOrdering(t *testing.T) {
 			t.Fatalf("upstream[%d] = %s, want %s", index, topology.Upstream[index].ID, want)
 		}
 	}
-	if topology.Upstream[0].SiteType != "codex" || topology.Upstream[2].SiteType != "antigravity" {
+	if topology.Upstream[0].SiteType != "codex" || topology.Upstream[2].SiteType != "claude_code" {
 		t.Fatalf("oauth site types = %q, %q", topology.Upstream[0].SiteType, topology.Upstream[2].SiteType)
 	}
 	if topology.Downstream[0].SitePolicy != "allow_all" {

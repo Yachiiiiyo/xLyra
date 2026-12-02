@@ -18,7 +18,7 @@
 
 xLyra 是一个自托管 AI 网关、LLM 代理和控制面，用于聚合多个 AI 服务商、中转站、OAuth 账号以及 OpenAI 兼容接口。
 
-它为 OpenAI、Anthropic、Claude Code、Codex、Gemini、Grok、Antigravity、DeepSeek、NewAPI 及其他兼容服务商提供统一的 API 入口。
+它为 OpenAI、Anthropic、Claude Code、Codex、Gemini、Grok、DeepSeek、NewAPI 及其他兼容服务商提供统一的 API 入口。
 
 xLyra 支持：
 
@@ -55,7 +55,7 @@ flowchart LR
   Router --> DB
   Gateway --> ProviderA[NewAPI / OpenAI Compatible]
   Gateway --> ProviderB[Anthropic / Gemini / DeepSeek 等]
-  Gateway --> ProviderC[Codex / Antigravity / Grok / Claude Code / OpenCode Go OAuth]
+  Gateway --> ProviderC[Codex / Grok / Claude Code / OpenCode Go OAuth]
 ```
 
 Docker 部署时由两个服务组成：
@@ -92,11 +92,11 @@ xLyra 在下游和上游协议格式之间透明转换。Failover 只允许发�
 
 | 下游请求 → | 可路由的上游协议 |
 | --- | --- |
-| Chat Completions | OpenAI Chat / Responses / Anthropic Messages / Google Gemini / Antigravity / Grok |
-| Responses | Responses / OpenAI Chat / Anthropic Messages / Google Gemini / Antigravity / Grok |
-| Messages | Anthropic Messages / Responses / OpenAI Chat / Google Gemini / Antigravity / Codex / Grok |
-| Gemini generateContent | Google Gemini / Antigravity / Responses / OpenAI Chat / Anthropic Messages / Codex / Grok；含图片生成的请求可路由到 OpenAI Images |
-| Images generations | OpenAI Images / Codex 图片生成工具 / Google Gemini / Antigravity / Grok |
+| Chat Completions | OpenAI Chat / Responses / Anthropic Messages / Google Gemini / Grok |
+| Responses | Responses / OpenAI Chat / Anthropic Messages / Google Gemini / Grok |
+| Messages | Anthropic Messages / Responses / OpenAI Chat / Google Gemini / Codex / Grok |
+| Gemini generateContent | Google Gemini / Responses / OpenAI Chat / Anthropic Messages / Codex / Grok；含图片生成的请求可路由到 OpenAI Images |
+| Images generations | OpenAI Images / Codex 图片生成工具 / Google Gemini / Grok |
 | Images edits | OpenAI multipart / Codex multipart / Grok |
 | Embeddings | OpenAI-compatible embeddings |
 | Audio speech | OpenAI TTS |
@@ -145,7 +145,6 @@ xLyra 在下游和上游协议格式之间透明转换。Failover 只允许发�
 | xLyra | 级联中转：带 ETag 缓存的模型同步、下游 API Key 清单与摘要、管理员用户摘要 |
 | NewAPI | 站点探测、用户摘要、API Key 清单、Key 摘要、签到、模型和价格同步 |
 | Codex | OAuth、ChatGPT 账号额度、模型同步、Responses 协议和图片生成工具转换 |
-| Antigravity | OAuth、项目/配额抓取，文本与图片请求到 Gemini-style 协议转换 |
 | Claude Code | OAuth 授权和客户端伪装转发 |
 
 ## 控制台功能
@@ -154,9 +153,9 @@ xLyra 在下游和上游协议格式之间透明转换。Failover 只允许发�
 
 - 站点创建、编辑、启停、删除、校验和刷新
 - 站点 API Key 管理：新增、更新、轮换和单 Key 刷新（含错误隔离）
-- Codex / Antigravity / Claude Code OAuth 授权与刷新，以及各提供商支持的模型和额度同步
+- Codex / Claude Code OAuth 授权与刷新，以及各提供商支持的模型和额度同步
 - Grok OAuth 设备登录、多账号管理、模型权限和额度刷新
-- Codex / Antigravity OAuth 账号导入
+- Codex OAuth 账号导入
 - Codex 重置额度查询与兑换
 - 上游凭证余额探测：按凭证展示余额与已用量
 

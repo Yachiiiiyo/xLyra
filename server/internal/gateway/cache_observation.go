@@ -162,11 +162,6 @@ func cacheObservationInferUpstreamProtocol(candidate routeengine.Candidate, requ
 	switch {
 	case isCodexSite(siteType):
 		return "codex_responses"
-	case isAntigravitySite(siteType):
-		if request.Stream {
-			return "antigravity_stream_generate_content"
-		}
-		return "antigravity_generate_content"
 	case isGoogleSite(siteType):
 		if request.Stream {
 			return "google_stream_generate_content"

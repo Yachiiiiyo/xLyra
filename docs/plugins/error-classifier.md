@@ -66,7 +66,7 @@ export function classify(ctx, input) { ... }
 几点说明：
 
 - 类别和后果：`limited` 按限流冷却，`subscription_limit` 冷却到额度重置，`credential_invalid` 冷却该密钥；`transient` 和 `unknown` 不触发冷却，请求按默认方式切换重试。所以把一个被误判成限流的错误改成 `transient`，就是告诉 xLyra 别冷却这把密钥。
-- 站点本身有专用的错误处理（如 Codex、Antigravity、OpenCode Go）时，这些专用处理优先，插件不介入。
+- 站点本身有专用的错误处理（如 Codex、OpenCode Go）时，这些专用处理优先，插件不介入。
 - 插件连续出错太多会被自动停用，规则见[限制与安全](./limits-and-security.md)。
 
 ## fixtures

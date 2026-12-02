@@ -443,7 +443,6 @@ func TestRewriteProtocolName(t *testing.T) {
 		{&providerAnthropicMessagesProtocolAdapter{}, "anthropic_messages"},
 		{&googleProtocolAdapter{}, "google_gemini"},
 		{codexProtocolAdapter{}, "codex_responses"},
-		{antigravityProtocolAdapter{}, "antigravity_gemini"},
 		{&grokResponsesProtocolAdapter{}, "grok"},
 		{grokImagesProtocolAdapter{}, "openai_images"},
 		{&testGatewayProtocol{name: "custom_proto"}, "custom_proto"},
