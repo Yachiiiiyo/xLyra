@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.20.1](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.0...v1.20.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* 🐛 修复 CI 失败（升级前端高危依赖与补齐 jsplugin 堆测试超时预算） ([c2f2683](https://github.com/Yachiiiiyo/xLyra/commit/c2f2683ffaed8f966902266ae5b60b52b6b1d93a))
+* align jsplugin host with moejs native Uint8Array, RunContext, heap limits, and ObjectTemplate ([8df6e84](https://github.com/Yachiiiiyo/xLyra/commit/8df6e84e5792d875c4846bd6f4d40f664ce38ab1))
+* align jsplugin host with moejs Phase 3 verify/analyze, step budget, stateful stream filter, and CompileTS ([3fb289e](https://github.com/Yachiiiiyo/xLyra/commit/3fb289effd66ef923634e360bc95248d71db0fb0))
+* align plugin developer docs with latest moejs and host capabilities ([e6b0b27](https://github.com/Yachiiiiyo/xLyra/commit/e6b0b2711728e77b4a8a7d5bdc105f1c9a8f52ca))
+* bump moejs dependency to v0.1.0-yachiyo.4 ([05efb97](https://github.com/Yachiiiiyo/xLyra/commit/05efb971892df03c119488e787c7b18a535ab41a))
+* resolve jsplugin host audit findings for ToGo timeout, heap accounting, and bytes.concat ([d342900](https://github.com/Yachiiiiyo/xLyra/commit/d34290061827b5bd6be89efb0dad07f9d054c0ea))
+* resolve Phase 3 jsplugin host adversarial audit findings ([ec24b9a](https://github.com/Yachiiiiyo/xLyra/commit/ec24b9adfeac96279da5d4d85a339f9004e49725))
+* resolve second-pass jsplugin review findings and sync SDK TypeScript declarations ([53590ce](https://github.com/Yachiiiiyo/xLyra/commit/53590ce4e959d351e41cd7f407d2ad30013e64ba))
+
 ## [1.20.0](https://github.com/Yachiiiiyo/xLyra/compare/v1.19.0...v1.20.0) (2026-11-26)
 
 本版本新增通用插件网关双向文本管线与内置 Agent 的 `xlyra` 控制面：支持基于声明式规则与钩子的跨协议请求/响应双向内容处理及控制台 Dry-Run 预览；内置 Agent 可通过隔离的 Unix Domain Socket 直连主程序控制面完成自省与单次结构化 Diff 审批变更；同时上线真实流量站点熔断与会话粘滞选路、标准模型合并与别名回退修复、空 API Key 站点凭据支持，并治理了上游路由 Failover、Seedream 生图端点识别与用量分析无计费模型展示。
