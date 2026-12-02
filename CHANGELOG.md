@@ -2,17 +2,18 @@
 
 ## [1.20.1](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.0...v1.20.1) (2026-12-02)
 
+本版本完整剥离内置 Antigravity OAuth 接入并新增存量数据自动清理，同步将 JS 插件宿主运行时对齐至 `moejs v0.1.0-yachiyo.4`（补齐原生 `Uint8Array`、有状态流过滤器、步数与堆限额、静态校验/分析与 `CompileTS`），并升级前端生产依赖以修复高危及严重安全漏洞。
+
+### Changes
+
+* 🔥 完整剥离 Antigravity OAuth 接入：移除 Antigravity 授权、回调、刷新与批量导入接口，清理站点类型、适配器、网关协议、前端界面/图标/多语言入口及相关文档；将共享 Gemini Canonical 编解码独立至 `protocol_gemini_codec`，保留 Google Gemini 下的 `-tiered` 后缀模型规范化与路由逻辑，并修正 `google_generate_content` 协议规范匹配
+* 🧹 新增幂等存量数据清理迁移：在服务启动升级及手动/自动备份恢复后自动执行，软删除历史 `antigravity` 站点以保留请求日志与用量记录外键完整，硬删除其 OAuth 连接、会话、路由/冷却/权限及插件绑定输入关联，并归档不再被引用的自动创建标准模型
 
 ### Bug Fixes
 
-* 🐛 修复 CI 失败（升级前端高危依赖与补齐 jsplugin 堆测试超时预算） ([c2f2683](https://github.com/Yachiiiiyo/xLyra/commit/c2f2683ffaed8f966902266ae5b60b52b6b1d93a))
-* align jsplugin host with moejs native Uint8Array, RunContext, heap limits, and ObjectTemplate ([8df6e84](https://github.com/Yachiiiiyo/xLyra/commit/8df6e84e5792d875c4846bd6f4d40f664ce38ab1))
-* align jsplugin host with moejs Phase 3 verify/analyze, step budget, stateful stream filter, and CompileTS ([3fb289e](https://github.com/Yachiiiiyo/xLyra/commit/3fb289effd66ef923634e360bc95248d71db0fb0))
-* align plugin developer docs with latest moejs and host capabilities ([e6b0b27](https://github.com/Yachiiiiyo/xLyra/commit/e6b0b2711728e77b4a8a7d5bdc105f1c9a8f52ca))
-* bump moejs dependency to v0.1.0-yachiyo.4 ([05efb97](https://github.com/Yachiiiiyo/xLyra/commit/05efb971892df03c119488e787c7b18a535ab41a))
-* resolve jsplugin host audit findings for ToGo timeout, heap accounting, and bytes.concat ([d342900](https://github.com/Yachiiiiyo/xLyra/commit/d34290061827b5bd6be89efb0dad07f9d054c0ea))
-* resolve Phase 3 jsplugin host adversarial audit findings ([ec24b9a](https://github.com/Yachiiiiyo/xLyra/commit/ec24b9adfeac96279da5d4d85a339f9004e49725))
-* resolve second-pass jsplugin review findings and sync SDK TypeScript declarations ([53590ce](https://github.com/Yachiiiiyo/xLyra/commit/53590ce4e959d351e41cd7f407d2ad30013e64ba))
+* 🐛 JS 插件宿主运行时对齐 `moejs v0.1.0-yachiyo.4`：接入原生 `Uint8Array`、`RunContext`、对象模板（`ObjectTemplate`）、存活与累计堆限额及步数预算，支持有状态流过滤器（`createStreamFilter`）、静态 `verify`/`analyze` 检查与 `CompileTS`；同步更新插件 SDK TypeScript 类型声明、脚手架模板与开发者文档
+* 🐛 修复 JS 插件宿主多轮安全与稳定性审计问题：补齐 `ToGo` 超时控制、堆内存与统计口径、`bytes.concat` 边界及流过滤器并发与异常路径保护，并为流式堆泄漏测试补齐超时预算
+* 🐛 升级前端 `react-router-dom` 至 `^7.18.7` 并更新生产依赖锁文件，修复 `cross-spawn`、`react-router` 与 `i18next` 安全漏洞，清零前端生产依赖 `npm audit` 高危及严重告警
 
 ## [1.20.0](https://github.com/Yachiiiiyo/xLyra/compare/v1.19.0...v1.20.0) (2026-11-26)
 
