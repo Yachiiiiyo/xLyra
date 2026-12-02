@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.20.1](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.0...v1.20.1) (2026-12-02)
+
+本版本完整剥离内置 Antigravity OAuth 接入并新增存量数据自动清理，同步将 JS 插件宿主运行时对齐至 `moejs v0.1.0-yachiyo.4`（补齐原生 `Uint8Array`、有状态流过滤器、步数与堆限额、静态校验/分析与 `CompileTS`），并升级前端生产依赖以修复高危及严重安全漏洞。
+
+### Changes
+
+* 🔥 完整剥离 Antigravity OAuth 接入：移除 Antigravity 授权、回调、刷新与批量导入接口，清理站点类型、适配器、网关协议、前端界面/图标/多语言入口及相关文档；将共享 Gemini Canonical 编解码独立至 `protocol_gemini_codec`，保留 Google Gemini 下的 `-tiered` 后缀模型规范化与路由逻辑，并修正 `google_generate_content` 协议规范匹配
+* 🧹 新增幂等存量数据清理迁移：在服务启动升级及手动/自动备份恢复后自动执行，软删除历史 `antigravity` 站点以保留请求日志与用量记录外键完整，硬删除其 OAuth 连接、会话、路由/冷却/权限及插件绑定输入关联，并归档不再被引用的自动创建标准模型
+
+### Bug Fixes
+
+* 🐛 JS 插件宿主运行时对齐 `moejs v0.1.0-yachiyo.4`：接入原生 `Uint8Array`、`RunContext`、对象模板（`ObjectTemplate`）、存活与累计堆限额及步数预算，支持有状态流过滤器（`createStreamFilter`）、静态 `verify`/`analyze` 检查与 `CompileTS`；同步更新插件 SDK TypeScript 类型声明、脚手架模板与开发者文档
+* 🐛 修复 JS 插件宿主多轮安全与稳定性审计问题：补齐 `ToGo` 超时控制、堆内存与统计口径、`bytes.concat` 边界及流过滤器并发与异常路径保护，并为流式堆泄漏测试补齐超时预算
+* 🐛 升级前端 `react-router-dom` 至 `^7.18.7` 并更新生产依赖锁文件，修复 `cross-spawn`、`react-router` 与 `i18next` 安全漏洞，清零前端生产依赖 `npm audit` 高危及严重告警
+
 ## [1.20.0](https://github.com/Yachiiiiyo/xLyra/compare/v1.19.0...v1.20.0) (2026-11-26)
 
 本版本新增通用插件网关双向文本管线与内置 Agent 的 `xlyra` 控制面：支持基于声明式规则与钩子的跨协议请求/响应双向内容处理及控制台 Dry-Run 预览；内置 Agent 可通过隔离的 Unix Domain Socket 直连主程序控制面完成自省与单次结构化 Diff 审批变更；同时上线真实流量站点熔断与会话粘滞选路、标准模型合并与别名回退修复、空 API Key 站点凭据支持，并治理了上游路由 Failover、Seedream 生图端点识别与用量分析无计费模型展示。
