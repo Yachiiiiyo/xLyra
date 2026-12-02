@@ -32,7 +32,6 @@ type CPAExport struct {
 	Type         string `json:"type"`
 	AccountID    string `json:"account_id"`
 	Email        string `json:"email"`
-	ProjectID    string `json:"project_id"`
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 	IDToken      string `json:"id_token"`
@@ -508,7 +507,7 @@ func (s *ImportService) updateImportedSiteMeta(ctx context.Context, siteService 
 	if len(existing.Meta) > 0 {
 		_ = json.Unmarshal(existing.Meta, &meta)
 	}
-	for _, key := range []string{"oauth_provider", "oauth_connection_id", "oauth_account_id", "oauth_email", "oauth_plan_type", "oauth_subscription_tier", "oauth_project_id"} {
+	for _, key := range []string{"oauth_provider", "oauth_connection_id", "oauth_account_id", "oauth_email", "oauth_plan_type"} {
 		delete(meta, key)
 	}
 	siteMeta := map[string]any{
@@ -698,8 +697,6 @@ func (s *ImportService) importCPAAccount(ctx context.Context, account CPAExport,
 	switch provider {
 	case "openai", "codex":
 		provider = "codex"
-	case "google", "antigravity":
-		provider = "antigravity"
 	default:
 		return ImportAccountResult{
 			Email:  email,
@@ -754,9 +751,6 @@ func (s *ImportService) importCPAAccount(ctx context.Context, account CPAExport,
 	if strings.TrimSpace(account.Note) != "" {
 		connectionMeta["note"] = strings.TrimSpace(account.Note)
 	}
-	if strings.TrimSpace(account.ProjectID) != "" {
-		connectionMeta["project_id"] = strings.TrimSpace(account.ProjectID)
-	}
 	if account.ExpiresIn > 0 {
 		connectionMeta["expires_in"] = account.ExpiresIn
 	}
@@ -799,8 +793,6 @@ func platformToProvider(platform string) string {
 	switch strings.TrimSpace(strings.ToLower(platform)) {
 	case "openai", "codex":
 		return "codex"
-	case "google", "antigravity":
-		return "antigravity"
 	default:
 		return ""
 	}
@@ -875,23 +867,14 @@ func importResultStatus(connectionStatus string) string {
 	}
 }
 
-func cpaAccountID(provider string, account CPAExport) string {
-	if accountID := strings.TrimSpace(account.AccountID); accountID != "" {
-		return accountID
-	}
-	if provider == antigravityProvider {
-		return firstNonEmptyString(account.Email, account.ProjectID)
-	}
-	return ""
+func cpaAccountID(_ string, account CPAExport) string {
+	return strings.TrimSpace(account.AccountID)
 }
 
 func cpaRawProfile(account CPAExport) map[string]any {
 	profile := map[string]any{}
 	if email := strings.TrimSpace(account.Email); email != "" {
 		profile["email"] = email
-	}
-	if projectID := strings.TrimSpace(account.ProjectID); projectID != "" {
-		profile["project_id"] = projectID
 	}
 	if len(profile) == 0 {
 		return nil
@@ -943,13 +926,8 @@ func safeAccountIDPrefix(accountID string) string {
 	return accountID[:8]
 }
 
-func oauthImportedDefaultBaseURL(provider string) string {
-	switch strings.TrimSpace(strings.ToLower(provider)) {
-	case "antigravity":
-		return "https://daily-cloudcode-pa.sandbox.googleapis.com"
-	default:
-		return "https://chatgpt.com/backend-api"
-	}
+func oauthImportedDefaultBaseURL(_ string) string {
+	return "https://chatgpt.com/backend-api"
 }
 
 func decodeIDToken(idToken string) (map[string]any, map[string]any) {

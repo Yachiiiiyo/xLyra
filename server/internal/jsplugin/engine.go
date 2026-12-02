@@ -1,12 +1,13 @@
 package jsplugin
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -14,61 +15,138 @@ import (
 	"github.com/Yachiiiiyo/moejs"
 )
 
-var hostBootstrapScript = mustCompileHostBootstrap()
+var (
+	errHookTimeout     = errors.New("hook timeout")
+	errReturnedPromise = errors.New("hook returned a promise")
+)
 
-func mustCompileHostBootstrap() *moejs.Script {
-	const src = `(() => {
-  const raw = globalThis.__xlyraRawHost;
-  delete globalThis.__xlyraRawHost;
-  const wrap = (fn) => (...args) => new Uint8Array(fn(...args));
-  globalThis.bytes = {
-    fromUTF8: wrap(raw.bytesFromUTF8),
-    toUTF8: raw.bytesToUTF8,
-    fromHex: wrap(raw.bytesFromHex),
-    toHex: raw.bytesToHex,
-    fromBase64: wrap(raw.bytesFromBase64),
-    toBase64: raw.bytesToBase64,
-    fromBase64URL: wrap(raw.bytesFromBase64URL),
-    toBase64URL: raw.bytesToBase64URL,
-    concat: wrap(raw.bytesConcat),
-    equal: raw.bytesEqual,
-  };
-  globalThis.encoding = {
-    hexEncode: raw.encHexEncode,
-    hexDecode: wrap(raw.encHexDecode),
-    base64Encode: raw.encBase64Encode,
-    base64Decode: wrap(raw.encBase64Decode),
-    base64URLEncode: raw.encBase64URLEncode,
-    base64URLDecode: wrap(raw.encBase64URLDecode),
-    utf8Encode: wrap(raw.bytesFromUTF8),
-    utf8Decode: raw.bytesToUTF8,
-  };
-  globalThis.crypto = {
-    hmacSHA256: raw.hmacSHA256,
-    sha256: raw.sha256,
-    md5: raw.md5,
-    sha1: raw.sha1,
-    sha512: raw.sha512,
-    digestBytes: wrap(raw.digestBytes),
-    hmac: raw.hmac,
-    hmacBytes: wrap(raw.hmacBytes),
-    randomBytes: wrap(raw.randomBytes),
-    aesEncrypt: wrap(raw.aesEncrypt),
-    aesDecrypt: wrap(raw.aesDecrypt),
-    rsaEncrypt: wrap(raw.rsaEncrypt),
-  };
-})();`
-	script, err := moejs.CompileScript("__xlyra_host_bootstrap.js", src)
-	if err != nil {
-		panic("compile host bootstrap: " + err.Error())
+// Reusable ObjectTemplates for hot-path hook input objects. Keys are ordered
+// alphabetically to match moejs.FromGo map enumeration order; optional fields
+// use separate templates so omitted keys are absent rather than undefined.
+var (
+	tplStreamEventDataOnly   = moejs.NewObjectTemplate("data")
+	tplStreamEventFull       = moejs.NewObjectTemplate("data", "event")
+	tplStreamCtxBase         = moejs.NewObjectTemplate("model", "protocol", "siteType")
+	tplStreamCtxWithSettings = moejs.NewObjectTemplate("model", "protocol", "settings", "siteType")
+
+	tplSegmentItemBase     = moejs.NewObjectTemplate("field", "id", "text")
+	tplSegmentItemWithRole = moejs.NewObjectTemplate("field", "id", "role", "text")
+
+	tplFindingBase   = moejs.NewObjectTemplate("end", "segment", "start", "type")
+	tplFindingSource = moejs.NewObjectTemplate("end", "segment", "source", "start", "type")
+	tplFindingScore  = moejs.NewObjectTemplate("end", "score", "segment", "start", "type")
+	tplFindingFull   = moejs.NewObjectTemplate("end", "score", "segment", "source", "start", "type")
+
+	tplInspectBinding         = moejs.NewObjectTemplate("id", "params")
+	tplInspectCtxBase         = moejs.NewObjectTemplate("binding", "endpoint", "model")
+	tplInspectCtxWithSettings = moejs.NewObjectTemplate("binding", "endpoint", "model", "settings")
+	tplInspectInput           = moejs.NewObjectTemplate("findings", "segments")
+)
+
+// RuntimeStats is a pure-Go snapshot of a pooled JS runtime's resource usage
+// and cumulative counters.
+type RuntimeStats struct {
+	AllocatedBytes     int64
+	LiveBytes          int64
+	AllocLimitHits     int64
+	StepsUsed          int64
+	StepLimitHits      int64
+	Interrupts         int64
+	ICEntries          int
+	PendingJobs        int
+	RegisterStackBytes int64
+}
+
+// ModuleAnalysis is a pure-Go static security and complexity summary of a
+// compiled plugin module, computed directly from bytecode without executing code.
+type ModuleAnalysis struct {
+	Exports           []string
+	Imports           []string
+	Globals           []string
+	GlobalsRead       []string
+	GlobalsWritten    []string
+	UsesEval          bool
+	UsesFunctionCtor  bool
+	UsesDynamicImport bool
+	UsesImportMeta    bool
+	UsesAsync         bool
+	UsesGenerators    bool
+	UsesWith          bool
+	FunctionCount     int
+	InstructionCount  int
+	BytecodeWords     int
+	ConstantCount     int
+	RegExpCount       int
+	MaxRegs           int
+	MaxHandlers       int
+	MaxLine           int
+}
+
+func fromMoejsAnalysis(a moejs.ModuleAnalysis) ModuleAnalysis {
+	return ModuleAnalysis{
+		Exports:           slices.Clone(a.Exports),
+		Imports:           slices.Clone(a.Imports),
+		Globals:           slices.Clone(a.Globals),
+		GlobalsRead:       slices.Clone(a.GlobalsRead),
+		GlobalsWritten:    slices.Clone(a.GlobalsWritten),
+		UsesEval:          a.UsesEval,
+		UsesFunctionCtor:  a.UsesFunctionCtor,
+		UsesDynamicImport: a.UsesDynamicImport,
+		UsesImportMeta:    a.UsesImportMeta,
+		UsesAsync:         a.UsesAsync,
+		UsesGenerators:    a.UsesGenerators,
+		UsesWith:          a.UsesWith,
+		FunctionCount:     a.FunctionCount,
+		InstructionCount:  a.InstructionCount,
+		BytecodeWords:     a.BytecodeWords,
+		ConstantCount:     a.ConstantCount,
+		RegExpCount:       a.RegExpCount,
+		MaxRegs:           a.MaxRegs,
+		MaxHandlers:       a.MaxHandlers,
+		MaxLine:           a.MaxLine,
 	}
-	return script
+}
+
+func cloneModuleAnalysis(a ModuleAnalysis) ModuleAnalysis {
+	a.Exports = slices.Clone(a.Exports)
+	a.Imports = slices.Clone(a.Imports)
+	a.Globals = slices.Clone(a.Globals)
+	a.GlobalsRead = slices.Clone(a.GlobalsRead)
+	a.GlobalsWritten = slices.Clone(a.GlobalsWritten)
+	return a
+}
+
+// AnalyzeSource compiles, verifies, and statically analyzes JavaScript ES
+// module source without executing any code.
+func AnalyzeSource(name, source string) (ModuleAnalysis, error) {
+	mod, err := moejs.Compile(name, source)
+	if err != nil {
+		return ModuleAnalysis{}, err
+	}
+	if err := mod.Verify(); err != nil {
+		return ModuleAnalysis{}, fmt.Errorf("bytecode verify: %w", err)
+	}
+	return fromMoejsAnalysis(mod.Analyze()), nil
+}
+
+// AnalyzeTypeScriptSource compiles (via in-parser type stripping), verifies,
+// and statically analyzes TypeScript ES module source without executing any code.
+func AnalyzeTypeScriptSource(name, source string) (ModuleAnalysis, error) {
+	mod, err := moejs.CompileTS(name, source)
+	if err != nil {
+		return ModuleAnalysis{}, err
+	}
+	if err := mod.Verify(); err != nil {
+		return ModuleAnalysis{}, fmt.Errorf("bytecode verify: %w", err)
+	}
+	return fromMoejsAnalysis(mod.Analyze()), nil
 }
 
 // program is one compiled plugin module. It is safe to load from many runtimes.
 type program struct {
-	mod   *moejs.Module
-	hooks map[string]moejs.Hook
+	mod      *moejs.Module
+	hooks    map[string]moejs.Hook
+	analysis ModuleAnalysis
 }
 
 // addOptionalHooks resolves the hooks a kind allows but does not require. A
@@ -142,6 +220,21 @@ func compileProgram(name, source string, hookNames ...string) (*program, error) 
 	if err != nil {
 		return nil, err
 	}
+	return buildProgram(mod, hookNames...)
+}
+
+func compileProgramTS(name, source string, hookNames ...string) (*program, error) {
+	mod, err := moejs.CompileTS(name, source)
+	if err != nil {
+		return nil, err
+	}
+	return buildProgram(mod, hookNames...)
+}
+
+func buildProgram(mod *moejs.Module, hookNames ...string) (*program, error) {
+	if err := mod.Verify(); err != nil {
+		return nil, fmt.Errorf("bytecode verify: %w", err)
+	}
 	if requests := mod.Requests(); len(requests) > 0 {
 		return nil, fmt.Errorf("module imports %q", requests[0])
 	}
@@ -153,7 +246,11 @@ func compileProgram(name, source string, hookNames ...string) (*program, error) 
 		}
 		hooks[hookName] = hook
 	}
-	return &program{mod: mod, hooks: hooks}, nil
+	return &program{
+		mod:      mod,
+		hooks:    hooks,
+		analysis: fromMoejsAnalysis(mod.Analyze()),
+	}, nil
 }
 
 type callLog struct {
@@ -222,12 +319,193 @@ type callEnv struct {
 
 // session is one runtime borrowed from a pool.
 type session struct {
-	rt   *moejs.Runtime
-	logs *callLog
-	env  callEnv
+	rt                  *moejs.Runtime
+	logs                *callLog
+	env                 callEnv
+	liveDebt            int64
+	callsSinceCheck     int
+	hasCallStats        bool
+	lastStepsUsed       int64
+	lastAllocatedBytes  int64
+	extraAllocLimitHits int64
+	extraStepLimitHits  int64
+	recordedAllocHits   int64
+	recordedStepHits    int64
+	recordedInterrupts  int64
 }
 
-func newSession(p *program) (*session, error) {
+func (s *session) setMaxSteps(n int64) {
+	s.rt.SetMaxSteps(n)
+}
+
+// streamFilterHandle holds opaque moejs values for one open StreamFilterSession.
+type streamFilterHandle struct {
+	filterObj moejs.Value
+	onEventFn moejs.Value
+	onFlushFn moejs.Value
+	hasFlush  bool
+	lastLive  int64
+}
+
+func (h *streamFilterHandle) clear() {
+	if h == nil {
+		return
+	}
+	h.filterObj = moejs.Undefined()
+	h.onEventFn = moejs.Undefined()
+	h.onFlushFn = moejs.Undefined()
+	h.hasFlush = false
+	h.lastLive = 0
+}
+
+func addSaturating(a, b int64) int64 {
+	if b > 0 && a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	if b < 0 && a < math.MinInt64-b {
+		return math.MinInt64
+	}
+	return a + b
+}
+
+func (s *session) checkLiveLimit(allocDelta int64) error {
+	limit := s.rt.MaxLiveBytes()
+	if limit <= 0 {
+		return nil
+	}
+	if allocDelta > 0 {
+		s.liveDebt = addSaturating(s.liveDebt, allocDelta)
+	}
+	s.callsSinceCheck++
+	if s.callsSinceCheck < liveCheckCallInterval && addSaturating(s.rt.Stats().LiveBytes, s.liveDebt) <= limit {
+		return nil
+	}
+	s.liveDebt = 0
+	s.callsSinceCheck = 0
+	return s.rt.CheckLiveLimit()
+}
+
+func (s *session) forceCheckLiveLimit() error {
+	limit := s.rt.MaxLiveBytes()
+	if limit <= 0 {
+		return nil
+	}
+	s.liveDebt = 0
+	s.callsSinceCheck = 0
+	return s.rt.CheckLiveLimit()
+}
+
+func (s *session) checkLiveLimitFilter(allocDelta int64, h *streamFilterHandle) error {
+	limit := s.rt.MaxLiveBytes()
+	if limit <= 0 {
+		return nil
+	}
+	if allocDelta > 0 {
+		s.liveDebt = addSaturating(s.liveDebt, allocDelta)
+	}
+	s.callsSinceCheck++
+	baseLive := s.rt.Stats().LiveBytes
+	if h != nil && h.lastLive > baseLive {
+		baseLive = h.lastLive
+	}
+	if s.callsSinceCheck < liveCheckCallInterval && addSaturating(baseLive, s.liveDebt) <= limit {
+		return nil
+	}
+	s.liveDebt = 0
+	s.callsSinceCheck = 0
+	var roots [3]moejs.Value
+	n := 0
+	if h != nil {
+		if h.filterObj.IsObject() {
+			roots[n] = h.filterObj
+			n++
+		}
+		if h.onEventFn.IsObject() {
+			roots[n] = h.onEventFn
+			n++
+		}
+		if h.hasFlush && h.onFlushFn.IsObject() {
+			roots[n] = h.onFlushFn
+			n++
+		}
+	}
+	err := s.rt.CheckLiveLimitWith(roots[:n]...)
+	if h != nil {
+		h.lastLive = s.rt.Stats().LiveBytes
+	}
+	return err
+}
+
+func (s *session) stats() RuntimeStats {
+	st := s.rt.Stats()
+	allocatedBytes := st.AllocatedBytes
+	stepsUsed := st.StepsUsed
+	if s.hasCallStats {
+		allocatedBytes = s.lastAllocatedBytes
+		stepsUsed = s.lastStepsUsed
+	}
+	return RuntimeStats{
+		AllocatedBytes:     allocatedBytes,
+		LiveBytes:          st.LiveBytes,
+		AllocLimitHits:     addSaturating(st.AllocLimitHits, s.extraAllocLimitHits),
+		StepsUsed:          stepsUsed,
+		StepLimitHits:      addSaturating(st.StepLimitHits, s.extraStepLimitHits),
+		Interrupts:         st.Interrupts,
+		ICEntries:          st.ICEntries,
+		PendingJobs:        st.PendingJobs,
+		RegisterStackBytes: st.RegisterStackBytes,
+	}
+}
+
+func (s *session) collectStatsDelta() (snap RuntimeStats, allocHitsDelta, stepHitsDelta, interruptDelta int64) {
+	snap = s.stats()
+	if snap.AllocLimitHits > s.recordedAllocHits {
+		allocHitsDelta = snap.AllocLimitHits - s.recordedAllocHits
+		s.recordedAllocHits = snap.AllocLimitHits
+	}
+	if snap.StepLimitHits > s.recordedStepHits {
+		stepHitsDelta = snap.StepLimitHits - s.recordedStepHits
+		s.recordedStepHits = snap.StepLimitHits
+	}
+	if snap.Interrupts > s.recordedInterrupts {
+		interruptDelta = snap.Interrupts - s.recordedInterrupts
+		s.recordedInterrupts = snap.Interrupts
+	}
+	return snap, allocHitsDelta, stepHitsDelta, interruptDelta
+}
+
+func classifySessionError(err error, runCtx context.Context, capturedStack string) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, moejs.ErrAllocLimit) {
+		return allocLimitCallError(err, nil, 0)
+	}
+	if errors.Is(err, moejs.ErrStepLimit) {
+		return stepLimitCallError(err, nil, 0)
+	}
+	if errors.Is(err, moejs.ErrLiveLimit) {
+		return &CallError{Kind: KindHeapLimit, Interrupt: "live_limit", Detail: clipUTF8Bytes(err.Error(), maxErrorDetailBytes), Err: err}
+	}
+	if errors.Is(err, moejs.ErrResultTooLarge) {
+		return &CallError{Kind: KindResponseTooLarge, Detail: clipUTF8Bytes(err.Error(), maxErrorDetailBytes), Err: err}
+	}
+	if reason, interrupted := interruptReason(err); interrupted {
+		if errors.Is(err, errHookTimeout) || (runCtx != nil && errors.Is(context.Cause(runCtx), errHookTimeout)) {
+			reason = "timeout"
+		}
+		return &CallError{Kind: KindTimeout, Interrupt: reason, Detail: "interrupted: " + reason, Err: err}
+	}
+	if runCtx != nil && errors.Is(context.Cause(runCtx), errHookTimeout) {
+		return &CallError{Kind: KindTimeout, Interrupt: "timeout", Detail: "interrupted: timeout", Err: errHookTimeout}
+	}
+	return wrapEngineError(err, capturedStack)
+}
+
+func newSession(p *program, maxSteps int64) (*session, error) {
+	if maxSteps < 0 {
+		maxSteps = 0
+	}
 	logs := &callLog{}
 	rt := moejs.NewRuntime(moejs.Options{
 		DisableDynamicCode: true,
@@ -235,13 +513,32 @@ func newSession(p *program) (*session, error) {
 		TimeZone:           time.UTC,
 		MaxAllocBytes:      MaxAllocBytes,
 		MaxResultBytes:     MaxResultBytes,
+		MaxResultNodes:     MaxResultNodes,
+		MaxLiveBytes:       MaxLiveBytes,
+		MaxSteps:           maxSteps,
 	})
 	sess := &session{rt: rt, logs: logs}
 	if err := installHost(sess); err != nil {
 		return nil, err
 	}
-	if err := rt.Load(p.mod); err != nil {
-		return nil, err
+	loadCtx, cancel := context.WithTimeoutCause(context.Background(), loadHookTimeout, errHookTimeout)
+	defer cancel()
+	var excStack string
+	loadErr := rt.RunContext(loadCtx, func(rt *moejs.Runtime) error {
+		err := rt.Load(p.mod)
+		if err != nil {
+			excStack = captureExceptionStack(rt, err)
+		}
+		return err
+	})
+	cancel()
+	if loadErr != nil {
+		return nil, classifySessionError(loadErr, loadCtx, excStack)
+	}
+	rt.ClearInterrupt()
+	rt.ReleaseCallData()
+	if err := rt.CheckLiveLimit(); err != nil {
+		return nil, classifySessionError(err, nil, "")
 	}
 	return sess, nil
 }
@@ -249,70 +546,99 @@ func newSession(p *program) (*session, error) {
 func installHost(sess *session) error {
 	rt := sess.rt
 	logs := sess.logs
-	rawHost := map[string]any{
-		"bytesFromUTF8":      hostBytesFromUTF8(),
-		"bytesToUTF8":        hostStrictBytesToString(bytesToUTF8),
-		"bytesFromHex":       hostStringToBytes(bytesFromHex),
-		"bytesToHex":         hostStrictBytesToString(bytesToHex),
-		"bytesFromBase64":    hostStringToBytes(bytesFromBase64),
-		"bytesToBase64":      hostStrictBytesToString(bytesToBase64),
-		"bytesFromBase64URL": hostStringToBytes(bytesFromBase64URL),
-		"bytesToBase64URL":   hostStrictBytesToString(bytesToBase64URL),
-		"bytesConcat":        hostBytesConcat(),
-		"bytesEqual":         hostBytesEqual(),
-		"encHexEncode":       hostBinaryToString(bytesToHex),
-		"encHexDecode":       hostStringToBytes(bytesFromHex),
-		"encBase64Encode":    hostBinaryToString(bytesToBase64),
-		"encBase64Decode":    hostStringToBytes(bytesFromBase64),
-		"encBase64URLEncode": hostBinaryToString(bytesToBase64URL),
-		"encBase64URLDecode": hostStringToBytes(bytesFromBase64URL),
-		"hmacSHA256":         hostString2(hmacSHA256),
-		"sha256":             hostDigestFixed("sha256"),
-		"md5":                hostDigestFixed("md5"),
-		"sha1":               hostDigestFixed("sha1"),
-		"sha512":             hostDigestFixed("sha512"),
-		"digestBytes":        hostDigestBytes(),
-		"hmac":               hostHMAC(),
-		"hmacBytes":          hostHMACBytes(),
-		"randomBytes":        hostRandomBytes(),
-		"aesEncrypt":         hostAES(aesEncrypt),
-		"aesDecrypt":         hostAES(aesDecrypt),
-		"rsaEncrypt":         hostRSAEncrypt(),
+	namespaces := []struct {
+		name  string
+		value map[string]any
+	}{
+		{
+			name: "bytes",
+			value: map[string]any{
+				"fromUTF8":      hostBytesFromUTF8(),
+				"toUTF8":        hostStrictBytesToString(bytesToUTF8),
+				"fromHex":       hostStringToBytes(bytesFromHex),
+				"toHex":         hostStrictBytesToString(bytesToHex),
+				"fromBase64":    hostStringToBytes(bytesFromBase64),
+				"toBase64":      hostStrictBytesToString(bytesToBase64),
+				"fromBase64URL": hostStringToBytes(bytesFromBase64URL),
+				"toBase64URL":   hostStrictBytesToString(bytesToBase64URL),
+				"concat":        hostBytesConcat(),
+				"equal":         hostBytesEqual(),
+			},
+		},
+		{
+			name: "encoding",
+			value: map[string]any{
+				"hexEncode":       hostBinaryToString(bytesToHex),
+				"hexDecode":       hostStringToBytes(bytesFromHex),
+				"base64Encode":    hostBinaryToString(bytesToBase64),
+				"base64Decode":    hostStringToBytes(bytesFromBase64),
+				"base64URLEncode": hostBinaryToString(bytesToBase64URL),
+				"base64URLDecode": hostStringToBytes(bytesFromBase64URL),
+				"utf8Encode":      hostBytesFromUTF8(),
+				"utf8Decode":      hostStrictBytesToString(bytesToUTF8),
+			},
+		},
+		{
+			name: "crypto",
+			value: map[string]any{
+				"hmacSHA256":  hostString2(hmacSHA256),
+				"sha256":      hostDigestFixed("sha256"),
+				"md5":         hostDigestFixed("md5"),
+				"sha1":        hostDigestFixed("sha1"),
+				"sha512":      hostDigestFixed("sha512"),
+				"digestBytes": hostDigestBytes(),
+				"hmac":        hostHMAC(),
+				"hmacBytes":   hostHMACBytes(),
+				"randomBytes": hostRandomBytes(),
+				"aesEncrypt":  hostAES(aesEncrypt),
+				"aesDecrypt":  hostAES(aesDecrypt),
+				"rsaEncrypt":  hostRSAEncrypt(),
+			},
+		},
+		{
+			name: "codec",
+			value: map[string]any{
+				"base64Encode":    hostString1(base64Encode),
+				"base64Decode":    hostString1(base64Decode),
+				"base64URLEncode": hostString1(base64URLEncode),
+				"base64URLDecode": hostString1(base64URLDecode),
+			},
+		},
+		{
+			name: "jwt",
+			value: map[string]any{
+				"signHS256":   hostPayload(signHS256),
+				"decodeHS256": hostString2(decodeHS256),
+			},
+		},
+		{
+			name: "utils",
+			value: map[string]any{
+				"uuid": hostString0(newUUID),
+			},
+		},
+		{
+			name: "storage",
+			value: map[string]any{
+				"get":    hostStorageGet(sess),
+				"set":    hostStorageSet(sess),
+				"delete": hostStorageDelete(sess),
+				"keys":   hostStorageKeys(sess),
+			},
+		},
+		{
+			name: "log",
+			value: map[string]any{
+				"debug": hostLog(logs, "debug"),
+				"info":  hostLog(logs, "info"),
+				"warn":  hostLog(logs, "warn"),
+			},
+		},
 	}
-	namespaces := map[string]any{
-		"__xlyraRawHost": rawHost,
-		"codec": map[string]any{
-			"base64Encode":    hostString1(base64Encode),
-			"base64Decode":    hostString1(base64Decode),
-			"base64URLEncode": hostString1(base64URLEncode),
-			"base64URLDecode": hostString1(base64URLDecode),
-		},
-		"jwt": map[string]any{
-			"signHS256":   hostPayload(signHS256),
-			"decodeHS256": hostString2(decodeHS256),
-		},
-		"utils": map[string]any{
-			"uuid": hostString0(newUUID),
-		},
-		"storage": map[string]any{
-			"get":    hostStorageGet(sess),
-			"set":    hostStorageSet(sess),
-			"delete": hostStorageDelete(sess),
-			"keys":   hostStorageKeys(sess),
-		},
-		"log": map[string]any{
-			"debug": hostLog(logs, "debug"),
-			"info":  hostLog(logs, "info"),
-			"warn":  hostLog(logs, "warn"),
-		},
-	}
-	for name, value := range namespaces {
-		if err := rt.SetGlobal(name, value); err != nil {
+	for _, ns := range namespaces {
+		if err := rt.SetGlobal(ns.name, ns.value); err != nil {
 			return err
 		}
-	}
-	if _, err := rt.RunScript(hostBootstrapScript); err != nil {
-		return err
 	}
 	rt.ReleaseCallData()
 	return nil
@@ -342,6 +668,17 @@ func hostString1(fn func(string) (string, error)) moejs.NativeFunc {
 	}
 }
 
+func newOwnedUint8ArrayValue(r *moejs.Realm, data []byte) (moejs.Value, error) {
+	if data == nil {
+		data = []byte{}
+	}
+	o, err := r.NewUint8Array(data)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	return moejs.ObjectValue(o), nil
+}
+
 func hostString2[T any](fn func(string, string) (T, error)) moejs.NativeFunc {
 	return func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		first, err := argString(r, args, 0)
@@ -356,6 +693,13 @@ func hostString2[T any](fn func(string, string) (T, error)) moejs.NativeFunc {
 		if err != nil {
 			return moejs.Undefined(), err
 		}
+		if _, isStr := any(out).(string); !isStr {
+			if est := estimateGoValueBytes(out); est > 0 {
+				if err := r.ChargeAlloc(est); err != nil {
+					return moejs.Undefined(), err
+				}
+			}
+		}
 		return r.FromGo(out)
 	}
 }
@@ -369,7 +713,7 @@ func hostBytesFromUTF8() moejs.NativeFunc {
 		if len(text) > maxBinaryInputBytes {
 			return moejs.Undefined(), fmt.Errorf("input exceeds %d bytes", maxBinaryInputBytes)
 		}
-		return r.FromGo(nonNilBytes([]byte(text)))
+		return newOwnedUint8ArrayValue(r, []byte(text))
 	}
 }
 
@@ -383,7 +727,7 @@ func hostStringToBytes(fn func(string) ([]byte, error)) moejs.NativeFunc {
 		if err != nil {
 			return moejs.Undefined(), err
 		}
-		return r.FromGo(nonNilBytes(out))
+		return newOwnedUint8ArrayValue(r, out)
 	}
 }
 
@@ -417,15 +761,11 @@ func hostBinaryToString(fn func([]byte) (string, error)) moejs.NativeFunc {
 
 func hostBytesConcat() moejs.NativeFunc {
 	return func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
-		chunks, err := argBytesSlice(r, args, 0)
+		out, err := argConcatBytes(r, args, 0)
 		if err != nil {
 			return moejs.Undefined(), err
 		}
-		out, err := bytesConcat(chunks)
-		if err != nil {
-			return moejs.Undefined(), err
-		}
-		return r.FromGo(nonNilBytes(out))
+		return newOwnedUint8ArrayValue(r, out)
 	}
 }
 
@@ -475,7 +815,7 @@ func hostDigestBytes() moejs.NativeFunc {
 		if err != nil {
 			return moejs.Undefined(), err
 		}
-		return r.FromGo(nonNilBytes(out))
+		return newOwnedUint8ArrayValue(r, out)
 	}
 }
 
@@ -523,7 +863,7 @@ func hostHMACBytes() moejs.NativeFunc {
 		if err != nil {
 			return moejs.Undefined(), err
 		}
-		return r.FromGo(nonNilBytes(out))
+		return newOwnedUint8ArrayValue(r, out)
 	}
 }
 
@@ -537,7 +877,7 @@ func hostRandomBytes() moejs.NativeFunc {
 		if err != nil {
 			return moejs.Undefined(), err
 		}
-		return r.FromGo(nonNilBytes(out))
+		return newOwnedUint8ArrayValue(r, out)
 	}
 }
 
@@ -567,7 +907,7 @@ func hostAES(fn func(string, []byte, []byte, []byte, []byte) ([]byte, error)) mo
 		if err != nil {
 			return moejs.Undefined(), err
 		}
-		return r.FromGo(nonNilBytes(out))
+		return newOwnedUint8ArrayValue(r, out)
 	}
 }
 
@@ -589,7 +929,7 @@ func hostRSAEncrypt() moejs.NativeFunc {
 		if err != nil {
 			return moejs.Undefined(), err
 		}
-		return r.FromGo(nonNilBytes(out))
+		return newOwnedUint8ArrayValue(r, out)
 	}
 }
 
@@ -619,6 +959,9 @@ func hostStorageGet(sess *session) moejs.NativeFunc {
 		}
 		val, err := store.Get(ctx, key)
 		if err != nil {
+			return moejs.Undefined(), err
+		}
+		if err := r.ChargeAlloc(estimateGoValueBytes(val)); err != nil {
 			return moejs.Undefined(), err
 		}
 		return r.FromGo(val)
@@ -680,6 +1023,9 @@ func hostStorageKeys(sess *session) moejs.NativeFunc {
 		}
 		if keys == nil {
 			keys = []string{}
+		}
+		if err := r.ChargeAlloc(estimateGoValueBytes(keys)); err != nil {
+			return moejs.Undefined(), err
 		}
 		return r.FromGo(keys)
 	}
@@ -778,97 +1124,718 @@ func argInt(r *moejs.Realm, args []moejs.Value, index int) (int, error) {
 	}
 }
 
-func argBinary(r *moejs.Realm, args []moejs.Value, index int) ([]byte, error) {
-	value, err := r.ToGoStrict(moejs.Arg(args, index))
-	if err != nil {
-		return nil, err
-	}
-	switch typed := value.(type) {
-	case string:
-		if len(typed) > maxBinaryInputBytes {
+func decodeBinaryValue(raw moejs.Value) ([]byte, error) {
+	if raw.IsString() {
+		text := raw.AsString().GoString()
+		if len(text) > maxBinaryInputBytes {
 			return nil, fmt.Errorf("input exceeds %d bytes", maxBinaryInputBytes)
 		}
-		return []byte(typed), nil
-	case []byte:
-		if typed == nil {
-			return nil, errors.New("detached byte buffer")
-		}
-		if len(typed) > maxBinaryInputBytes {
+		return []byte(text), nil
+	}
+	if data, ok := raw.Uint8ArrayBytes(); ok {
+		if len(data) > maxBinaryInputBytes {
 			return nil, fmt.Errorf("input exceeds %d bytes", maxBinaryInputBytes)
 		}
-		return bytes.Clone(typed), nil
-	default:
-		return nil, errors.New("expected string or Uint8Array")
+		return data, nil
 	}
+	if raw.IsUint8Array() {
+		return nil, errors.New("detached byte buffer")
+	}
+	return nil, errors.New("expected string or Uint8Array")
 }
 
-func argOptionalBinary(r *moejs.Realm, args []moejs.Value, index int) ([]byte, error) {
+func argBinary(_ *moejs.Realm, args []moejs.Value, index int) ([]byte, error) {
+	return decodeBinaryValue(moejs.Arg(args, index))
+}
+
+func argOptionalBinary(_ *moejs.Realm, args []moejs.Value, index int) ([]byte, error) {
 	if index >= len(args) {
 		return nil, nil
 	}
 	raw := moejs.Arg(args, index)
-	if raw == moejs.Undefined() {
+	if raw.IsUndefined() || raw.IsNull() {
 		return nil, nil
 	}
-	value, err := r.ToGoStrict(raw)
-	if err != nil {
-		return nil, err
-	}
-	if value == nil {
-		return nil, nil
-	}
-	switch typed := value.(type) {
-	case string:
-		if len(typed) > maxBinaryInputBytes {
-			return nil, fmt.Errorf("input exceeds %d bytes", maxBinaryInputBytes)
-		}
-		return []byte(typed), nil
-	case []byte:
-		if typed == nil {
-			return nil, errors.New("detached byte buffer")
-		}
-		if len(typed) > maxBinaryInputBytes {
-			return nil, fmt.Errorf("input exceeds %d bytes", maxBinaryInputBytes)
-		}
-		return bytes.Clone(typed), nil
-	default:
-		return nil, errors.New("expected string or Uint8Array")
-	}
+	return decodeBinaryValue(raw)
 }
 
-func argStrictBytes(r *moejs.Realm, args []moejs.Value, index int) ([]byte, error) {
-	value, err := r.ToGoStrict(moejs.Arg(args, index))
-	if err != nil {
-		return nil, err
+func argStrictBytes(_ *moejs.Realm, args []moejs.Value, index int) ([]byte, error) {
+	raw := moejs.Arg(args, index)
+	if data, ok := raw.Uint8ArrayBytes(); ok {
+		if len(data) > maxBinaryInputBytes {
+			return nil, fmt.Errorf("input exceeds %d bytes", maxBinaryInputBytes)
+		}
+		return data, nil
 	}
-	data, ok := value.([]byte)
-	if !ok || data == nil {
-		return nil, errors.New("expected Uint8Array")
+	if raw.IsUint8Array() {
+		return nil, errors.New("detached byte buffer")
 	}
-	if len(data) > maxBinaryInputBytes {
-		return nil, fmt.Errorf("input exceeds %d bytes", maxBinaryInputBytes)
-	}
-	return bytes.Clone(data), nil
+	return nil, errors.New("expected Uint8Array")
 }
 
-func argBytesSlice(r *moejs.Realm, args []moejs.Value, index int) ([][]byte, error) {
-	value, err := r.ToGoStrict(moejs.Arg(args, index))
-	if err != nil {
-		return nil, err
+func decodeStrictBytesChunk(elem moejs.Value, i int) ([]byte, error) {
+	if chunk, ok := elem.Uint8ArrayBytes(); ok {
+		if len(chunk) > maxBinaryInputBytes {
+			return nil, fmt.Errorf("chunks[%d]: input exceeds %d bytes", i, maxBinaryInputBytes)
+		}
+		return chunk, nil
 	}
-	items, ok := value.([]any)
-	if !ok {
+	if elem.IsUint8Array() {
+		return nil, fmt.Errorf("chunks[%d]: detached byte buffer", i)
+	}
+	return nil, fmt.Errorf("chunks[%d]: expected Uint8Array", i)
+}
+
+func argConcatBytes(r *moejs.Realm, args []moejs.Value, index int) ([]byte, error) {
+	raw := moejs.Arg(args, index)
+	if !raw.IsObject() || raw.AsObject().ClassName() != "Array" {
 		return nil, errors.New("expected array of Uint8Array")
 	}
-	out := make([][]byte, len(items))
-	for i, item := range items {
-		chunk, ok := item.([]byte)
-		if !ok || chunk == nil {
-			return nil, fmt.Errorf("chunks[%d]: expected Uint8Array", i)
+	o := raw.AsObject()
+	if o.IsDenseArray() {
+		elems := o.Elements()
+		if len(elems) > maxConcatChunks {
+			return nil, fmt.Errorf("too many chunks: %d exceeds %d", len(elems), maxConcatChunks)
 		}
-		out[i] = bytes.Clone(chunk)
+		total := 0
+		for i, elem := range elems {
+			if i&1023 == 0 {
+				if err := r.CheckInterrupt(); err != nil {
+					return nil, err
+				}
+			}
+			chunk, err := decodeStrictBytesChunk(elem, i)
+			if err != nil {
+				return nil, err
+			}
+			if len(chunk) > maxBinaryInputBytes-total {
+				return nil, fmt.Errorf("concatenated bytes exceed %d bytes", maxBinaryInputBytes)
+			}
+			total += len(chunk)
+		}
+		if total == 0 {
+			return []byte{}, nil
+		}
+		out := make([]byte, 0, total)
+		for i, elem := range elems {
+			if i&1023 == 0 {
+				if err := r.CheckInterrupt(); err != nil {
+					return nil, err
+				}
+			}
+			chunk, _ := elem.Uint8ArrayBytes()
+			out = append(out, chunk...)
+		}
+		return out, nil
+	}
+	length := o.ArrayLength()
+	if uint64(length) > maxConcatChunks {
+		return nil, fmt.Errorf("too many chunks: %d exceeds %d", length, maxConcatChunks)
+	}
+	var out []byte
+	for i := uint32(0); i < length; i++ {
+		if i&255 == 0 {
+			if err := r.CheckInterrupt(); err != nil {
+				return nil, err
+			}
+		}
+		elem, err := o.GetIndex(r, i)
+		if err != nil {
+			return nil, err
+		}
+		chunk, err := decodeStrictBytesChunk(elem, int(i))
+		if err != nil {
+			return nil, err
+		}
+		if len(chunk) > maxBinaryInputBytes-len(out) {
+			return nil, fmt.Errorf("concatenated bytes exceed %d bytes", maxBinaryInputBytes)
+		}
+		out = append(out, chunk...)
+	}
+	if out == nil {
+		return []byte{}, nil
 	}
 	return out, nil
+}
+
+const maxEstimateSteps = 65536
+
+// estimateGoValueBytes returns a bounded, conservative byte estimate of a
+// JSON-shaped Go value passed into or returned from moejs.FromGo. It mirrors
+// moejs's live-heap estimator iteratively so liveDebt pacing and storage.get
+// billing account for unmaterialized Go containers.
+func estimateGoValueBytes(root any) int64 {
+	if root == nil {
+		return 0
+	}
+	limit := MaxAllocBytes + 1
+	var total int64
+	add := func(n int64) bool {
+		if n <= 0 {
+			return total >= limit
+		}
+		total = addSaturating(total, n)
+		if total >= limit {
+			total = limit
+			return true
+		}
+		return false
+	}
+	var stack []any
+	pushOrCount := func(v any) bool {
+		switch x := v.(type) {
+		case nil, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+			return false
+		case string:
+			return add(32 + int64(len(x)))
+		case json.Number:
+			return add(32 + int64(len(x)))
+		case []byte:
+			if cap(x) == 0 {
+				return false
+			}
+			return add(64 + int64(cap(x)))
+		default:
+			stack = append(stack, v)
+			return false
+		}
+	}
+	if pushOrCount(root) {
+		return total
+	}
+	steps := 0
+	for len(stack) > 0 {
+		if steps >= maxEstimateSteps {
+			add(MaxLiveBytes)
+			return total
+		}
+		steps++
+		n := len(stack) - 1
+		cur := stack[n]
+		stack[n] = nil
+		stack = stack[:n]
+		switch x := cur.(type) {
+		case map[string]any:
+			if x == nil {
+				continue
+			}
+			if add(48 + int64(len(x))*48) {
+				return total
+			}
+			for k, v := range x {
+				steps++
+				if add(int64(len(k))) || pushOrCount(v) {
+					return total
+				}
+				if steps >= maxEstimateSteps {
+					add(MaxLiveBytes)
+					return total
+				}
+			}
+		case []any:
+			if cap(x) == 0 {
+				continue
+			}
+			if add(24 + int64(cap(x))*16) {
+				return total
+			}
+			for _, elem := range x {
+				steps++
+				if pushOrCount(elem) {
+					return total
+				}
+				if steps >= maxEstimateSteps {
+					add(MaxLiveBytes)
+					return total
+				}
+			}
+		case map[string]string:
+			if x == nil {
+				continue
+			}
+			if add(48 + int64(len(x))*48) {
+				return total
+			}
+			for k, v := range x {
+				steps++
+				if add(int64(len(k)) + int64(len(v))) {
+					return total
+				}
+				if steps >= maxEstimateSteps {
+					add(MaxLiveBytes)
+					return total
+				}
+			}
+		case []string:
+			if cap(x) == 0 {
+				continue
+			}
+			if add(24 + int64(cap(x))*16) {
+				return total
+			}
+			for _, elem := range x {
+				steps++
+				if add(int64(len(elem))) {
+					return total
+				}
+				if steps >= maxEstimateSteps {
+					add(MaxLiveBytes)
+					return total
+				}
+			}
+		case map[string][]string:
+			if x == nil {
+				continue
+			}
+			if add(48 + int64(len(x))*48) {
+				return total
+			}
+			for k, list := range x {
+				steps++
+				if add(int64(len(k))) {
+					return total
+				}
+				if cap(list) > 0 {
+					if add(24 + int64(cap(list))*16) {
+						return total
+					}
+					for _, elem := range list {
+						steps++
+						if add(int64(len(elem))) {
+							return total
+						}
+						if steps >= maxEstimateSteps {
+							add(MaxLiveBytes)
+							return total
+						}
+					}
+				}
+				if steps >= maxEstimateSteps {
+					add(MaxLiveBytes)
+					return total
+				}
+			}
+		case []map[string]any:
+			if cap(x) == 0 {
+				continue
+			}
+			if add(24 + int64(cap(x))*8) {
+				return total
+			}
+			for _, m := range x {
+				steps++
+				if m != nil {
+					stack = append(stack, m)
+				}
+				if steps >= maxEstimateSteps {
+					add(MaxLiveBytes)
+					return total
+				}
+			}
+		}
+	}
+	return total
+}
+
+func realmString(r *moejs.Realm, s string) (moejs.Value, error) {
+	if s == "" {
+		return moejs.String(""), nil
+	}
+	return r.FromGo(s)
+}
+
+func newObjectFromValue(r *moejs.Realm, tpl *moejs.ObjectTemplate, values ...moejs.Value) (moejs.Value, error) {
+	o, err := r.NewObjectFrom(tpl, values...)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	return moejs.ObjectValue(o), nil
+}
+
+func argToValue(r *moejs.Realm, arg any) (moejs.Value, int64, error) {
+	switch v := arg.(type) {
+	case StreamTransformEvent:
+		val, err := streamEventToValue(r, v)
+		return val, 0, err
+	case *StreamTransformEvent:
+		if v == nil {
+			return moejs.Null(), 0, nil
+		}
+		val, err := streamEventToValue(r, *v)
+		return val, 0, err
+	case StreamTransformContext:
+		return streamCtxToValue(r, v)
+	case *StreamTransformContext:
+		if v == nil {
+			return moejs.Null(), 0, nil
+		}
+		return streamCtxToValue(r, *v)
+	case SegmentItem:
+		val, err := segmentItemToValue(r, v)
+		return val, 0, err
+	case *SegmentItem:
+		if v == nil {
+			return moejs.Null(), 0, nil
+		}
+		val, err := segmentItemToValue(r, *v)
+		return val, 0, err
+	case SegmentFinding:
+		val, err := segmentFindingToValue(r, v)
+		return val, 0, err
+	case *SegmentFinding:
+		if v == nil {
+			return moejs.Null(), 0, nil
+		}
+		val, err := segmentFindingToValue(r, *v)
+		return val, 0, err
+	case []SegmentItem:
+		val, err := segmentItemsToValue(r, v)
+		return val, 0, err
+	case []SegmentFinding:
+		val, err := segmentFindingsToValue(r, v)
+		return val, 0, err
+	case InspectSegmentsBinding:
+		return inspectBindingToValue(r, v)
+	case *InspectSegmentsBinding:
+		if v == nil {
+			return moejs.Null(), 0, nil
+		}
+		return inspectBindingToValue(r, *v)
+	case InspectSegmentsContext:
+		return inspectCtxToValue(r, v)
+	case *InspectSegmentsContext:
+		if v == nil {
+			return moejs.Null(), 0, nil
+		}
+		return inspectCtxToValue(r, *v)
+	case InspectSegmentsInput:
+		val, err := inspectInputToValue(r, v)
+		return val, 0, err
+	case *InspectSegmentsInput:
+		if v == nil {
+			return moejs.Null(), 0, nil
+		}
+		val, err := inspectInputToValue(r, *v)
+		return val, 0, err
+	default:
+		val, err := r.FromGo(arg)
+		if err != nil {
+			return moejs.Undefined(), 0, err
+		}
+		return val, estimateGoValueBytes(arg), nil
+	}
+}
+
+func streamEventToValue(r *moejs.Realm, e StreamTransformEvent) (moejs.Value, error) {
+	dataVal, err := realmString(r, e.Data)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	if e.Event == "" {
+		return newObjectFromValue(r, tplStreamEventDataOnly, dataVal)
+	}
+	eventVal, err := realmString(r, e.Event)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	return newObjectFromValue(r, tplStreamEventFull, dataVal, eventVal)
+}
+
+func streamCtxToValue(r *moejs.Realm, c StreamTransformContext) (moejs.Value, int64, error) {
+	modelVal, err := realmString(r, c.Model)
+	if err != nil {
+		return moejs.Undefined(), 0, err
+	}
+	protocolVal, err := realmString(r, c.Protocol)
+	if err != nil {
+		return moejs.Undefined(), 0, err
+	}
+	siteTypeVal, err := realmString(r, c.SiteType)
+	if err != nil {
+		return moejs.Undefined(), 0, err
+	}
+	if len(c.Settings) == 0 {
+		val, err := newObjectFromValue(r, tplStreamCtxBase, modelVal, protocolVal, siteTypeVal)
+		return val, 0, err
+	}
+	settingsVal, err := r.FromGo(c.Settings)
+	if err != nil {
+		return moejs.Undefined(), 0, err
+	}
+	val, err := newObjectFromValue(r, tplStreamCtxWithSettings, modelVal, protocolVal, settingsVal, siteTypeVal)
+	return val, estimateGoValueBytes(c.Settings), err
+}
+
+func segmentItemToValue(r *moejs.Realm, s SegmentItem) (moejs.Value, error) {
+	fieldVal, err := realmString(r, s.Field)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	idVal, err := realmString(r, s.ID)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	textVal, err := realmString(r, s.Text)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	if s.Role == "" {
+		return newObjectFromValue(r, tplSegmentItemBase, fieldVal, idVal, textVal)
+	}
+	roleVal, err := realmString(r, s.Role)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	return newObjectFromValue(r, tplSegmentItemWithRole, fieldVal, idVal, roleVal, textVal)
+}
+
+func segmentFindingToValue(r *moejs.Realm, f SegmentFinding) (moejs.Value, error) {
+	segVal, err := realmString(r, f.Segment)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	typeVal, err := realmString(r, f.Type)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	hasSource := f.Source != ""
+	hasScore := f.Score != 0
+	switch {
+	case hasSource && hasScore:
+		srcVal, err := realmString(r, f.Source)
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		return newObjectFromValue(r, tplFindingFull, moejs.Int(int64(f.End)), moejs.Number(f.Score), segVal, srcVal, moejs.Int(int64(f.Start)), typeVal)
+	case hasSource:
+		srcVal, err := realmString(r, f.Source)
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		return newObjectFromValue(r, tplFindingSource, moejs.Int(int64(f.End)), segVal, srcVal, moejs.Int(int64(f.Start)), typeVal)
+	case hasScore:
+		return newObjectFromValue(r, tplFindingScore, moejs.Int(int64(f.End)), moejs.Number(f.Score), segVal, moejs.Int(int64(f.Start)), typeVal)
+	default:
+		return newObjectFromValue(r, tplFindingBase, moejs.Int(int64(f.End)), segVal, moejs.Int(int64(f.Start)), typeVal)
+	}
+}
+
+func segmentItemsToValue(r *moejs.Realm, items []SegmentItem) (moejs.Value, error) {
+	if len(items) == 0 {
+		return moejs.ObjectValue(r.NewArrayFromSlice(nil)), nil
+	}
+	if err := r.ChargeAlloc(int64(len(items)) * 16); err != nil {
+		return moejs.Undefined(), err
+	}
+	vals := make([]moejs.Value, len(items))
+	for i, item := range items {
+		val, err := segmentItemToValue(r, item)
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		vals[i] = val
+	}
+	return moejs.ObjectValue(r.NewArrayFromSlice(vals)), nil
+}
+
+func segmentFindingsToValue(r *moejs.Realm, items []SegmentFinding) (moejs.Value, error) {
+	if len(items) == 0 {
+		return moejs.ObjectValue(r.NewArrayFromSlice(nil)), nil
+	}
+	if err := r.ChargeAlloc(int64(len(items)) * 16); err != nil {
+		return moejs.Undefined(), err
+	}
+	vals := make([]moejs.Value, len(items))
+	for i, item := range items {
+		val, err := segmentFindingToValue(r, item)
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		vals[i] = val
+	}
+	return moejs.ObjectValue(r.NewArrayFromSlice(vals)), nil
+}
+
+func inspectBindingToValue(r *moejs.Realm, b InspectSegmentsBinding) (moejs.Value, int64, error) {
+	idVal, err := realmString(r, b.ID)
+	if err != nil {
+		return moejs.Undefined(), 0, err
+	}
+	paramsVal, err := r.FromGo(b.Params)
+	if err != nil {
+		return moejs.Undefined(), 0, err
+	}
+	val, err := newObjectFromValue(r, tplInspectBinding, idVal, paramsVal)
+	return val, estimateGoValueBytes(b.Params), err
+}
+
+func inspectCtxToValue(r *moejs.Realm, c InspectSegmentsContext) (moejs.Value, int64, error) {
+	bindingVal, bindingBytes, err := inspectBindingToValue(r, c.Binding)
+	if err != nil {
+		return moejs.Undefined(), 0, err
+	}
+	endpointVal, err := realmString(r, c.Endpoint)
+	if err != nil {
+		return moejs.Undefined(), 0, err
+	}
+	modelVal, err := realmString(r, c.Model)
+	if err != nil {
+		return moejs.Undefined(), 0, err
+	}
+	if c.Settings == nil {
+		val, err := newObjectFromValue(r, tplInspectCtxBase, bindingVal, endpointVal, modelVal)
+		return val, bindingBytes, err
+	}
+	settingsVal, err := r.FromGo(c.Settings)
+	if err != nil {
+		return moejs.Undefined(), 0, err
+	}
+	val, err := newObjectFromValue(r, tplInspectCtxWithSettings, bindingVal, endpointVal, modelVal, settingsVal)
+	return val, addSaturating(bindingBytes, estimateGoValueBytes(c.Settings)), err
+}
+
+func inspectInputToValue(r *moejs.Realm, in InspectSegmentsInput) (moejs.Value, error) {
+	findingsVal, err := segmentFindingsToValue(r, in.Findings)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	segmentsVal, err := segmentItemsToValue(r, in.Segments)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	return newObjectFromValue(r, tplInspectInput, findingsVal, segmentsVal)
+}
+
+const maxErrorDetailBytes = 4096
+
+func allocLimitCallError(err error, logs []LogEntry, dropped int) *CallError {
+	detail := clipUTF8Bytes(err.Error(), maxErrorDetailBytes)
+	var lim *moejs.AllocLimitError
+	if errors.As(err, &lim) && lim.Stack != "" {
+		stack := clipUTF8Bytes(lim.Stack, maxErrorDetailBytes)
+		detail = clipUTF8Bytes(detail+"\n"+stack, maxErrorDetailBytes)
+	}
+	return &CallError{
+		Kind:        KindHeapLimit,
+		Interrupt:   "alloc_limit",
+		Detail:      detail,
+		Err:         err,
+		Logs:        logs,
+		DroppedLogs: dropped,
+	}
+}
+
+func stepLimitCallError(err error, logs []LogEntry, dropped int) *CallError {
+	detail := clipUTF8Bytes(err.Error(), maxErrorDetailBytes)
+	var lim *moejs.StepLimitError
+	if errors.As(err, &lim) && lim.Stack != "" {
+		stack := clipUTF8Bytes(lim.Stack, maxErrorDetailBytes)
+		detail = clipUTF8Bytes(detail+"\n"+stack, maxErrorDetailBytes)
+	}
+	return &CallError{
+		Kind:        KindTimeout,
+		Interrupt:   "step_limit",
+		Detail:      detail,
+		Err:         err,
+		Logs:        logs,
+		DroppedLogs: dropped,
+	}
+}
+
+func captureExceptionStack(rt *moejs.Runtime, err error) string {
+	var exc *moejs.Exception
+	if errors.As(err, &exc) && exc.Stack == "" && rt != nil {
+		return rt.StackTrace(exc)
+	}
+	return ""
+}
+
+func (s *session) runWithBudgets(maxAlloc int64, allocUsed *int64, maxSteps int64, stepsUsed *int64, fn func() error) error {
+	rt := s.rt
+	if maxAlloc > 0 {
+		if *allocUsed > maxAlloc {
+			s.extraAllocLimitHits++
+			return &moejs.AllocLimitError{Limit: maxAlloc, Used: *allocUsed}
+		}
+		remAlloc := maxAlloc - *allocUsed
+		if remAlloc <= 0 {
+			// SetMaxAllocBytes(0) disables the budget in moejs; use 1 so zero-alloc
+			// operations (e.g., plain ToGo) can still complete while any allocation
+			// either trips immediately or is caught by the post-check below.
+			remAlloc = 1
+		}
+		rt.SetMaxAllocBytes(remAlloc)
+		defer rt.SetMaxAllocBytes(maxAlloc)
+	}
+	if maxSteps > 0 {
+		if *stepsUsed > maxSteps {
+			s.extraStepLimitHits++
+			return &moejs.StepLimitError{Limit: maxSteps, Used: *stepsUsed}
+		}
+		remSteps := maxSteps - *stepsUsed
+		if remSteps <= 0 {
+			// SetMaxSteps(0) disables the budget in moejs; use 1 so zero-step
+			// operations (e.g., plain ToGo or data-property Get) can complete while
+			// any JS frame execution is rejected by the post-check below.
+			remSteps = 1
+		}
+		rt.SetMaxSteps(remSteps)
+		defer rt.SetMaxSteps(maxSteps)
+	}
+	prevAlloc := *allocUsed
+	prevSteps := *stepsUsed
+	err := fn()
+	allocDelta := rt.AllocatedBytes()
+	stepDelta := rt.StepsUsed()
+	*allocUsed = addSaturating(prevAlloc, allocDelta)
+	*stepsUsed = addSaturating(prevSteps, stepDelta)
+
+	if errors.Is(err, moejs.ErrAllocLimit) {
+		if maxAlloc > 0 {
+			var lim *moejs.AllocLimitError
+			if errors.As(err, &lim) {
+				return &moejs.AllocLimitError{
+					Limit:     maxAlloc,
+					Used:      addSaturating(prevAlloc, lim.Used),
+					Requested: lim.Requested,
+					Stack:     lim.Stack,
+				}
+			}
+		}
+		return err
+	}
+	if errors.Is(err, moejs.ErrStepLimit) {
+		if maxSteps > 0 {
+			var lim *moejs.StepLimitError
+			if errors.As(err, &lim) {
+				return &moejs.StepLimitError{
+					Limit: maxSteps,
+					Used:  *stepsUsed,
+					Stack: lim.Stack,
+				}
+			}
+		}
+		return err
+	}
+	if _, interrupted := interruptReason(err); interrupted {
+		return err
+	}
+	if maxAlloc > 0 && *allocUsed > maxAlloc {
+		s.extraAllocLimitHits++
+		return &moejs.AllocLimitError{
+			Limit:     maxAlloc,
+			Used:      prevAlloc,
+			Requested: allocDelta,
+		}
+	}
+	if maxSteps > 0 && *stepsUsed > maxSteps {
+		s.extraStepLimitHits++
+		return &moejs.StepLimitError{
+			Limit: maxSteps,
+			Used:  *stepsUsed,
+		}
+	}
+	return err
 }
 
 func (s *session) call(ctx context.Context, timeout time.Duration, hook moejs.Hook, args []any) (any, []LogEntry, int, bool, error) {
@@ -876,92 +1843,416 @@ func (s *session) call(ctx context.Context, timeout time.Duration, hook moejs.Ho
 }
 
 func (s *session) callWithEnv(ctx context.Context, timeout time.Duration, hook moejs.Hook, env callEnv, args []any) (any, []LogEntry, int, bool, error) {
+	s.hasCallStats = true
+	s.lastStepsUsed = 0
+	s.lastAllocatedBytes = 0
 	if err := ctx.Err(); err != nil {
 		return nil, nil, 0, false, err
 	}
 	s.logs.reset()
-	env.ctx = ctx
+
+	values := make([]moejs.Value, len(args))
+	r := s.rt.Realm()
+	r.SetAllocBudget(MaxAllocBytes)
+	var argErr error
+	var unchargedGoBytes int64
+	for i, arg := range args {
+		var goBytes int64
+		values[i], goBytes, argErr = argToValue(r, arg)
+		if goBytes > 0 {
+			unchargedGoBytes = addSaturating(unchargedGoBytes, goBytes)
+		}
+		if argErr != nil {
+			break
+		}
+	}
+	argErr = r.FinishOutermost(argErr)
+	allocUsed := r.AllocatedBytes()
+	s.lastAllocatedBytes = allocUsed
+	if argErr != nil {
+		s.rt.ReleaseCallData()
+		if errors.Is(argErr, moejs.ErrAllocLimit) {
+			return nil, nil, 0, true, allocLimitCallError(argErr, nil, 0)
+		}
+		return nil, nil, 0, false, argErr
+	}
+
+	callCtx, cancel := context.WithTimeoutCause(ctx, timeout, errHookTimeout)
+	defer cancel()
+	env.ctx = callCtx
 	s.env = env
 	defer func() { s.env = callEnv{} }()
 
-	values := make([]moejs.Value, len(args))
-	for i, arg := range args {
-		value, err := s.rt.FromGo(arg)
-		if err != nil {
-			s.rt.ReleaseCallData()
-			return nil, nil, 0, false, err
-		}
-		values[i] = value
-	}
-	stop := make(chan struct{})
-	exited := make(chan struct{})
-	go func() {
-		defer close(exited)
-		timer := time.NewTimer(timeout)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			s.rt.Interrupt("caller")
-		case <-timer.C:
-			if ctx.Err() != nil {
-				s.rt.Interrupt("caller")
-			} else {
-				s.rt.Interrupt("timeout")
+	maxSteps := s.rt.MaxSteps()
+	var totalSteps int64
+	var out any
+	var excStack string
+	err := s.rt.RunContext(callCtx, func(rt *moejs.Runtime) (runErr error) {
+		defer func() {
+			if runErr != nil {
+				excStack = captureExceptionStack(rt, runErr)
 			}
-		case <-stop:
+		}()
+		var result moejs.Value
+		if callErr := s.runWithBudgets(MaxAllocBytes, &allocUsed, maxSteps, &totalSteps, func() error {
+			var err error
+			result, err = rt.Call(hook, values...)
+			return err
+		}); callErr != nil {
+			return callErr
 		}
-	}()
-	result, err := s.rt.Call(hook, values...)
-	close(stop)
-	<-exited
+		if _, _, ok := moejs.PromiseResult(result); ok {
+			return errReturnedPromise
+		}
+		return s.runWithBudgets(MaxAllocBytes, &allocUsed, maxSteps, &totalSteps, func() error {
+			var toGoErr error
+			out, toGoErr = rt.ToGo(result)
+			return toGoErr
+		})
+	})
+	cancel()
+	s.lastStepsUsed = totalSteps
+	s.lastAllocatedBytes = allocUsed
+	callAlloc := addSaturating(allocUsed, unchargedGoBytes)
 	logs, dropped := s.logs.snapshot()
 	if ctx.Err() != nil {
 		return nil, logs, dropped, true, ctx.Err()
 	}
 	if errors.Is(err, moejs.ErrAllocLimit) {
-		return nil, logs, dropped, true, &CallError{Kind: KindHeapLimit, Interrupt: "alloc_limit", Detail: err.Error(), Err: err, Logs: logs, DroppedLogs: dropped}
+		return nil, logs, dropped, true, allocLimitCallError(err, logs, dropped)
+	}
+	if errors.Is(err, moejs.ErrStepLimit) {
+		return nil, logs, dropped, true, stepLimitCallError(err, logs, dropped)
 	}
 	if errors.Is(err, moejs.ErrResultTooLarge) {
 		s.rt.ClearInterrupt()
 		s.rt.ReleaseCallData()
-		return nil, logs, dropped, false, &CallError{Kind: KindResponseTooLarge, Detail: err.Error(), Err: err, Logs: logs, DroppedLogs: dropped}
+		discard := s.checkLiveLimit(callAlloc) != nil
+		return nil, logs, dropped, discard, &CallError{Kind: KindResponseTooLarge, Detail: clipUTF8Bytes(err.Error(), maxErrorDetailBytes), Err: err, Logs: logs, DroppedLogs: dropped}
 	}
 	if reason, interrupted := interruptReason(err); interrupted {
-		return nil, logs, dropped, true, &CallError{Kind: KindTimeout, Interrupt: reason, Detail: "interrupted: " + reason, Logs: logs, DroppedLogs: dropped}
+		if errors.Is(err, errHookTimeout) || errors.Is(context.Cause(callCtx), errHookTimeout) {
+			reason = "timeout"
+		}
+		return nil, logs, dropped, true, &CallError{Kind: KindTimeout, Interrupt: reason, Detail: "interrupted: " + reason, Err: err, Logs: logs, DroppedLogs: dropped}
+	}
+	if err != nil && errors.Is(context.Cause(callCtx), errHookTimeout) {
+		return nil, logs, dropped, true, &CallError{Kind: KindTimeout, Interrupt: "timeout", Detail: "interrupted: timeout", Err: errHookTimeout, Logs: logs, DroppedLogs: dropped}
 	}
 	s.rt.ClearInterrupt()
+	if errors.Is(err, errReturnedPromise) {
+		s.rt.ReleaseCallData()
+		discard := s.checkLiveLimit(callAlloc) != nil
+		return nil, logs, dropped, discard, &CallError{Kind: KindShape, Detail: "hook returned a promise", Logs: logs, DroppedLogs: dropped}
+	}
 	if err != nil {
-		wrapped := wrapEngineError(err)
+		wrapped := wrapEngineError(err, excStack)
 		if call, ok := wrapped.(*CallError); ok {
 			call.Logs = logs
 			call.DroppedLogs = dropped
 		}
+		if fatalRuntime(wrapped) {
+			return nil, logs, dropped, true, wrapped
+		}
 		s.rt.ReleaseCallData()
-		return nil, logs, dropped, false, wrapped
+		discard := s.checkLiveLimit(callAlloc) != nil
+		return nil, logs, dropped, discard, wrapped
 	}
-	if _, _, ok := moejs.PromiseResult(result); ok {
+	s.rt.ReleaseCallData()
+	if liveErr := s.checkLiveLimit(callAlloc); liveErr != nil {
+		return nil, logs, dropped, true, &CallError{Kind: KindHeapLimit, Interrupt: "live_limit", Detail: clipUTF8Bytes(liveErr.Error(), maxErrorDetailBytes), Err: liveErr, Logs: logs, DroppedLogs: dropped}
+	}
+	return out, logs, dropped, false, nil
+}
+
+func (s *session) openStreamFilter(ctx context.Context, timeout time.Duration, hook moejs.Hook, env callEnv, ctxArg any) (*streamFilterHandle, []LogEntry, int, bool, error) {
+	s.hasCallStats = true
+	s.lastStepsUsed = 0
+	s.lastAllocatedBytes = 0
+	if err := ctx.Err(); err != nil {
+		return nil, nil, 0, false, err
+	}
+	s.logs.reset()
+
+	r := s.rt.Realm()
+	r.SetAllocBudget(MaxAllocBytes)
+	ctxVal, unchargedGoBytes, argErr := argToValue(r, ctxArg)
+	argErr = r.FinishOutermost(argErr)
+	allocUsed := r.AllocatedBytes()
+	s.lastAllocatedBytes = allocUsed
+	if argErr != nil {
 		s.rt.ReleaseCallData()
-		return nil, logs, dropped, false, &CallError{Kind: KindShape, Detail: "hook returned a promise", Logs: logs, DroppedLogs: dropped}
+		if errors.Is(argErr, moejs.ErrAllocLimit) {
+			return nil, nil, 0, true, allocLimitCallError(argErr, nil, 0)
+		}
+		return nil, nil, 0, false, argErr
 	}
-	out, err := s.rt.ToGo(result)
+
+	callCtx, cancel := context.WithTimeoutCause(ctx, timeout, errHookTimeout)
+	defer cancel()
+	env.ctx = callCtx
+	s.env = env
+	defer func() { s.env = callEnv{} }()
+
+	maxSteps := s.rt.MaxSteps()
+	var totalSteps int64
+	var handle *streamFilterHandle
+	var shapeErr *CallError
+	var excStack string
+	err := s.rt.RunContext(callCtx, func(rt *moejs.Runtime) (runErr error) {
+		defer func() {
+			if runErr != nil {
+				excStack = captureExceptionStack(rt, runErr)
+			}
+		}()
+		var filterObj moejs.Value
+		if callErr := s.runWithBudgets(MaxAllocBytes, &allocUsed, maxSteps, &totalSteps, func() error {
+			var err error
+			filterObj, err = rt.Call(hook, ctxVal)
+			return err
+		}); callErr != nil {
+			return callErr
+		}
+		if _, _, ok := moejs.PromiseResult(filterObj); ok {
+			return errReturnedPromise
+		}
+		if !filterObj.IsObject() {
+			shapeErr = shapeError("createStreamFilter must return an object")
+			return nil
+		}
+		var onEventFn moejs.Value
+		if getErr := s.runWithBudgets(MaxAllocBytes, &allocUsed, maxSteps, &totalSteps, func() error {
+			var err error
+			onEventFn, err = rt.Get(filterObj, "onEvent")
+			return err
+		}); getErr != nil {
+			return getErr
+		}
+		if !onEventFn.IsObject() || !onEventFn.AsObject().IsCallable() {
+			shapeErr = shapeError("createStreamFilter: onEvent must be a function")
+			return nil
+		}
+		var onFlushFn moejs.Value
+		if getErr := s.runWithBudgets(MaxAllocBytes, &allocUsed, maxSteps, &totalSteps, func() error {
+			var err error
+			onFlushFn, err = rt.Get(filterObj, "onFlush")
+			return err
+		}); getErr != nil {
+			return getErr
+		}
+		hasFlush := false
+		if !onFlushFn.IsUndefined() && !onFlushFn.IsNull() {
+			if !onFlushFn.IsObject() || !onFlushFn.AsObject().IsCallable() {
+				shapeErr = shapeError("createStreamFilter: onFlush must be a function")
+				return nil
+			}
+			hasFlush = true
+		}
+		handle = &streamFilterHandle{
+			filterObj: filterObj,
+			onEventFn: onEventFn,
+			onFlushFn: onFlushFn,
+			hasFlush:  hasFlush,
+		}
+		return nil
+	})
+	cancel()
+	s.lastStepsUsed = totalSteps
+	s.lastAllocatedBytes = allocUsed
+	callAlloc := addSaturating(allocUsed, unchargedGoBytes)
+	logs, dropped := s.logs.snapshot()
+	if ctx.Err() != nil {
+		return nil, logs, dropped, true, ctx.Err()
+	}
+	if errors.Is(err, moejs.ErrAllocLimit) {
+		return nil, logs, dropped, true, allocLimitCallError(err, logs, dropped)
+	}
+	if errors.Is(err, moejs.ErrStepLimit) {
+		return nil, logs, dropped, true, stepLimitCallError(err, logs, dropped)
+	}
 	if errors.Is(err, moejs.ErrResultTooLarge) {
 		s.rt.ClearInterrupt()
 		s.rt.ReleaseCallData()
-		return nil, logs, dropped, false, &CallError{Kind: KindResponseTooLarge, Detail: err.Error(), Err: err, Logs: logs, DroppedLogs: dropped}
+		discard := s.checkLiveLimit(callAlloc) != nil
+		return nil, logs, dropped, discard, &CallError{Kind: KindResponseTooLarge, Detail: clipUTF8Bytes(err.Error(), maxErrorDetailBytes), Err: err, Logs: logs, DroppedLogs: dropped}
 	}
-	if errors.Is(err, moejs.ErrAllocLimit) {
-		return nil, logs, dropped, true, &CallError{Kind: KindHeapLimit, Interrupt: "alloc_limit", Detail: err.Error(), Err: err, Logs: logs, DroppedLogs: dropped}
+	if reason, interrupted := interruptReason(err); interrupted {
+		if errors.Is(err, errHookTimeout) || errors.Is(context.Cause(callCtx), errHookTimeout) {
+			reason = "timeout"
+		}
+		return nil, logs, dropped, true, &CallError{Kind: KindTimeout, Interrupt: reason, Detail: "interrupted: " + reason, Err: err, Logs: logs, DroppedLogs: dropped}
 	}
-	s.rt.ReleaseCallData()
+	if err != nil && errors.Is(context.Cause(callCtx), errHookTimeout) {
+		return nil, logs, dropped, true, &CallError{Kind: KindTimeout, Interrupt: "timeout", Detail: "interrupted: timeout", Err: errHookTimeout, Logs: logs, DroppedLogs: dropped}
+	}
+	s.rt.ClearInterrupt()
+	if errors.Is(err, errReturnedPromise) {
+		s.rt.ReleaseCallData()
+		discard := s.checkLiveLimit(callAlloc) != nil
+		return nil, logs, dropped, discard, &CallError{Kind: KindShape, Detail: "hook returned a promise", Logs: logs, DroppedLogs: dropped}
+	}
+	if shapeErr != nil {
+		shapeErr.Logs = logs
+		shapeErr.DroppedLogs = dropped
+		s.rt.ReleaseCallData()
+		discard := s.checkLiveLimit(callAlloc) != nil
+		return nil, logs, dropped, discard, shapeErr
+	}
 	if err != nil {
-		wrapped := wrapEngineError(err)
+		wrapped := wrapEngineError(err, excStack)
 		if call, ok := wrapped.(*CallError); ok {
 			call.Logs = logs
 			call.DroppedLogs = dropped
 		}
-		return nil, logs, dropped, false, wrapped
+		if fatalRuntime(wrapped) {
+			return nil, logs, dropped, true, wrapped
+		}
+		s.rt.ReleaseCallData()
+		discard := s.checkLiveLimit(callAlloc) != nil
+		return nil, logs, dropped, discard, wrapped
+	}
+	s.rt.ReleaseCallData()
+	if liveErr := s.checkLiveLimitFilter(callAlloc, handle); liveErr != nil {
+		handle.clear()
+		return nil, logs, dropped, true, &CallError{Kind: KindHeapLimit, Interrupt: "live_limit", Detail: clipUTF8Bytes(liveErr.Error(), maxErrorDetailBytes), Err: liveErr, Logs: logs, DroppedLogs: dropped}
+	}
+	return handle, logs, dropped, false, nil
+}
+
+func (s *session) callStreamFilter(ctx context.Context, timeout time.Duration, handle *streamFilterHandle, isFlush bool, env callEnv, event StreamTransformEvent) (any, []LogEntry, int, bool, error) {
+	s.hasCallStats = true
+	s.lastStepsUsed = 0
+	s.lastAllocatedBytes = 0
+	if err := ctx.Err(); err != nil {
+		return nil, nil, 0, false, err
+	}
+	s.logs.reset()
+
+	var allocUsed int64
+	var unchargedGoBytes int64
+	var eventVal moejs.Value
+	fn := handle.onEventFn
+	if isFlush {
+		fn = handle.onFlushFn
+	} else {
+		r := s.rt.Realm()
+		r.SetAllocBudget(MaxAllocBytes)
+		var argErr error
+		eventVal, unchargedGoBytes, argErr = argToValue(r, event)
+		argErr = r.FinishOutermost(argErr)
+		allocUsed = r.AllocatedBytes()
+		s.lastAllocatedBytes = allocUsed
+		if argErr != nil {
+			s.rt.ReleaseCallData()
+			if errors.Is(argErr, moejs.ErrAllocLimit) {
+				return nil, nil, 0, true, allocLimitCallError(argErr, nil, 0)
+			}
+			return nil, nil, 0, false, argErr
+		}
+	}
+
+	callCtx, cancel := context.WithTimeoutCause(ctx, timeout, errHookTimeout)
+	defer cancel()
+	env.ctx = callCtx
+	s.env = env
+	defer func() { s.env = callEnv{} }()
+
+	maxSteps := s.rt.MaxSteps()
+	var totalSteps int64
+	var out any
+	var excStack string
+	err := s.rt.RunContext(callCtx, func(rt *moejs.Runtime) (runErr error) {
+		defer func() {
+			if runErr != nil {
+				excStack = captureExceptionStack(rt, runErr)
+			}
+		}()
+		var result moejs.Value
+		if callErr := s.runWithBudgets(MaxAllocBytes, &allocUsed, maxSteps, &totalSteps, func() error {
+			var err error
+			if isFlush {
+				result, err = rt.CallFunction(fn, handle.filterObj)
+			} else {
+				result, err = rt.CallFunction(fn, handle.filterObj, eventVal)
+			}
+			return err
+		}); callErr != nil {
+			return callErr
+		}
+		if _, _, ok := moejs.PromiseResult(result); ok {
+			return errReturnedPromise
+		}
+		return s.runWithBudgets(MaxAllocBytes, &allocUsed, maxSteps, &totalSteps, func() error {
+			var toGoErr error
+			out, toGoErr = rt.ToGo(result)
+			return toGoErr
+		})
+	})
+	cancel()
+	s.lastStepsUsed = totalSteps
+	s.lastAllocatedBytes = allocUsed
+	callAlloc := addSaturating(allocUsed, unchargedGoBytes)
+	logs, dropped := s.logs.snapshot()
+	if ctx.Err() != nil {
+		return nil, logs, dropped, true, ctx.Err()
+	}
+	if errors.Is(err, moejs.ErrAllocLimit) {
+		return nil, logs, dropped, true, allocLimitCallError(err, logs, dropped)
+	}
+	if errors.Is(err, moejs.ErrStepLimit) {
+		return nil, logs, dropped, true, stepLimitCallError(err, logs, dropped)
+	}
+	if errors.Is(err, moejs.ErrResultTooLarge) {
+		s.rt.ClearInterrupt()
+		s.rt.ReleaseCallData()
+		discard := s.checkLiveLimitFilter(callAlloc, handle) != nil
+		return nil, logs, dropped, discard, &CallError{Kind: KindResponseTooLarge, Detail: clipUTF8Bytes(err.Error(), maxErrorDetailBytes), Err: err, Logs: logs, DroppedLogs: dropped}
+	}
+	if reason, interrupted := interruptReason(err); interrupted {
+		if errors.Is(err, errHookTimeout) || errors.Is(context.Cause(callCtx), errHookTimeout) {
+			reason = "timeout"
+		}
+		return nil, logs, dropped, true, &CallError{Kind: KindTimeout, Interrupt: reason, Detail: "interrupted: " + reason, Err: err, Logs: logs, DroppedLogs: dropped}
+	}
+	if err != nil && errors.Is(context.Cause(callCtx), errHookTimeout) {
+		return nil, logs, dropped, true, &CallError{Kind: KindTimeout, Interrupt: "timeout", Detail: "interrupted: timeout", Err: errHookTimeout, Logs: logs, DroppedLogs: dropped}
+	}
+	s.rt.ClearInterrupt()
+	if errors.Is(err, errReturnedPromise) {
+		s.rt.ReleaseCallData()
+		discard := s.checkLiveLimitFilter(callAlloc, handle) != nil
+		return nil, logs, dropped, discard, &CallError{Kind: KindShape, Detail: "hook returned a promise", Logs: logs, DroppedLogs: dropped}
+	}
+	if err != nil {
+		wrapped := wrapEngineError(err, excStack)
+		if call, ok := wrapped.(*CallError); ok {
+			call.Logs = logs
+			call.DroppedLogs = dropped
+		}
+		if fatalRuntime(wrapped) {
+			return nil, logs, dropped, true, wrapped
+		}
+		s.rt.ReleaseCallData()
+		discard := s.checkLiveLimitFilter(callAlloc, handle) != nil
+		return nil, logs, dropped, discard, wrapped
+	}
+	s.rt.ReleaseCallData()
+	if liveErr := s.checkLiveLimitFilter(callAlloc, handle); liveErr != nil {
+		return nil, logs, dropped, true, &CallError{Kind: KindHeapLimit, Interrupt: "live_limit", Detail: clipUTF8Bytes(liveErr.Error(), maxErrorDetailBytes), Err: liveErr, Logs: logs, DroppedLogs: dropped}
 	}
 	return out, logs, dropped, false, nil
+}
+
+func (s *session) finishStreamFilter(handle *streamFilterHandle, poisoned bool) bool {
+	if handle != nil {
+		handle.clear()
+	}
+	if poisoned {
+		return true
+	}
+	s.rt.ClearInterrupt()
+	s.rt.ReleaseCallData()
+	return s.forceCheckLiveLimit() != nil
 }
 
 func (s *session) exportMeta() (map[string]any, error) {
@@ -969,10 +2260,23 @@ func (s *session) exportMeta() (map[string]any, error) {
 	if !ok {
 		return nil, fmt.Errorf("meta export is missing")
 	}
-	out, err := s.rt.ToGo(value)
+	metaCtx, cancel := context.WithTimeoutCause(context.Background(), loadHookTimeout, errHookTimeout)
+	defer cancel()
+	var out any
+	var excStack string
+	err := s.rt.RunContext(metaCtx, func(rt *moejs.Runtime) error {
+		var toGoErr error
+		out, toGoErr = rt.ToGo(value)
+		if toGoErr != nil {
+			excStack = captureExceptionStack(rt, toGoErr)
+		}
+		return toGoErr
+	})
+	cancel()
+	s.rt.ClearInterrupt()
 	s.rt.ReleaseCallData()
 	if err != nil {
-		return nil, err
+		return nil, classifySessionError(err, metaCtx, excStack)
 	}
 	meta, ok := out.(map[string]any)
 	if !ok {
@@ -1004,29 +2308,38 @@ func fatalRuntime(err error) bool {
 	return errors.As(err, &internal)
 }
 
-func wrapEngineError(err error) error {
+func wrapEngineError(err error, capturedStack string) error {
 	var call *CallError
 	if errors.As(err, &call) {
 		return call
 	}
 	var exception *moejs.Exception
 	if errors.As(err, &exception) {
-		detail := exception.Message()
-		if detail == "" {
-			detail = exception.Error()
+		rawDetail := exception.Message()
+		if rawDetail == "" {
+			rawDetail = exception.Error()
 		}
-		stack := exception.Stack
-		if len(stack) > 4096 {
-			stack = stack[:4096]
-		}
-		if stack != "" {
-			detail += "\n" + stack
+		detail := clipUTF8Bytes(rawDetail, maxErrorDetailBytes)
+		if exception.Stack != "" {
+			if rawDetail == "" || strings.Contains(exception.Stack, rawDetail) {
+				detail = clipUTF8Bytes(exception.Stack, maxErrorDetailBytes)
+			} else {
+				stack := clipUTF8Bytes(exception.Stack, maxErrorDetailBytes)
+				detail = clipUTF8Bytes(detail+"\n"+stack, maxErrorDetailBytes)
+			}
+		} else if capturedStack != "" {
+			if rawDetail == "" || strings.Contains(capturedStack, rawDetail) {
+				detail = clipUTF8Bytes(capturedStack, maxErrorDetailBytes)
+			} else {
+				rtStack := clipUTF8Bytes(capturedStack, maxErrorDetailBytes)
+				detail = clipUTF8Bytes(detail+"\n"+rtStack, maxErrorDetailBytes)
+			}
 		}
 		return &CallError{Kind: KindException, Detail: detail, Err: err}
 	}
 	var internal *moejs.InternalError
 	if errors.As(err, &internal) {
-		return &CallError{Kind: KindInternal, Detail: internal.Error(), Err: err}
+		return &CallError{Kind: KindInternal, Detail: clipUTF8Bytes(internal.Error(), maxErrorDetailBytes), Err: err}
 	}
-	return &CallError{Kind: KindException, Detail: err.Error(), Err: err}
+	return &CallError{Kind: KindException, Detail: clipUTF8Bytes(err.Error(), maxErrorDetailBytes), Err: err}
 }

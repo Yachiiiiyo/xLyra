@@ -24,11 +24,6 @@ func TestCallbackRelaysTrimStateBeforeStoreAccess(t *testing.T) {
 			target:  "/auth/callback",
 			handler: (&codexCallbackRelay{}).handleCallback,
 		},
-		{
-			name:    "antigravity",
-			target:  "/oauth/antigravity/callback",
-			handler: (&antigravityCallbackRelay{}).handleCallback,
-		},
 	}
 
 	for _, tt := range tests {
@@ -70,35 +65,6 @@ func TestCallbackRelaysAlreadyStartedSkipListener(t *testing.T) {
 	codexRelay.mu.RUnlock()
 	if gotCodexDB != fakeCodexStore || gotCodexServer != nil || !gotCodexStarted {
 		t.Fatalf("codex relay state = db:%p server:%p started:%v", gotCodexDB, gotCodexServer, gotCodexStarted)
-	}
-
-	fakeAntigravityStore := &store.Store{}
-	antigravityRelay.mu.Lock()
-	originalAntigravityDB := antigravityRelay.db
-	originalAntigravityServer := antigravityRelay.server
-	originalAntigravityStarted := antigravityRelay.started
-	antigravityRelay.db = nil
-	antigravityRelay.server = nil
-	antigravityRelay.started = true
-	antigravityRelay.mu.Unlock()
-	defer func() {
-		antigravityRelay.mu.Lock()
-		antigravityRelay.db = originalAntigravityDB
-		antigravityRelay.server = originalAntigravityServer
-		antigravityRelay.started = originalAntigravityStarted
-		antigravityRelay.mu.Unlock()
-	}()
-
-	if err := ensureAntigravityCallbackRelay(fakeAntigravityStore); err != nil {
-		t.Fatalf("ensureAntigravityCallbackRelay already started: %v", err)
-	}
-	antigravityRelay.mu.RLock()
-	gotAntigravityDB := antigravityRelay.db
-	gotAntigravityServer := antigravityRelay.server
-	gotAntigravityStarted := antigravityRelay.started
-	antigravityRelay.mu.RUnlock()
-	if gotAntigravityDB != fakeAntigravityStore || gotAntigravityServer != nil || !gotAntigravityStarted {
-		t.Fatalf("antigravity relay state = db:%p server:%p started:%v", gotAntigravityDB, gotAntigravityServer, gotAntigravityStarted)
 	}
 }
 

@@ -144,7 +144,7 @@ func TestAutomationEndToEnd(t *testing.T) {
 
 	// Bad bindings are refused with a reason the admin can act on.
 	other, _ := store.NewOAuthConnectionRepository(st.DB()).Save(ctx, store.OAuthConnection{
-		Provider: "antigravity", Email: "other@example.com", Status: "connected", RawProfile: store.JSON("{}"), Metadata: store.JSON("{}"),
+		Provider: "grok", Email: "other@example.com", Status: "connected", RawProfile: store.JSON("{}"), Metadata: store.JSON("{}"),
 	})
 	// The picker lists the accounts the admin pages list: those with a site.
 	for slug, account := range map[string]store.OAuthConnection{"codex": conn, "other": other} {
@@ -276,8 +276,8 @@ func TestAutomationEndToEnd(t *testing.T) {
 		t.Fatalf("account options = %+v, %v", accountOptions, err)
 	}
 	for _, option := range accountOptions {
-		if (option.Description == "antigravity") != option.Disabled {
-			t.Fatalf("account option %+v: only the antigravity account is ruled out", option)
+		if (option.Description == "grok") != option.Disabled {
+			t.Fatalf("account option %+v: only the grok account is ruled out", option)
 		}
 	}
 	if _, err := manager.AutomationOptions(ctx, "acme-reset", "level"); err == nil {

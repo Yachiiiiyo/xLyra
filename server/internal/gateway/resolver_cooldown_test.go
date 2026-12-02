@@ -40,12 +40,6 @@ func TestOpenAIProtocolResolverEndpointBranches(t *testing.T) {
 			want:      "codex_responses",
 		},
 		{
-			name:      "antigravity images endpoint",
-			request:   typedGatewayRequest(gatewayEndpointImagesGenerations, map[string]any{"model": "gemini-3-pro-image", "prompt": "draw"}),
-			candidate: resolverCooldownCandidate("antigravity"),
-			want:      "antigravity_image_generate_content",
-		},
-		{
 			name:      "google images endpoint",
 			request:   typedGatewayRequest(gatewayEndpointImagesGenerations, map[string]any{"model": "gemini-image", "prompt": "draw"}),
 			candidate: resolverCooldownCandidate("google_gemini"),
@@ -56,12 +50,6 @@ func TestOpenAIProtocolResolverEndpointBranches(t *testing.T) {
 			request:   typedGatewayRequest(gatewayEndpointChatCompletions, map[string]any{"model": "gpt-5-codex", "messages": []any{map[string]any{"role": "user", "content": "hi"}}}),
 			candidate: resolverCooldownCandidate("codex"),
 			want:      "codex_responses",
-		},
-		{
-			name:      "antigravity chat endpoint",
-			request:   typedGatewayRequest(gatewayEndpointChatCompletions, map[string]any{"model": "gemini-3-pro", "messages": []any{map[string]any{"role": "user", "content": "hi"}}}),
-			candidate: resolverCooldownCandidate("antigravity"),
-			want:      "antigravity_generate_content",
 		},
 		{
 			name:      "google chat endpoint",
@@ -349,16 +337,16 @@ func TestCooldownInputForFailureClassifiesRetryableFailures(t *testing.T) {
 			wantModelID:  true,
 		},
 		{
-			name:      "classified antigravity credential default duration",
-			candidate: resolverCooldownCandidate("antigravity"),
+			name:      "classified codex credential default duration",
+			candidate: resolverCooldownCandidate("codex"),
 			result: gatewayAttemptResult{
 				statusCode:    http.StatusTooManyRequests,
-				errorType:     "antigravity_oauth_rate_limited",
+				errorType:     "codex_usage_limit_reached",
 				credentialID:  credentialID,
 				cooldownScope: "credential",
 			},
 			wantScope:        "credential",
-			wantReason:       "antigravity_oauth_rate_limited",
+			wantReason:       "codex_usage_limit_reached",
 			wantDuration:     5 * time.Minute,
 			wantCredentialID: true,
 		},
@@ -429,7 +417,7 @@ func TestCooldownInputForFailureSkipsNonCooldownBranches(t *testing.T) {
 	}
 }
 
-func TestClassifyGatewayUpstreamErrorCodexAndAntigravityBranches(t *testing.T) {
+func TestClassifyGatewayUpstreamErrorProviderBranches(t *testing.T) {
 	t.Parallel()
 
 	now := time.Unix(1_700_000_000, 0)
@@ -468,20 +456,6 @@ func TestClassifyGatewayUpstreamErrorCodexAndAntigravityBranches(t *testing.T) {
 			wantReason:        "codex_usage_limit_reached",
 			wantDuration:      45 * time.Second,
 			wantRetryAfterSec: 45,
-		},
-		{
-			name:      "antigravity rate limited",
-			candidate: resolverCooldownCandidate("antigravity"),
-			result:    gatewayAttemptResult{statusCode: http.StatusBadGateway, upstreamStatusCode: http.StatusTooManyRequests, errorType: "upstream_http_error"},
-			body: []byte(`{"error":{"message":"quota exhausted","details":[` +
-				`{"reason":"RATE_LIMIT_EXCEEDED","retryDelay":"7s"}` +
-				`]}}`),
-			wantStatus:        http.StatusTooManyRequests,
-			wantType:          "antigravity_model_rate_limited",
-			wantScope:         "model",
-			wantReason:        "antigravity_model_rate_limited",
-			wantDuration:      7 * time.Second,
-			wantRetryAfterSec: 7,
 		},
 		{
 			name:              "xlyra daily api key quota",

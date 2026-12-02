@@ -98,7 +98,7 @@ func (e *googleGeminiStreamEncoder) EncodeEvent(event canonicalStreamEvent) erro
 			call["id"] = callID
 		}
 		part := map[string]any{"functionCall": call}
-		addAntigravityThoughtSignature(part, event.ToolCallMetadata)
+		addGeminiThoughtSignature(part, event.ToolCallMetadata)
 		return e.writeCandidate(part)
 	case canonicalStreamEventUsage:
 		if event.Usage.TotalTokens > 0 || event.Usage.PromptTokens > 0 || event.Usage.CompletionTokens > 0 {

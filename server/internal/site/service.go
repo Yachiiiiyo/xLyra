@@ -2287,27 +2287,6 @@ func (s *Service) SystemAuth(ctx context.Context, siteID uuid.UUID) (adapter.Sys
 			Metadata: connection.Metadata,
 		}, nil
 	}
-	if normalizeSiteType(site.SiteType) == "antigravity" {
-		connection, err := s.oauth.EnsureAntigravityConnectionFresh(ctx, siteID)
-		if err != nil {
-			return adapter.SystemAuth{}, err
-		}
-		return adapter.SystemAuth{
-			Provider:     "antigravity",
-			ConnectionID: connection.Connection.ID,
-			AccessToken:  connection.AccessToken,
-			RefreshToken: connection.RefreshToken,
-			AccountID:    connection.AccountID,
-			Email:        connection.Email,
-			ExpiresAt: func() time.Time {
-				if connection.Connection.ExpiresAt.Valid {
-					return connection.Connection.ExpiresAt.Time
-				}
-				return time.Time{}
-			}(),
-			Metadata: connection.Metadata,
-		}, nil
-	}
 	if normalizeSiteType(site.SiteType) == "claude_code" {
 		connection, err := s.oauth.EnsureClaudeCodeConnectionFresh(ctx, siteID)
 		if err != nil {
@@ -2805,8 +2784,6 @@ func capabilityProviderForSite(siteType string) string {
 		return "zhipuai"
 	case "codex":
 		return "openai"
-	case "antigravity":
-		return "google"
 	case "claude_code":
 		return "anthropic"
 	case "anthropic":

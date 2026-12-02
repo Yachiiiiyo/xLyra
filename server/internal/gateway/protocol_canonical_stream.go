@@ -120,11 +120,8 @@ func buildStreamProtocolSpecs() map[canonicalProtocol]streamProtocolSpec {
 				return newOpenAIResponsesStreamEncoder(options, w, capture)
 			},
 		},
-		canonicalProtocolAntigravity: {
-			NewDecoder: func() canonicalStreamDecoder { return &antigravityStreamDecoder{} },
-		},
 		canonicalProtocolGoogleGemini: {
-			NewDecoder: func() canonicalStreamDecoder { return &antigravityStreamDecoder{} },
+			NewDecoder: func() canonicalStreamDecoder { return &googleGeminiStreamDecoder{} },
 			NewEncoder: func(options canonicalStreamOptions, w http.ResponseWriter, capture *streamCaptureState) canonicalStreamEncoder {
 				return newGoogleGeminiStreamEncoder(options, w, capture)
 			},
@@ -388,7 +385,7 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 }
 
 func shouldSynthesizeEOFCompletion(protocol canonicalProtocol) bool {
-	return protocol == canonicalProtocolAntigravity
+	return protocol == canonicalProtocolGoogleGemini
 }
 
 func chatFinishReasonIsIncomplete(finishReason string) bool {
@@ -730,16 +727,15 @@ func responsesAdvancedStreamEvent(data string, event responsesStreamEvent) ([]ca
 	return nil, nil
 }
 
-type antigravityStreamDecoder struct {
-	responseID           string
-	createdAt            int64
-	createdSent          bool
-	textualToolUseBuffer strings.Builder
-	streamedText         strings.Builder
-	groundingEmitted     bool
+type googleGeminiStreamDecoder struct {
+	responseID       string
+	createdAt        int64
+	createdSent      bool
+	streamedText     strings.Builder
+	groundingEmitted bool
 }
 
-func (d *antigravityStreamDecoder) DecodeLine(line []byte) ([]canonicalStreamEvent, error) {
+func (d *googleGeminiStreamDecoder) DecodeLine(line []byte) ([]canonicalStreamEvent, error) {
 	data, done, ok := sseDataFromLine(line)
 	if !ok {
 		return nil, nil
@@ -751,10 +747,7 @@ func (d *antigravityStreamDecoder) DecodeLine(line []byte) ([]canonicalStreamEve
 	if err := json.Unmarshal([]byte(data), &root); err != nil {
 		return nil, nil
 	}
-	if response, ok := root["response"].(map[string]any); ok {
-		root = response
-	}
-	if message := antigravityStreamErrorMessage(root); message != "" {
+	if message := googleGeminiStreamErrorMessage(root); message != "" {
 		return []canonicalStreamEvent{{Type: canonicalStreamEventError, ErrorMessage: message}}, nil
 	}
 	if d.responseID == "" {
@@ -763,13 +756,9 @@ func (d *antigravityStreamDecoder) DecodeLine(line []byte) ([]canonicalStreamEve
 	if d.createdAt == 0 {
 		d.createdAt = time.Now().Unix()
 	}
-	text, toolCalls := antigravityGeminiOutput(root)
+	text, toolCalls := googleGeminiOutput(root)
 	events := []canonicalStreamEvent{}
-	usage := antigravityUsage(root)
-	text, bufferedToolCalls, flushBufferedText := d.consumeTextualToolUseStreamText(text, antigravityRawFinishReason(root))
-	if len(bufferedToolCalls) > 0 {
-		toolCalls = append(toolCalls, bufferedToolCalls...)
-	}
+	usage := googleGeminiUsage(root)
 	if !d.createdSent && (text != "" || len(toolCalls) > 0 || usage.TotalTokens > 0 || usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
 		d.createdSent = true
 		events = append(events, canonicalStreamEvent{
@@ -787,7 +776,6 @@ func (d *antigravityStreamDecoder) DecodeLine(line []byte) ([]canonicalStreamEve
 		})
 	}
 	d.streamedText.WriteString(text)
-	d.streamedText.WriteString(flushBufferedText)
 	if !d.groundingEmitted {
 		if item, citations := webSearchItemsFromGemini(root, d.streamedText.String()); item != nil {
 			d.groundingEmitted = true
@@ -802,27 +790,11 @@ func (d *antigravityStreamDecoder) DecodeLine(line []byte) ([]canonicalStreamEve
 			}
 		}
 	}
-	for _, thinking := range antigravityGeminiThinking(root) {
+	for _, thinking := range googleGeminiThinking(root) {
 		events = append(events, canonicalStreamEvent{
 			Type:  canonicalStreamEventReasoningDelta,
 			ID:    d.responseID,
 			Delta: thinking.Thinking,
-		})
-	}
-	if flushBufferedText != "" {
-		if !d.createdSent {
-			d.createdSent = true
-			events = append(events, canonicalStreamEvent{
-				Type:      canonicalStreamEventCreated,
-				ID:        d.responseID,
-				CreatedAt: d.createdAt,
-			})
-		}
-		events = append(events, canonicalStreamEvent{
-			Type:      canonicalStreamEventTextDelta,
-			ID:        d.responseID,
-			CreatedAt: d.createdAt,
-			Delta:     flushBufferedText,
 		})
 	}
 	for _, toolCall := range toolCalls {
@@ -840,7 +812,7 @@ func (d *antigravityStreamDecoder) DecodeLine(line []byte) ([]canonicalStreamEve
 	if usage.TotalTokens > 0 || usage.PromptTokens > 0 || usage.CompletionTokens > 0 {
 		events = append(events, canonicalStreamEvent{Type: canonicalStreamEventUsage, Usage: usage})
 	}
-	if finishReason := antigravityFinishReason(root); finishReason != "" && finishReason != "stop" {
+	if finishReason := googleGeminiFinishReason(root); finishReason != "" && finishReason != "stop" {
 		eventType := canonicalStreamEventCompleted
 		if chatFinishReasonIsIncomplete(finishReason) {
 			eventType = canonicalStreamEventIncomplete
@@ -853,44 +825,6 @@ func (d *antigravityStreamDecoder) DecodeLine(line []byte) ([]canonicalStreamEve
 		})
 	}
 	return events, nil
-}
-
-func (d *antigravityStreamDecoder) consumeTextualToolUseStreamText(text string, finishReason string) (string, []map[string]any, string) {
-	if d.textualToolUseBuffer.Len() > 0 || antigravityMaybeTextualToolUsePrefix(text) {
-		if text != "" {
-			d.textualToolUseBuffer.WriteString(text)
-		}
-		buffered := d.textualToolUseBuffer.String()
-		if toolCalls := antigravityToolCallsFromText(buffered); len(toolCalls) > 0 {
-			d.textualToolUseBuffer.Reset()
-			return "", toolCalls, ""
-		}
-		if antigravityShouldKeepBufferingTextualToolUse(buffered, finishReason) {
-			return "", nil, ""
-		}
-		d.textualToolUseBuffer.Reset()
-		return "", nil, buffered
-	}
-	return text, nil, ""
-}
-
-func antigravityMaybeTextualToolUsePrefix(text string) bool {
-	trimmed := strings.TrimSpace(strings.TrimPrefix(text, "\ufeff"))
-	if strings.HasPrefix(trimmed, "```") {
-		return true
-	}
-	return strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{")
-}
-
-func antigravityShouldKeepBufferingTextualToolUse(buffered string, finishReason string) bool {
-	if strings.TrimSpace(finishReason) != "" {
-		return false
-	}
-	trimmed := strings.TrimSpace(buffered)
-	if len(trimmed) > 65536 {
-		return false
-	}
-	return antigravityMaybeTextualToolUsePrefix(trimmed)
 }
 
 type anthropicMessagesStreamDecoder struct {
@@ -2912,7 +2846,7 @@ func anthropicStreamErrorMessage(value map[string]any) string {
 	)
 }
 
-func antigravityStreamErrorMessage(root map[string]any) string {
+func googleGeminiStreamErrorMessage(root map[string]any) string {
 	if root == nil {
 		return ""
 	}
@@ -2924,7 +2858,7 @@ func antigravityStreamErrorMessage(root map[string]any) string {
 			stringFromMapAny(value, "message"),
 			stringFromMapAny(value, "code"),
 			stringFromMapAny(value, "status"),
-			"antigravity stream returned an error",
+			"gemini stream returned an error",
 		)
 	}
 	return ""

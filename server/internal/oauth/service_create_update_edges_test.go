@@ -18,7 +18,6 @@ func TestStartOAuthFlowsRejectUnmarshalablePayloadsWhenRelaysAlreadyStartedOffli
 	ctx := context.Background()
 
 	setCodexRelayStartedForCreateUpdateTest(t, true)
-	setAntigravityRelayStartedForCreateUpdateTest(t, true)
 
 	service := NewService(oauthStoreWithGorm(t, oauthGormWithCreate(t, func(tx *gorm.DB) {
 		tx.AddError(errors.New("marshal guards should not create sessions"))
@@ -31,13 +30,13 @@ func TestStartOAuthFlowsRejectUnmarshalablePayloadsWhenRelaysAlreadyStartedOffli
 		t.Fatalf("StartCodexFlow metadata marshal error = %v, want metadata marshal guard", err)
 	}
 
-	if _, err := service.StartAntigravityFlow(ctx, StartAntigravityFlowParams{
+	if _, err := service.StartCodexFlow(ctx, StartCodexFlowParams{
 		PublicBaseURL: "https://backend.example.test",
 		Site: PendingSite{
 			GatewayConfig: []byte(`{`),
 		},
 	}); err == nil || !strings.Contains(err.Error(), "marshal oauth site payload") {
-		t.Fatalf("StartAntigravityFlow site marshal error = %v, want site marshal guard", err)
+		t.Fatalf("StartCodexFlow site marshal error = %v, want site marshal guard", err)
 	}
 }
 
@@ -52,18 +51,6 @@ func TestCallbackRelaysReturnListenErrorsWhenPortsAreBusyOffline(t *testing.T) {
 
 	if err := ensureCodexCallbackRelay(&store.Store{}); err == nil || !strings.Contains(err.Error(), "codex oauth callback relay failed to listen") {
 		t.Fatalf("ensureCodexCallbackRelay error = %v, want listen failure", err)
-	}
-
-	setAntigravityRelayStartedForCreateUpdateTest(t, false)
-
-	antigravityListener, err := net.Listen("tcp", ":1456")
-	if err != nil {
-		t.Fatalf("occupy antigravity relay port: %v", err)
-	}
-	defer antigravityListener.Close()
-
-	if err := ensureAntigravityCallbackRelay(&store.Store{}); err == nil || !strings.Contains(err.Error(), "antigravity oauth callback relay failed to listen") {
-		t.Fatalf("ensureAntigravityCallbackRelay error = %v, want listen failure", err)
 	}
 }
 
@@ -164,26 +151,5 @@ func setCodexRelayStartedForCreateUpdateTest(t *testing.T, started bool) {
 		codexRelay.server = originalServer
 		codexRelay.started = originalStarted
 		codexRelay.mu.Unlock()
-	})
-}
-
-func setAntigravityRelayStartedForCreateUpdateTest(t *testing.T, started bool) {
-	t.Helper()
-
-	antigravityRelay.mu.Lock()
-	originalDB := antigravityRelay.db
-	originalServer := antigravityRelay.server
-	originalStarted := antigravityRelay.started
-	antigravityRelay.db = nil
-	antigravityRelay.server = nil
-	antigravityRelay.started = started
-	antigravityRelay.mu.Unlock()
-
-	t.Cleanup(func() {
-		antigravityRelay.mu.Lock()
-		antigravityRelay.db = originalDB
-		antigravityRelay.server = originalServer
-		antigravityRelay.started = originalStarted
-		antigravityRelay.mu.Unlock()
 	})
 }

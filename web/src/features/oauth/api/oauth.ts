@@ -2,7 +2,7 @@ import { apiFetch, apiFetchBlob, type DownloadTicket } from '@/lib/http'
 import type { Site, SiteModel } from '@/features/sites/api/sites'
 import type { ImportResult } from '@/features/oauth/lib/types'
 
-export type OAuthProvider = 'codex' | 'antigravity' | 'claude_code'
+export type OAuthProvider = 'codex' | 'claude_code'
 
 export type OAuthConnectionListItem = {
   id: string
@@ -230,23 +230,6 @@ export async function updateOAuthConnectionModelsStatus(
 
 export async function startCodexOAuth(input: StartCodexOAuthInput) {
   return apiFetch<StartCodexOAuthResponse>('/api/v1/oauth/providers/codex/authorize', {
-    method: 'POST',
-    body: {
-      redirect_url: input.redirectURL,
-      failure_redirect_url: input.failureRedirectURL,
-      site: {
-        site_id: input.siteID,
-        name: input.siteName,
-        slug: input.siteSlug,
-        proxy_id: input.proxyId,
-        enabled: true,
-      },
-    },
-  })
-}
-
-export async function startAntigravityOAuth(input: StartCodexOAuthInput) {
-  return apiFetch<StartCodexOAuthResponse>('/api/v1/oauth/providers/antigravity/authorize', {
     method: 'POST',
     body: {
       redirect_url: input.redirectURL,

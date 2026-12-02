@@ -8,48 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	routeengine "xlyra/server/internal/router"
 )
-
-func TestAntigravityBuildUpstreamPayloadRejectsMissingProjectID(t *testing.T) {
-	t.Parallel()
-
-	_, err := (antigravityProtocolAdapter{}).BuildUpstreamPayload(gatewayRequest{
-		DownstreamPath: gatewayEndpointResponses,
-		Payload: map[string]any{
-			"model": "gemini-test",
-			"input": "hello",
-		},
-	}, routeengine.Candidate{
-		Model: routeengine.CandidateModel{UpstreamName: "gemini-upstream"},
-	})
-
-	if err == nil || !strings.Contains(err.Error(), "project_id is missing") {
-		t.Fatalf("BuildUpstreamPayload error = %v, want missing project_id", err)
-	}
-}
-
-func TestAntigravityProjectIDGuardsNilStoreAndNilSite(t *testing.T) {
-	t.Parallel()
-
-	adapter := antigravityProtocolAdapter{}
-	if got := adapter.projectID(gatewayRequest{}, routeengine.Candidate{}); got != "" {
-		t.Fatalf("projectID without store = %q, want empty", got)
-	}
-	if got := adapter.projectID(gatewayRequest{}, routeengine.Candidate{Site: routeengine.CandidateSite{ID: uuid.Nil}}); got != "" {
-		t.Fatalf("projectID with nil site = %q, want empty", got)
-	}
-}
-
-func TestAntigravityProxyStreamAsRejectsMissingBody(t *testing.T) {
-	t.Parallel()
-
-	capture, started, err := (antigravityProtocolAdapter{}).proxyStreamAs(context.Background(), httptest.NewRecorder(), gatewayStreamTestResponseWithoutBody(), time.Now(), canonicalProtocolOpenAIResponses, routeengine.Candidate{})
-
-	assertMissingBodyStreamCapture(t, "proxyStreamAs", capture, started, err)
-}
 
 func TestCodexProxyStreamForImagesRejectsMissingBody(t *testing.T) {
 	t.Parallel()

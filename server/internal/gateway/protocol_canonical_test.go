@@ -36,7 +36,6 @@ func TestProtocolSpecsRegisterCurrentProtocols(t *testing.T) {
 		canonicalProtocolOpenAIChat,
 		canonicalProtocolOpenAIResponses,
 		canonicalProtocolCodexResponses,
-		canonicalProtocolAntigravity,
 		canonicalProtocolAnthropicMessages,
 		canonicalProtocolGoogleGemini,
 	} {
@@ -359,10 +358,10 @@ func TestEncodeCanonicalResponseAsResponsesUsesFallbackIDsForCallsWithoutCallIDs
 	}
 }
 
-func TestConvertAntigravityImageResponseThroughCanonical(t *testing.T) {
+func TestConvertGoogleGeminiImageResponseThroughCanonical(t *testing.T) {
 	t.Parallel()
 
-	body, usage, err := convertResponseBetweenProtocols(canonicalProtocolAntigravity, canonicalProtocolOpenAIImages, []byte(`{
+	body, usage, err := convertResponseBetweenProtocols(canonicalProtocolGoogleGemini, canonicalProtocolOpenAIImages, []byte(`{
 		"candidates": [{
 			"content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": "ZmFrZQ=="}}]}
 		}],
@@ -530,7 +529,7 @@ func TestCanonicalCodexImageRequestEncoding(t *testing.T) {
 	}
 }
 
-func TestCanonicalAntigravityEncodingMapsContentAndGenerationConfig(t *testing.T) {
+func TestCanonicalGoogleGeminiEncodingMapsContentAndGenerationConfig(t *testing.T) {
 	t.Parallel()
 
 	canonical, err := canonicalRequestFromOpenAIResponsesPayload(map[string]any{
@@ -544,9 +543,9 @@ func TestCanonicalAntigravityEncodingMapsContentAndGenerationConfig(t *testing.T
 		t.Fatalf("canonicalRequestFromOpenAIResponsesPayload returned error: %v", err)
 	}
 
-	payload := encodeCanonicalRequestToAntigravityGemini(canonical, "gemini-3-pro")
-	if payload["model"] != "gemini-3-pro" {
-		t.Fatalf("model = %#v, want gemini-3-pro", payload["model"])
+	payload := encodeCanonicalRequestToGoogleGeminiPayload(canonical, "gemini-3-pro")
+	if _, hasModel := payload["model"]; hasModel {
+		t.Fatalf("model should not be in Google Gemini request body, got %#v", payload["model"])
 	}
 	if _, ok := payload["systemInstruction"].(map[string]any); !ok {
 		t.Fatalf("expected systemInstruction, got %#v", payload["systemInstruction"])

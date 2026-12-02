@@ -22,7 +22,7 @@ func TestUpstreamResponseModelEnvelope(t *testing.T) {
 		{"responses", `{"response":{"model":"returned-model"}}`, "returned-model"},
 		{"anthropic start", `{"type":"message_start","message":{"model":"returned-model"}}`, "returned-model"},
 		{"gemini", `{"modelVersion":"gemini-version"}`, "gemini-version"},
-		{"antigravity", `{"response":{"modelVersion":"gemini-version"}}`, "gemini-version"},
+		{"wrapped gemini", `{"response":{"modelVersion":"gemini-version"}}`, "gemini-version"},
 		{"missing", `{"usage":{"total_tokens":3}}`, ""},
 		{"generated content", `{"choices":[{"message":{"content":"model: fake","model":"fake"}}]}`, ""},
 		{"invalid", `{"model":`, ""},

@@ -368,6 +368,9 @@ func ensureSchemaUpgrades(ctx context.Context, db *gorm.DB) error {
 	if err := ensureAdminSessionExpiresAtNullable(migrator); err != nil {
 		return err
 	}
+	if err := CleanupDeprecatedOAuthProviders(ctx, db); err != nil {
+		return err
+	}
 	return nil
 }
 

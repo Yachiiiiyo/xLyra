@@ -17,7 +17,7 @@ import (
 )
 
 // Concurrent refreshes of the same connection must collapse into a single
-// upstream token call. Codex/Antigravity rotate refresh_token on refresh, so a
+// upstream token call. Codex rotates refresh_token on refresh, so a
 // second concurrent refresh would present an invalidated token, get
 // invalid_grant, and wrongly disable a healthy site. (F11 regression.)
 func TestRefreshCodexConnectionCollapsesConcurrentRefreshes(t *testing.T) {

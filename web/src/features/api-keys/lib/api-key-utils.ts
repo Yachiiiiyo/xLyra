@@ -303,7 +303,6 @@ export function formatSitePolicy(apiKey: DownstreamAPIKey, t: TFunction) {
 export function formatSiteTypeLabel(siteType: string) {
   const t = siteType.trim().toLowerCase()
   if (t === 'codex') return 'Codex'
-  if (t === 'antigravity') return 'Antigravity'
   if (t === 'newapi') return 'NewAPI'
   if (t === 'openai') return 'OpenAI'
   if (t === 'anthropic') return 'Anthropic'

@@ -199,18 +199,6 @@ type SiteAuthConfig = {
     last_sync_at?: string | null
     quota?: unknown
   }
-  antigravity?: {
-    provider?: string
-    connection_id?: string
-    status?: string
-    email?: string | null
-    account_id?: string | null
-    plan_type?: string | null
-    expires_at?: string | null
-    last_refresh_at?: string | null
-    last_sync_at?: string | null
-    quota?: unknown
-  }
   claude_code?: {
     provider?: string
     connection_id?: string

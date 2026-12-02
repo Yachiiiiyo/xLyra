@@ -100,15 +100,6 @@ func TestImportCPAAccountsRejectsInvalidFlatAccountsBeforeStoreAccess(t *testing
 		wantError    string
 	}{
 		{
-			name: "google_alias_missing_access_token",
-			account: CPAExport{
-				Type:  "google",
-				Email: "agent@example.com",
-			},
-			wantProvider: antigravityProvider,
-			wantError:    "access_token is required",
-		},
-		{
 			name: "codex_missing_account_id",
 			account: CPAExport{
 				Type:        "codex",

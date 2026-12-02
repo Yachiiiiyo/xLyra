@@ -426,9 +426,6 @@ func (h Handler) forwardSiteModelTestRequest(
 	if isCodexSite(candidate.Site.SiteType) {
 		applyCodexGatewayHeaders(req, accountID, upstreamStream)
 	}
-	if isAntigravitySite(candidate.Site.SiteType) {
-		applyAntigravityGatewayHeaders(req)
-	}
 	if isGoogleSite(candidate.Site.SiteType) {
 		applyGoogleGatewayHeaders(req, upstreamKey)
 	}
@@ -519,16 +516,6 @@ func (h Handler) siteModelTestCredential(ctx context.Context, candidate routeeng
 		connection, err := h.oauth.EnsureCodexConnectionFresh(ctx, candidate.Site.ID)
 		if err != nil {
 			return "", "", "", uuid.Nil, "", "codex_oauth_refresh_failed", err
-		}
-		return connection.AccessToken, connection.AccountID, connection.Connection.MaskedAccessToken, uuid.Nil, "", "", nil
-	}
-	if isAntigravitySite(candidate.Site.SiteType) {
-		if h.oauth == nil {
-			return "", "", "", uuid.Nil, "", "antigravity_oauth_unavailable", fmt.Errorf("oauth service is not available")
-		}
-		connection, err := h.oauth.EnsureAntigravityConnectionFresh(ctx, candidate.Site.ID)
-		if err != nil {
-			return "", "", "", uuid.Nil, "", "antigravity_oauth_refresh_failed", err
 		}
 		return connection.AccessToken, connection.AccountID, connection.Connection.MaskedAccessToken, uuid.Nil, "", "", nil
 	}
@@ -640,7 +627,7 @@ func (h Handler) siteModelTestProtocolAdapter(ctx context.Context, request gatew
 	if err != nil {
 		return nil, err
 	}
-	if !isAntigravitySite(candidate.Site.SiteType) && !credentialSupportsAdapter(candidate.Model.SupportedEndpointTypes, resolved) {
+	if !credentialSupportsAdapter(candidate.Model.SupportedEndpointTypes, resolved) {
 		return nil, siteModelTestError(http.StatusBadRequest, "model_test_protocol_unsupported", "selected API key does not support the resolved upstream protocol")
 	}
 	return resolved, nil

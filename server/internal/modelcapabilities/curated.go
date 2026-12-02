@@ -145,7 +145,7 @@ func UsesModelNameEndpointInference(siteType string) bool {
 		return false
 	}
 	switch siteType {
-	case "newapi", "codex", "antigravity",
+	case "newapi", "codex",
 		"opencode_go",
 		"deepseek", "minimax", "xiaomi_mimo", "moonshot", "kimi_code",
 		"google", "google_gemini", "zhipu", "glm_code",

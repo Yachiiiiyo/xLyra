@@ -1,7 +1,6 @@
 {
   "sources": {
     "codexSubtitle": "通过 OAuth 接入 OpenAI Codex 账号",
-    "antigravitySubtitle": "通过 OAuth 接入 Antigravity 账号",
     "claudeCodeSubtitle": "通过 OAuth 接入 Claude Code 订阅账号",
     "comingSoon": "即将支持",
     "generating": "生成中"
@@ -133,7 +132,7 @@
     "authorizeUrl": "官方认证 URL",
     "copyLink": "复制链接",
     "openPage": "打开页面",
-    "instructions": "点击上方链接打开官方登录页面。Codex/Antigravity 完成后复制最终 URL，Claude Code 完成后复制 authorization_code#state。",
+    "instructions": "点击上方链接打开官方登录页面。Codex 完成后复制最终 URL，Claude Code 完成后复制 authorization_code#state。",
     "resultUrl": "登录后的结果",
     "resultPlaceholder": "粘贴登录后的 URL 或 authorization_code#state",
     "submit": "提交",
@@ -262,7 +261,6 @@
   },
   "quota": {
     "title": "额度",
-    "allModels": "全部模型额度",
     "allQuotas": "全部额度",
     "estimateTitle": "额度详情",
     "modelQuota": "模型额度",

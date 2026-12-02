@@ -716,7 +716,7 @@ func oauthMetadataFromUserSummary(summary adapter.UserSummary) map[string]any {
 		return nil
 	}
 	result := map[string]any{}
-	for _, key := range []string{"project_id", "subscription_tier", "plan_type"} {
+	for _, key := range []string{"plan_type"} {
 		if value := user[key]; value != nil && strings.TrimSpace(anyString(value)) != "" {
 			result[key] = value
 		}

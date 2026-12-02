@@ -632,7 +632,6 @@ func TestSiteModelTestNativeProtocolResolution(t *testing.T) {
 	}{
 		{siteType: "google", endpoints: []string{"google-gemini"}, wantProtocol: "google_generate_content"},
 		{siteType: "codex", endpoints: []string{"openai", "openai-response"}, wantProtocol: "codex_responses"},
-		{siteType: "antigravity", endpoints: []string{"openai", "openai-response", "google-gemini"}, wantProtocol: "antigravity_generate_content"},
 		{siteType: "anthropic", endpoints: []string{"openai"}, wantProtocol: "anthropic_messages_to_chat_completions"},
 		{siteType: "typesafe", endpoints: []string{"typesafe-systemone"}, wantProtocol: "typesafe_systemone"},
 	} {

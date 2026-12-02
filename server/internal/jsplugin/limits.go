@@ -6,6 +6,8 @@ const (
 	probePoolResident = 2
 	probePoolMax      = 8
 	probeHookTimeout  = 500 * time.Millisecond
+	// loadHookTimeout bounds module top-level evaluation and meta export reading.
+	loadHookTimeout = 500 * time.Millisecond
 	// poolWaitTimeout bounds how long a call queues for a runtime when the pool is at max.
 	poolWaitTimeout = time.Second
 
@@ -30,6 +32,13 @@ const (
 	MaxAllocBytes int64 = 64 << 20
 	// MaxResultBytes is the hook result bound passed to moejs.
 	MaxResultBytes int64 = 16 << 20
+	// MaxResultNodes is the hook result node-count bound passed to moejs.
+	MaxResultNodes int64 = 1 << 20
+	// MaxLiveBytes is the live JS heap limit checked after each call before returning a runtime to the pool.
+	MaxLiveBytes int64 = 16 << 20
+	// MaxSteps is the default per-call execution step budget passed to moejs.
+	// Zero disables the step budget by default; hosts and tests may override it per plugin via SetMaxSteps.
+	MaxSteps int64 = 0
 	// MaxStreamEventBytes bounds a single SSE frame data payload returned by transformStream.
 	MaxStreamEventBytes   = 1 << 20
 	maxRequestHeaders     = 32
@@ -42,11 +51,15 @@ const (
 	MaxStorageKeysPerScope  = 64
 	MaxStorageBytesPerScope = 64 << 10
 	maxBinaryInputBytes     = 4 << 20
+	maxConcatChunks         = 65536
 	maxRandomBytes          = 64 << 10
+	// liveCheckCallInterval forces a live-heap check at least once every N calls even when liveDebt is small.
+	liveCheckCallInterval = 256
 )
 
-// HeapLimitAvailable reports whether NewRuntime is configured with both an
-// allocation budget and a result-size bound. A zero value means that limit is off.
+// HeapLimitAvailable reports whether NewRuntime is configured with an
+// allocation budget, result bounds (bytes and nodes), and a live heap limit.
+// A zero value means that limit is off.
 func HeapLimitAvailable() bool {
-	return MaxAllocBytes > 0 && MaxResultBytes > 0
+	return MaxAllocBytes > 0 && MaxResultBytes > 0 && MaxResultNodes > 0 && MaxLiveBytes > 0
 }

@@ -53,7 +53,7 @@ func canonicalRequestFromGoogleGeminiPayload(payload map[string]any, requestedMo
 }
 
 func validateGoogleGeminiConversion(request canonicalRequest, target canonicalProtocol) error {
-	if target == canonicalProtocolGoogleGemini && request.SourceProtocol != canonicalProtocolGoogleGemini && request.SourceProtocol != canonicalProtocolAntigravity {
+	if target == canonicalProtocolGoogleGemini && request.SourceProtocol != canonicalProtocolGoogleGemini {
 		return validateCanonicalRequestForGoogleGemini(request)
 	}
 	if request.SourceProtocol != canonicalProtocolGoogleGemini || target == canonicalProtocolGoogleGemini {
@@ -549,7 +549,7 @@ func canonicalImageRequestFromGoogleGemini(request canonicalRequest) *canonicalI
 		if message.Role != "user" {
 			continue
 		}
-		if text := strings.TrimSpace(antigravityCanonicalContentText(message.Content, message.RawContent)); text != "" {
+		if text := strings.TrimSpace(geminiCanonicalContentText(message.Content, message.RawContent)); text != "" {
 			promptParts = append(promptParts, text)
 		}
 	}
@@ -857,8 +857,7 @@ func cloneAnyMap(value map[string]any) map[string]any {
 }
 
 func encodeCanonicalRequestToGoogleGemini(request canonicalRequest, candidate routeengine.Candidate) (map[string]any, error) {
-	payload := encodeCanonicalRequestToAntigravityGemini(request, candidate.Model.UpstreamName)
-	delete(payload, "model")
+	payload := encodeCanonicalRequestToGoogleGeminiPayload(request, candidate.Model.UpstreamName)
 	if config, ok := payload["generationConfig"].(map[string]any); ok {
 		geminiGenerationConfigFromCanonical(config, request)
 	}
@@ -884,7 +883,7 @@ func encodeCanonicalImageRequestToGoogleGemini(request canonicalRequest, _ route
 			if image.ImageURL == "" {
 				continue
 			}
-			if part := antigravityInlineDataPart(image.ImageURL, ""); part != nil {
+			if part := geminiInlineDataPart(image.ImageURL, ""); part != nil {
 				parts = append(parts, part)
 			}
 		}
@@ -952,7 +951,7 @@ func encodeCanonicalResponseAsGoogleGemini(response canonicalResponse, _ respons
 				call["id"] = item.ID
 			}
 			part := map[string]any{"functionCall": call}
-			addAntigravityThoughtSignature(part, item.Metadata)
+			addGeminiThoughtSignature(part, item.Metadata)
 			parts = append(parts, part)
 			continue
 		}

@@ -130,23 +130,23 @@ func TestGatewayNoRouteRetryAfterFromCooldownsSkipsIneligibleEntries(t *testing.
 
 func TestGatewayOAuthAuthFailureMessageAndPredicates(t *testing.T) {
 	candidate := routeengine.Candidate{
-		Site:  routeengine.CandidateSite{SiteType: " antigravity "},
-		Model: routeengine.CandidateModel{UpstreamName: "gemini-pro"},
+		Site:  routeengine.CandidateSite{SiteType: " claude_code "},
+		Model: routeengine.CandidateModel{UpstreamName: "claude-sonnet-4"},
 	}
 	result := gatewayAttemptResult{
 		statusCode:         http.StatusForbidden,
 		upstreamStatusCode: http.StatusUnauthorized,
-		upstreamPath:       " /v1internal:generateContent ",
+		upstreamPath:       " /v1/messages ",
 		errorMessage:       " token expired ",
 	}
 	if !oauthModelRequestAuthFailure(candidate.Site.SiteType, result) {
-		t.Fatal("expected antigravity upstream 401 to be an OAuth auth failure")
+		t.Fatal("expected claude_code upstream 401 to be an OAuth auth failure")
 	}
 	if oauthModelRequestAuthFailure("openai", result) {
 		t.Fatal("expected non OAuth site type to be ignored")
 	}
 	message := oauthModelRequestAuthFailureMessage(candidate, result)
-	for _, want := range []string{"antigravity model request returned HTTP 401", "path /v1internal:generateContent", "model gemini-pro", "token expired"} {
+	for _, want := range []string{"claude_code model request returned HTTP 401", "path /v1/messages", "model claude-sonnet-4", "token expired"} {
 		if !strings.Contains(message, want) {
 			t.Fatalf("message %q missing %q", message, want)
 		}
@@ -194,15 +194,8 @@ func TestGatewayPricingHelpersCoverPerRequestImagesAndFastMultiplier(t *testing.
 	}
 }
 
-func TestGatewayAntigravityAndOpenAIResponsesBuildPayloadBranches(t *testing.T) {
+func TestGatewayOpenAIResponsesBuildPayloadBranches(t *testing.T) {
 	candidate := routeengine.Candidate{Model: routeengine.CandidateModel{UpstreamName: "upstream-model"}}
-	ag := antigravityProtocolAdapter{}
-	if _, err := ag.BuildUpstreamPayload(gatewayRequest{Payload: map[string]any{"messages": []any{}}}, candidate); err == nil {
-		t.Fatal("expected missing antigravity project_id error")
-	}
-	if got := ag.projectID(gatewayRequest{}, routeengine.Candidate{}); got != "" {
-		t.Fatalf("projectID without db/site = %q, want empty", got)
-	}
 
 	responses := openAIResponsesProtocolAdapter{downstreamProtocol: canonicalProtocolOpenAIResponses}
 	payload, err := responses.BuildUpstreamPayload(gatewayRequest{

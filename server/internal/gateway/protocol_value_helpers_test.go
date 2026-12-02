@@ -96,10 +96,10 @@ func TestParseCodexRetryAfterHandlesResetFormats(t *testing.T) {
 	}
 }
 
-func TestAntigravityImagePartFromCanonicalDataURLBranches(t *testing.T) {
+func TestGeminiImagePartFromCanonicalDataURLBranches(t *testing.T) {
 	t.Parallel()
 
-	got := antigravityImagePartFromCanonical(canonicalContentPart{
+	got := geminiImagePartFromCanonical(canonicalContentPart{
 		ImageURL: "data:image/png;base64,abc123",
 	})
 	want := map[string]any{
@@ -109,10 +109,10 @@ func TestAntigravityImagePartFromCanonicalDataURLBranches(t *testing.T) {
 		},
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("antigravityImagePartFromCanonical() = %#v, want %#v", got, want)
+		t.Fatalf("geminiImagePartFromCanonical() = %#v, want %#v", got, want)
 	}
 
-	got = antigravityImagePartFromCanonical(canonicalContentPart{
+	got = geminiImagePartFromCanonical(canonicalContentPart{
 		Raw: map[string]any{"image_url": map[string]any{"url": " data:image/jpeg;base64,xyz "}},
 	})
 	want = map[string]any{
@@ -125,7 +125,7 @@ func TestAntigravityImagePartFromCanonicalDataURLBranches(t *testing.T) {
 		t.Fatalf("raw fallback image part = %#v, want %#v", got, want)
 	}
 
-	if got := antigravityImagePartFromCanonical(canonicalContentPart{ImageURL: "https://example.com/image.png"}); !reflect.DeepEqual(got, map[string]any{
+	if got := geminiImagePartFromCanonical(canonicalContentPart{ImageURL: "https://example.com/image.png"}); !reflect.DeepEqual(got, map[string]any{
 		"fileData": map[string]any{"fileData": "https://example.com/image.png"},
 	}) {
 		t.Fatalf("remote image part = %#v", got)
@@ -134,13 +134,13 @@ func TestAntigravityImagePartFromCanonicalDataURLBranches(t *testing.T) {
 		{ImageURL: "data:image/png"},
 		{ImageURL: "data:,abc"},
 	} {
-		if got := antigravityImagePartFromCanonical(part); got != nil {
-			t.Fatalf("antigravityImagePartFromCanonical(%#v) = %#v, want nil", part, got)
+		if got := geminiImagePartFromCanonical(part); got != nil {
+			t.Fatalf("geminiImagePartFromCanonical(%#v) = %#v, want nil", part, got)
 		}
 	}
 }
 
-func TestAntigravityContentTextAndSchemaHelpers(t *testing.T) {
+func TestGeminiContentTextAndSchemaHelpers(t *testing.T) {
 	t.Parallel()
 
 	parts := []canonicalContentPart{
@@ -149,17 +149,17 @@ func TestAntigravityContentTextAndSchemaHelpers(t *testing.T) {
 		{Type: "output_text", Text: "  "},
 		{Type: "output_text", Text: "world"},
 	}
-	if got := antigravityCanonicalContentText(parts, "ignored"); got != "hello\nworld" {
-		t.Fatalf("antigravityCanonicalContentText(parts) = %q, want hello\\nworld", got)
+	if got := geminiCanonicalContentText(parts, "ignored"); got != "hello\nworld" {
+		t.Fatalf("geminiCanonicalContentText(parts) = %q, want hello\\nworld", got)
 	}
-	if got := antigravityCanonicalContentText(nil, " raw text "); got != " raw text " {
-		t.Fatalf("antigravityCanonicalContentText(raw string) = %q, want raw string", got)
+	if got := geminiCanonicalContentText(nil, " raw text "); got != " raw text " {
+		t.Fatalf("geminiCanonicalContentText(raw string) = %q, want raw string", got)
 	}
-	if got := antigravityCanonicalContentText(nil, map[string]any{"ok": true}); got != `{"ok":true}` {
-		t.Fatalf("antigravityCanonicalContentText(raw map) = %q, want JSON object", got)
+	if got := geminiCanonicalContentText(nil, map[string]any{"ok": true}); got != `{"ok":true}` {
+		t.Fatalf("geminiCanonicalContentText(raw map) = %q, want JSON object", got)
 	}
-	if got := antigravityCanonicalOutputText(nil); got != "" {
-		t.Fatalf("antigravityCanonicalOutputText(nil) = %q, want empty", got)
+	if got := geminiCanonicalOutputText(nil); got != "" {
+		t.Fatalf("geminiCanonicalOutputText(nil) = %q, want empty", got)
 	}
 
 	schemaCases := []struct {
@@ -177,8 +177,8 @@ func TestAntigravityContentTextAndSchemaHelpers(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := antigravitySchemaType(tt.value); got != tt.want {
-				t.Fatalf("antigravitySchemaType(%#v) = %q, want %q", tt.value, got, tt.want)
+			if got := geminiSchemaType(tt.value); got != tt.want {
+				t.Fatalf("geminiSchemaType(%#v) = %q, want %q", tt.value, got, tt.want)
 			}
 		})
 	}

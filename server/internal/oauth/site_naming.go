@@ -9,13 +9,8 @@ import (
 
 const oauthSiteRandomSuffixLength = 4
 
-func ImportedSiteName(provider string, email string) (string, error) {
-	switch strings.TrimSpace(strings.ToLower(provider)) {
-	case antigravityProvider:
-		return SiteNameFromEmail("Antigravity", email)
-	default:
-		return SiteNameFromEmail("Codex", email)
-	}
+func ImportedSiteName(_ string, email string) (string, error) {
+	return SiteNameFromEmail("Codex", email)
 }
 
 func CodexSiteNameFromEmail(email string) (string, error) {

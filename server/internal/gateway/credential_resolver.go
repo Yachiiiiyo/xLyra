@@ -24,7 +24,6 @@ type PluginAccountRefresher interface {
 // implements it; tests supply a fake.
 type gatewayOAuth interface {
 	EnsureCodexConnectionFresh(ctx context.Context, siteID uuid.UUID) (oauthsvc.CodexConnection, error)
-	EnsureAntigravityConnectionFresh(ctx context.Context, siteID uuid.UUID) (oauthsvc.CodexConnection, error)
 	EnsureClaudeCodeConnectionFresh(ctx context.Context, siteID uuid.UUID) (oauthsvc.CodexConnection, error)
 	EnsureGrokAccessToken(ctx context.Context, credentialID uuid.UUID) (string, error)
 	MarkConnectionUnavailableBySiteID(ctx context.Context, siteID uuid.UUID, errMsg string) error
@@ -95,8 +94,6 @@ func credentialResolverForSite(siteType string) credentialResolver {
 	switch {
 	case isCodexSite(siteType):
 		return oauthConnectionCredentialResolver{errorType: "codex_oauth_refresh_failed", refresh: gatewayOAuth.EnsureCodexConnectionFresh}
-	case isAntigravitySite(siteType):
-		return oauthConnectionCredentialResolver{errorType: "antigravity_oauth_refresh_failed", refresh: gatewayOAuth.EnsureAntigravityConnectionFresh}
 	case isClaudeCodeSite(siteType):
 		return oauthConnectionCredentialResolver{errorType: "claude_code_oauth_refresh_failed", refresh: gatewayOAuth.EnsureClaudeCodeConnectionFresh}
 	case isGrokSite(siteType):

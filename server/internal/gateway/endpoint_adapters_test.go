@@ -88,10 +88,6 @@ func TestSiteTypeHelpers(t *testing.T) {
 		{"codex whitespace", isCodexSite, " codex ", true},
 		{"codex wrong", isCodexSite, "anthropic", false},
 
-		{"antigravity lowercase", isAntigravitySite, "antigravity", true},
-		{"antigravity uppercase", isAntigravitySite, "Antigravity", true},
-		{"antigravity wrong", isAntigravitySite, "codex", false},
-
 		{"google lowercase", isGoogleSite, "google_gemini", true},
 		{"google uppercase", isGoogleSite, "Google_Gemini", true},
 		{"google wrong", isGoogleSite, "openai", false},

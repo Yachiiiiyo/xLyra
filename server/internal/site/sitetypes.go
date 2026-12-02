@@ -261,15 +261,6 @@ var siteTypeRegistry = []SiteTypeDescriptor{
 		IconURL:            "/oauth-icons/codex.svg",
 	},
 	{
-		SiteType:           "antigravity",
-		DisplayName:        "Antigravity OAuth",
-		Subtitle:           "通过 OAuth 接入 Antigravity 账号",
-		CredentialKey:      "antigravity",
-		APICredentialType:  "oauth",
-		CredentialCategory: "oauth",
-		IconURL:            "/oauth-icons/antigravity.png",
-	},
-	{
 		SiteType:           "claude_code",
 		DisplayName:        "Claude Code OAuth",
 		Subtitle:           "通过 OAuth 接入 Claude Code 订阅账号",
@@ -506,13 +497,18 @@ func LookupPluginSiteType(siteType string) (PluginSiteType, bool) {
 }
 
 // SiteTypeAvailable reports whether a site type may take part in routing and
-// the downstream model catalog. A type without "/" is built-in and always
-// available. A type with "/" is available only when that type is present and
-// enabled in the plugin snapshot, the same rule as CheckPluginHost.
+// the downstream model catalog. A type without "/" is available only when it is
+// registered in the built-in site type registry (rejecting removed built-in
+// types such as legacy records from old backups). A type with "/" is available
+// only when that type is present and enabled in the plugin snapshot, the same
+// rule as CheckPluginHost.
 func SiteTypeAvailable(siteType string) bool {
 	key := strings.ToLower(strings.TrimSpace(siteType))
+	if key == "" {
+		return false
+	}
 	if !strings.Contains(key, "/") {
-		return true
+		return builtinSiteType(key) || key == "openai_compatible"
 	}
 	item, ok := LookupPluginSiteType(key)
 	return ok && item.Enabled

@@ -18,7 +18,7 @@
 
 xLyra is a self-hosted AI gateway, LLM proxy, and control plane for aggregating multiple AI providers, relay stations, OAuth accounts, and OpenAI-compatible endpoints.
 
-It provides one API endpoint for OpenAI, Anthropic, Claude Code, Codex, Gemini, Grok, Antigravity, DeepSeek, NewAPI, and other compatible providers.
+It provides one API endpoint for OpenAI, Anthropic, Claude Code, Codex, Gemini, Grok, DeepSeek, NewAPI, and other compatible providers.
 
 xLyra supports:
 
@@ -55,7 +55,7 @@ flowchart LR
   Router --> DB
   Gateway --> ProviderA[NewAPI / OpenAI Compatible]
   Gateway --> ProviderB[Anthropic / Gemini / DeepSeek etc.]
-  Gateway --> ProviderC[Codex / Antigravity / Grok / Claude Code / OpenCode Go OAuth]
+  Gateway --> ProviderC[Codex / Grok / Claude Code / OpenCode Go OAuth]
 ```
 
 The Docker deployment runs two services:
@@ -92,11 +92,11 @@ xLyra translates between downstream and upstream protocol formats transparently.
 
 | Downstream → | Upstream targets |
 | --- | --- |
-| Chat Completions | OpenAI Chat / Responses / Anthropic Messages / Google Gemini / Antigravity / Grok |
-| Responses | Responses / OpenAI Chat / Anthropic Messages / Google Gemini / Antigravity / Grok |
-| Messages | Anthropic Messages / Responses / OpenAI Chat / Google Gemini / Antigravity / Codex / Grok |
-| Gemini generateContent | Google Gemini / Antigravity / Responses / OpenAI Chat / Anthropic Messages / Codex / Grok; requests that generate images can route to OpenAI Images |
-| Images generations | OpenAI Images / Codex image generation tool / Google Gemini / Antigravity / Grok |
+| Chat Completions | OpenAI Chat / Responses / Anthropic Messages / Google Gemini / Grok |
+| Responses | Responses / OpenAI Chat / Anthropic Messages / Google Gemini / Grok |
+| Messages | Anthropic Messages / Responses / OpenAI Chat / Google Gemini / Codex / Grok |
+| Gemini generateContent | Google Gemini / Responses / OpenAI Chat / Anthropic Messages / Codex / Grok; requests that generate images can route to OpenAI Images |
+| Images generations | OpenAI Images / Codex image generation tool / Google Gemini / Grok |
 | Images edits | OpenAI multipart / Codex multipart / Grok |
 | Embeddings | OpenAI-compatible embeddings |
 | Audio speech | OpenAI TTS |
@@ -145,7 +145,6 @@ Concurrency queue timeouts (`upstream_concurrency_wait_timeout`) never trigger a
 | xLyra | Cascade relay: model sync with ETag caching, downstream API key list and summary, admin user summary |
 | NewAPI | Site detection, user summary, API key list, key summary, check-in, model sync, and price sync |
 | Codex | OAuth, ChatGPT account quota, model sync, Responses protocol, and image generation tool conversion |
-| Antigravity | OAuth, project / quota fetching, text and image conversion to Gemini-style protocol |
 | Claude Code | OAuth authorization and client impersonation forwarding |
 
 ## Console Features
@@ -154,9 +153,9 @@ Concurrency queue timeouts (`upstream_concurrency_wait_timeout`) never trigger a
 
 - Create, edit, enable, disable, delete, validate, and refresh upstream sites
 - Per-site API key management: add, update, rotate, and per-key refresh with error isolation
-- Codex / Antigravity / Claude Code OAuth authorization and refresh, plus provider-supported model and quota sync
+- Codex / Claude Code OAuth authorization and refresh, plus provider-supported model and quota sync
 - Grok OAuth device login, multi-account management, model permissions, and quota refresh
-- Codex / Antigravity OAuth account import
+- Codex OAuth account import
 - Codex reset-credit lookup and redemption
 - Site upstream balance probing: balance and usage displayed per-credential
 

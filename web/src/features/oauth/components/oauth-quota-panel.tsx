@@ -30,10 +30,7 @@ import {
   clampPercent,
   formatPercent,
   formatQuotaResetTime,
-  getPrimaryAntigravityQuotaModelKey,
-  isAntigravityProvider,
   parseQuotaResetAt,
-  PRIMARY_ANTIGRAVITY_QUOTA_MODEL_KEYS,
 } from '@/features/oauth/lib/oauth-utils'
 import { cn } from '@/lib/utils'
 import type { OAuthQuotaWindowLike } from '@/features/oauth/lib/types'
@@ -63,31 +60,25 @@ export function QuotaPanel({
   const queryClient = useQueryClient()
   const [resetCreditsOpen, setResetCreditsOpen] = useState(false)
   const [confirmResetOpen, setConfirmResetOpen] = useState(false)
-  const isAntigravity = isAntigravityProvider(provider)
   const isCodex = provider === 'codex'
   const isClaudeCode = provider === 'claude_code'
   const modelQuotas = Array.isArray(quota?.models) ? quota.models : []
   const summaryResetCount = resetCreditAvailableCount(quota)
-  const visibleModelQuotas = getVisibleAntigravityQuotaModels(modelQuotas)
   const claudeCodeFiveHour = isClaudeCode
     ? quota?.five_hour ?? modelQuotas.find((item) => isClaudeCodeFiveHourWindowName(item.name))
     : quota?.five_hour
-  const hoverQuotaEntries: QuotaEntry[] = isAntigravity
-    ? modelQuotas.map((item) => ({ label: quotaModelKeyLabel(item, t), window: item }))
-    : isClaudeCode
-      ? getClaudeCodeQuotaEntries(claudeCodeFiveHour, quota?.weekly, modelQuotas, t)
-      : []
+  const hoverQuotaEntries: QuotaEntry[] = isClaudeCode
+    ? getClaudeCodeQuotaEntries(claudeCodeFiveHour, quota?.weekly, modelQuotas, t)
+    : []
   const codexEstimateEntries = isCodex
     ? [
         { label: t('quota.fiveHour'), window: quota?.five_hour, estimate: estimate?.five_hour },
         { label: t('quota.weekly'), window: quota?.weekly, estimate: estimate?.weekly },
       ]
     : []
-  const hoverTooltipTitle = isClaudeCode
-    ? t('quota.allQuotas')
-    : isCodex
-      ? t('quota.estimateTitle')
-      : t('quota.allModels')
+  const hoverTooltipTitle = isCodex
+    ? t('quota.estimateTitle')
+    : t('quota.allQuotas')
   const hoverEnabled = hoverQuotaEntries.length > 0 || (isCodex && Boolean(estimate?.five_hour || estimate?.weekly || quota?.five_hour || quota?.weekly))
   const resetCreditsQuery = useQuery({
     queryKey: oauthQueryKeys.resetCredits(connectionId ?? ''),
@@ -197,14 +188,6 @@ export function QuotaPanel({
             <Skeleton className="h-9 w-full" />
             <Skeleton className="h-9 w-full" />
           </div>
-        ) : isAntigravity || quota?.type === 'per_model' ? (
-          <div className="space-y-3">
-            {visibleModelQuotas.length ? visibleModelQuotas.map((item, index) => (
-              <QuotaProgress key={`${item.name ?? item.display_name ?? 'model'}-${index}`} label={formatQuotaCardModelLabel(item, t)} window={item} t={t} language={i18n.language} />
-            )) : (
-              <QuotaProgress label={t('quota.modelQuota')} t={t} language={i18n.language} />
-            )}
-          </div>
         ) : (
           <div className="space-y-3">
             <QuotaProgress
@@ -308,26 +291,6 @@ export function QuotaPanel({
       ) : null}
     </div>
   )
-}
-
-function getVisibleAntigravityQuotaModels(items: OAuthQuotaWindowLike[]) {
-  const byKey = new Map<string, OAuthQuotaWindowLike>()
-
-  for (const item of items) {
-    const key = getPrimaryAntigravityQuotaModelKey(item)
-    if (key && !byKey.has(key)) {
-      byKey.set(key, item)
-    }
-  }
-
-  return PRIMARY_ANTIGRAVITY_QUOTA_MODEL_KEYS
-    .map((key) => byKey.get(key))
-    .filter((item): item is OAuthQuotaWindowLike => Boolean(item))
-}
-
-function formatQuotaCardModelLabel(item: OAuthQuotaWindowLike, t: (key: string) => string) {
-  const raw = quotaModelKeyLabel(item, t)
-  return raw.replace(/\s*\((High|Thinking)\)\s*$/i, ' $1')
 }
 
 function quotaModelKeyLabel(item: OAuthQuotaWindowLike, t: (key: string) => string) {

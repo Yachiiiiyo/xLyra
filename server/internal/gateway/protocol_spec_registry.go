@@ -391,9 +391,7 @@ func inferCanonicalProtocol(protocolName string) canonicalProtocol {
 		return canonicalProtocolAnthropicMessages
 	case strings.Contains(normalized, "codex"):
 		return canonicalProtocolCodexResponses
-	case strings.Contains(normalized, "antigravity"):
-		return canonicalProtocolAntigravity
-	case strings.Contains(normalized, "google_gemini"):
+	case strings.Contains(normalized, "google_gemini") || strings.Contains(normalized, "generate_content"):
 		return canonicalProtocolGoogleGemini
 	case strings.Contains(normalized, "responses"):
 		return canonicalProtocolOpenAIResponses

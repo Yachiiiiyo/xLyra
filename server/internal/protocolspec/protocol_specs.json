@@ -492,7 +492,7 @@
         "thinking_signature": "passthrough"
       }
     },
-    "antigravity_gemini": {
+    "google_gemini": {
       "events": {
         "text_delta": {
           "name": "generateContentResponse",
@@ -516,7 +516,6 @@
       },
       "request_params": {
         "supported": [
-          "model",
           "contents",
           "systemInstruction",
           "tools",
@@ -536,26 +535,6 @@
         "default": "metadata",
         "thinking": "metadata",
         "thinking_signature": "strip"
-      }
-    },
-    "google_gemini": {
-      "base_protocol": "antigravity_gemini",
-      "events": {},
-      "request_params": {
-        "supported": [
-          "contents",
-          "systemInstruction",
-          "tools",
-          "toolConfig",
-          "generationConfig",
-          "safetySettings"
-        ]
-      },
-      "capabilities": {
-        "text_delta": true,
-        "tool_calls": true,
-        "usage": true,
-        "thinking": true
       }
     },
     "openai_images": {

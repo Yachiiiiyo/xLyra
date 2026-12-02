@@ -338,7 +338,7 @@ func TestHasDuplicateOAuthConnectionEmailIdentity(t *testing.T) {
 	}
 	if hasDuplicateOAuthConnectionEmailIdentity([]OAuthConnection{
 		{Provider: "codex", Email: "same@example.com"},
-		{Provider: "antigravity", Email: "same@example.com"},
+		{Provider: "claude_code", Email: "same@example.com"},
 	}) {
 		t.Fatal("expected same email across providers to be allowed")
 	}

@@ -93,7 +93,7 @@ func TestGoogleGeminiResponseRoundTripPreservesUsage(t *testing.T) {
 			t.Fatalf("response lost %s: %s", want, encoded)
 		}
 	}
-	decoded, err := decodeCanonicalResponseFromAntigravityBody(body)
+	decoded, err := decodeCanonicalResponseFromGoogleGeminiBody(body)
 	if err != nil {
 		t.Fatal(err)
 	}

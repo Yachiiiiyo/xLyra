@@ -267,7 +267,6 @@ func NewRegistry() Registry {
 		dynamic:       &atomic.Pointer[dynamicModuleSnapshot]{},
 	}
 	registry.Register(NewCodex())
-	registry.Register(NewAntigravity())
 	registry.Register(NewClaudeCode())
 	registry.Register(NewAnthropic())
 	registry.Register(NewZhipu())

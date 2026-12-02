@@ -14,7 +14,6 @@ export function siteTypeIconPath(siteType: string): string | undefined {
   if (type === 'newapi') return '/brand-icons/newapi.png'
   if (type === 'xlyra') return '/brand-icons/xlyra.png'
   if (type === 'codex') return '/oauth-icons/codex.svg'
-  if (type === 'antigravity') return '/oauth-icons/antigravity.png'
   if (type === 'claude_code') return '/oauth-icons/claudecode.png'
   if (type === 'typesafe') return '/brand-icons/typesafe-dark.png'
   return undefined

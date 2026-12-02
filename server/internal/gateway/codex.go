@@ -245,9 +245,6 @@ func classifyGatewayUpstreamErrorWithTimeZone(candidate routeengine.Candidate, r
 	if isCodexSite(candidate.Site.SiteType) {
 		classified, ok = classifyCodexUpstreamError(result.upstreamStatusCode, body, now)
 	}
-	if isAntigravitySite(candidate.Site.SiteType) {
-		classified, ok = classifyAntigravityUpstreamError(result.upstreamStatusCode, body, now)
-	}
 	if !ok {
 		failure := upstream.ClassifyResponseAt(result.upstreamStatusCode, nil, body, now)
 		failure = applyErrorClassifierPlugin(candidate, result.upstreamStatusCode, failure)

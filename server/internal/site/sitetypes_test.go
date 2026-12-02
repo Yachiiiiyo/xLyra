@@ -32,7 +32,6 @@ func TestCredentialHelpersMatchPreRegistryBehavior(t *testing.T) {
 		{siteType: "newapi", category: "system_token", multi: false, cost: false},
 		{siteType: "xlyra", category: "xlyra", multi: false, cost: false},
 		{siteType: "codex", category: "oauth", multi: false, cost: false},
-		{siteType: "antigravity", category: "oauth", multi: false, cost: false},
 		{siteType: "claude_code", category: "oauth", multi: false, cost: false},
 		{siteType: "not_a_site_type", category: "api_key", multi: true, cost: false},
 	}

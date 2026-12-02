@@ -19,7 +19,6 @@ func TestStreamProtocolSpecsRegisterCurrentProtocols(t *testing.T) {
 		canonicalProtocolOpenAIChat,
 		canonicalProtocolOpenAIResponses,
 		canonicalProtocolCodexResponses,
-		canonicalProtocolAntigravity,
 		canonicalProtocolAnthropicMessages,
 		canonicalProtocolGoogleGemini,
 	} {
@@ -712,65 +711,42 @@ func TestProxyCanonicalStreamResponsesDefersEmptyFunctionCallBeforeFailure(t *te
 	}
 }
 
-func TestProxyCanonicalStreamAntigravityToolCallToResponses(t *testing.T) {
+func TestProxyCanonicalStreamGoogleGeminiToolCallToResponses(t *testing.T) {
 	t.Parallel()
 
 	rec, capture, started, err := proxyCanonicalStreamTest(t,
-		"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"id\":\"ag_call\",\"name\":\"lookup\",\"args\":{\"city\":\"Tokyo\"}}}]}}]}}\n\n",
-		canonicalProtocolAntigravity, canonicalProtocolOpenAIResponses, canonicalStreamOptions{})
+		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"id\":\"gem_call\",\"name\":\"lookup\",\"args\":{\"city\":\"Tokyo\"}}}]}}]}\n\n",
+		canonicalProtocolGoogleGemini, canonicalProtocolOpenAIResponses, canonicalStreamOptions{})
 	if err != nil {
 		t.Fatalf("proxyCanonicalStream returned error: %v", err)
 	}
 	if !started || !capture.streamCompleted {
-		t.Fatalf("expected completed Antigravity tool stream, started=%v capture=%+v", started, capture)
+		t.Fatalf("expected completed Google Gemini tool stream, started=%v capture=%+v", started, capture)
 	}
-	assertGatewayBodyContainsAll(t, rec.Body.String(), `"type":"function_call"`, `"call_id":"ag_call"`, `"name":"lookup"`, `"arguments":"{\"city\":\"Tokyo\"}"`)
+	assertGatewayBodyContainsAll(t, rec.Body.String(), `"type":"function_call"`, `"call_id":"gem_call"`, `"name":"lookup"`, `"arguments":"{\"city\":\"Tokyo\"}"`)
 }
 
-func TestProxyCanonicalStreamAntigravityChunkedTextualToolUseToMessages(t *testing.T) {
-	t.Parallel()
-
-	rec, capture, started, err := proxyCanonicalStreamTest(t,
-		"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"[{\\\"id\\\":\\\"call_\"}]}}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":1,\"totalTokenCount\":11}}}\n\n"+
-			"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"abc123\"}]}}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":2,\"totalTokenCount\":12}}}\n\n"+
-			"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"\\\",\\\"input\\\":{\\\"status\\\":\\\"completed\\\",\\\"taskId\\\":\\\"2\\\"},\\\"name\\\":\\\"TaskUpdate\\\",\\\"type\\\":\\\"tool_use\"}]}}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":8,\"totalTokenCount\":18}}}\n\n"+
-			"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"\\\"}]\"}]}}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":9,\"totalTokenCount\":19}}}\n\n"+
-			"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":9,\"totalTokenCount\":19}}}\n\n",
-		canonicalProtocolAntigravity, canonicalProtocolAnthropicMessages, canonicalStreamOptions{})
-	if err != nil {
-		t.Fatalf("proxyCanonicalStream returned error: %v", err)
-	}
-	if !started || !capture.streamCompleted {
-		t.Fatalf("expected completed Antigravity stream, started=%v capture=%+v", started, capture)
-	}
-	body := rec.Body.String()
-	assertGatewayBodyContainsAll(t, body, `"type":"tool_use"`, `"id":"call_abc123"`, `"name":"TaskUpdate"`, `"partial_json":"{\"status\":\"completed\",\"taskId\":\"2\"}"`, `"stop_reason":"tool_use"`)
-	if strings.Contains(body, `[{\"id\"`) || strings.Contains(body, `call_abc123\",\"input`) {
-		t.Fatalf("raw textual tool JSON should not be emitted as text, got %q", body)
-	}
-}
-
-func TestProxyCanonicalStreamAntigravityErrorAndMaxTokens(t *testing.T) {
+func TestProxyCanonicalStreamGoogleGeminiErrorAndMaxTokens(t *testing.T) {
 	t.Parallel()
 
 	_, errorCapture, started, err := proxyCanonicalStreamTest(t,
 		"data: {\"error\":{\"code\":\"permission_denied\",\"message\":\"blocked\"}}\n\n",
-		canonicalProtocolAntigravity, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
+		canonicalProtocolGoogleGemini, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
 	if err == nil {
-		t.Fatal("expected Antigravity error event to fail")
+		t.Fatal("expected Google Gemini error event to fail")
 	}
 	if !started || errorCapture.endReason != "upstream_stream_error" {
 		t.Fatalf("expected upstream_stream_error, started=%v capture=%+v err=%v", started, errorCapture, err)
 	}
 
 	lengthRec, lengthCapture, started, err := proxyCanonicalStreamTest(t,
-		"data: {\"response\":{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\",\"content\":{\"parts\":[{\"text\":\"partial\"}]}}]}}\n\n",
-		canonicalProtocolAntigravity, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
+		"data: {\"candidates\":[{\"finishReason\":\"MAX_TOKENS\",\"content\":{\"parts\":[{\"text\":\"partial\"}]}}]}\n\n",
+		canonicalProtocolGoogleGemini, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
 	if err != nil {
 		t.Fatalf("proxyCanonicalStream returned error: %v", err)
 	}
 	if !started || lengthCapture.streamCompleted || lengthCapture.endReason != "response_incomplete" {
-		t.Fatalf("expected Antigravity incomplete length finish, started=%v capture=%+v", started, lengthCapture)
+		t.Fatalf("expected Google Gemini incomplete length finish, started=%v capture=%+v", started, lengthCapture)
 	}
 	if !strings.Contains(lengthRec.Body.String(), `"finish_reason":"length"`) {
 		t.Fatalf("expected chat length finish reason, got %q", lengthRec.Body.String())
@@ -794,12 +770,12 @@ func TestProxyCanonicalStreamOpenAIChatEOFIsIncomplete(t *testing.T) {
 	}
 }
 
-func TestProxyCanonicalStreamAntigravityToChatCompletesOnEOF(t *testing.T) {
+func TestProxyCanonicalStreamGoogleGeminiToChatCompletesOnEOF(t *testing.T) {
 	t.Parallel()
 
 	rec, capture, started, err := proxyCanonicalStreamTest(t,
-		"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":2,\"totalTokenCount\":3}}}\n\n",
-		canonicalProtocolAntigravity, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
+		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":2,\"totalTokenCount\":3}}\n\n",
+		canonicalProtocolGoogleGemini, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
 	if err != nil {
 		t.Fatalf("proxyCanonicalStream returned error: %v", err)
 	}
@@ -809,13 +785,13 @@ func TestProxyCanonicalStreamAntigravityToChatCompletesOnEOF(t *testing.T) {
 	assertGatewayBodyContainsAll(t, rec.Body.String(), `"content":"hi"`, "data: [DONE]")
 }
 
-func TestProxyCanonicalStreamAntigravityUsesStableResponseID(t *testing.T) {
+func TestProxyCanonicalStreamGoogleGeminiUsesStableResponseID(t *testing.T) {
 	t.Parallel()
 
 	rec, capture, started, err := proxyCanonicalStreamTest(t,
-		"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}]}}\n\n"+
-			"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\" there\"}]}}]}}\n\n",
-		canonicalProtocolAntigravity, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
+		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}]}\n\n"+
+			"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\" there\"}]}}]}\n\n",
+		canonicalProtocolGoogleGemini, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
 	if err != nil {
 		t.Fatalf("proxyCanonicalStream returned error: %v", err)
 	}

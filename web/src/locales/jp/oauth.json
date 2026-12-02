@@ -1,7 +1,6 @@
 {
   "sources": {
     "codexSubtitle": "OAuth で OpenAI Codex アカウントを接続",
-    "antigravitySubtitle": "OAuth で Antigravity アカウントを接続",
     "claudeCodeSubtitle": "OAuth で Claude Code サブスクリプションを接続",
     "comingSoon": "近日対応予定",
     "generating": "生成中"
@@ -133,7 +132,7 @@
     "authorizeUrl": "公式認証 URL",
     "copyLink": "リンクをコピー",
     "openPage": "ページを開く",
-    "instructions": "公式ログインページを開きます。Codex/Antigravity は最終 URL、Claude Code は authorization_code#state を貼り付けてください。",
+    "instructions": "公式ログインページを開きます。Codex は最終 URL、Claude Code は authorization_code#state を貼り付けてください。",
     "resultUrl": "ログイン後の結果",
     "resultPlaceholder": "最終 URL または authorization_code#state を貼り付け",
     "submit": "送信",
@@ -262,7 +261,6 @@
   },
   "quota": {
     "title": "クォータ",
-    "allModels": "すべてのモデルクォータ",
     "allQuotas": "すべてのクォータ",
     "estimateTitle": "クォータ詳細",
     "modelQuota": "モデルクォータ",

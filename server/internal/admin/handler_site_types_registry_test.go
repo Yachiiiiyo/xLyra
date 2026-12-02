@@ -29,7 +29,6 @@ var headSiteTypeInfos = []siteTypeInfo{
 	{SiteType: "newapi", DisplayName: "NewAPI", Subtitle: "自建或第三方面板，使用系统令牌", CredentialKey: "newapi", CredentialType: "system_token", RequiresBaseURL: true, ShowInCreateDialog: true, IconURL: "/brand-icons/newapi.png"},
 	{SiteType: "xlyra", DisplayName: "xLyra", Subtitle: "xLyra 网关接入，可使用后台访问令牌或单个下游 API Key", CredentialKey: "xlyra", CredentialType: "xlyra", RequiresBaseURL: true, ShowInCreateDialog: true, IconURL: "/brand-icons/xlyra.png"},
 	{SiteType: "codex", DisplayName: "Codex OAuth", Subtitle: "通过 OAuth 接入 OpenAI Codex 账号", CredentialKey: "codex", CredentialType: "oauth", RequiresBaseURL: false, ShowInCreateDialog: false, IconURL: "/oauth-icons/codex.svg"},
-	{SiteType: "antigravity", DisplayName: "Antigravity OAuth", Subtitle: "通过 OAuth 接入 Antigravity 账号", CredentialKey: "antigravity", CredentialType: "oauth", RequiresBaseURL: false, ShowInCreateDialog: false, IconURL: "/oauth-icons/antigravity.png"},
 	{SiteType: "claude_code", DisplayName: "Claude Code OAuth", Subtitle: "通过 OAuth 接入 Claude Code 订阅账号", CredentialKey: "claude_code", CredentialType: "oauth", RequiresBaseURL: false, ShowInCreateDialog: false, IconURL: "/oauth-icons/claudecode.png"},
 }
 
@@ -50,8 +49,8 @@ func TestListSiteTypesJSONMatchesHeadValues(t *testing.T) {
 		t.Fatalf("decode meta: %v", err)
 	}
 	assertExactJSONKeys(t, meta, "site type meta", "count")
-	if string(meta["count"]) != "18" {
-		t.Fatalf("meta.count = %s, want 18", meta["count"])
+	if string(meta["count"]) != "17" {
+		t.Fatalf("meta.count = %s, want 17", meta["count"])
 	}
 
 	var items []json.RawMessage

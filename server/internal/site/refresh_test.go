@@ -201,8 +201,8 @@ func TestOAuthPermanentAuthRefreshErrorDetectsOAuth4xx(t *testing.T) {
 	if !OAuthPermanentAuthRefreshError("codex", message) {
 		t.Fatal("expected codex 401 refresh error to require manual refresh")
 	}
-	if !OAuthPermanentAuthRefreshError("antigravity", "google token refresh returned 400: invalid_grant") {
-		t.Fatal("expected antigravity 400 refresh error to require manual refresh")
+	if !OAuthPermanentAuthRefreshError("claude_code", "claude token refresh returned 400: invalid_grant") {
+		t.Fatal("expected claude_code 400 refresh error to require manual refresh")
 	}
 }
 
@@ -409,10 +409,8 @@ func TestQuotaAndOAuthMetadataFromUserSummary(t *testing.T) {
 
 	summary := adapter.UserSummary{
 		User: map[string]any{
-			"quota":             map[string]any{"available": true},
-			"project_id":        "proj_123",
-			"subscription_tier": " plus ",
-			"plan_type":         " ",
+			"quota":     map[string]any{"available": true},
+			"plan_type": " ",
 		},
 	}
 
@@ -422,23 +420,15 @@ func TestQuotaAndOAuthMetadataFromUserSummary(t *testing.T) {
 	}
 
 	meta := oauthMetadataFromUserSummary(summary)
-	if meta["project_id"] != "proj_123" || meta["subscription_tier"] != " plus " {
-		t.Fatalf("unexpected oauth metadata: %#v", meta)
-	}
 	if _, ok := meta["plan_type"]; ok {
 		t.Fatalf("blank plan_type should be omitted: %#v", meta)
 	}
 
 	meta = oauthMetadataFromUserSummary(adapter.UserSummary{User: map[string]any{
-		"project_id":        " project-1 ",
-		"subscription_tier": " ",
-		"plan_type":         "team",
+		"plan_type": "team",
 	}})
-	if meta["project_id"] != " project-1 " || meta["plan_type"] != "team" {
-		t.Fatalf("metadata with plan_type = %#v, want project_id and plan_type", meta)
-	}
-	if _, ok := meta["subscription_tier"]; ok {
-		t.Fatalf("blank subscription tier should be omitted: %#v", meta)
+	if meta["plan_type"] != "team" {
+		t.Fatalf("metadata with plan_type = %#v, want plan_type", meta)
 	}
 
 	if quota := quotaFromUserSummary(adapter.UserSummary{User: "not a map"}); quota != nil {
@@ -644,23 +634,23 @@ func TestUsageAndNullableRefreshHelpers(t *testing.T) {
 		t.Fatal("claude_code five_hour quota should be persistable")
 	}
 	if !codexQuotaHasWindowData(map[string]any{
-		"type": "per_model",
+		"type": "claude_code",
 		"models": []map[string]any{
-			{"name": "gemini-pro-agent", "remaining_percent": 100},
+			{"name": "weekly", "display_name": "Sonnet", "remaining_percent": 100},
 		},
 	}) {
-		t.Fatal("antigravity adapter []map[string]any models must count as persistable quota")
+		t.Fatal("adapter []map[string]any models must count as persistable quota")
 	}
 	if !codexQuotaHasWindowData(map[string]any{
-		"type": "per_model",
+		"type": "claude_code",
 		"models": []any{
-			map[string]any{"name": "claude-opus-4-6-thinking", "remaining_percent": 100},
+			map[string]any{"name": "weekly", "display_name": "Opus", "remaining_percent": 100},
 		},
 	}) {
 		t.Fatal("json-decoded []any models must count as persistable quota")
 	}
-	if codexQuotaHasWindowData(map[string]any{"type": "per_model", "models": []map[string]any{}}) {
-		t.Fatal("empty antigravity models should not count as persistable quota")
+	if codexQuotaHasWindowData(map[string]any{"type": "claude_code", "models": []map[string]any{}}) {
+		t.Fatal("empty model quotas should not count as persistable quota")
 	}
 	if codexQuotaHasWindowData(map[string]any{"raw": map[string]any{"ignored": true}}) {
 		t.Fatal("quota without provider windows/models should not be persistable")

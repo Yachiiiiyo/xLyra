@@ -73,9 +73,7 @@ func (g *googleProtocolAdapter) BuildUpstreamPayload(request gatewayRequest, can
 		}
 		canonical = decoded
 	}
-	payload := encodeCanonicalRequestToAntigravityGemini(canonical, candidate.Model.UpstreamName)
-	delete(payload, "model")
-	return payload, nil
+	return encodeCanonicalRequestToGoogleGeminiPayload(canonical, candidate.Model.UpstreamName), nil
 }
 
 func (g *googleProtocolAdapter) UpstreamPath(baseURL string) string {
@@ -108,7 +106,7 @@ func (g *googleProtocolAdapter) TransformBufferedResponse(statusCode int, header
 	}
 	target := g.downstreamProtocol
 	if target == canonicalProtocolGoogleGemini {
-		canonical, err := decodeCanonicalResponseFromAntigravityBody(body)
+		canonical, err := decodeCanonicalResponseFromGoogleGeminiBody(body)
 		if err != nil {
 			return gatewayBufferedResponse{}, err
 		}
@@ -120,7 +118,7 @@ func (g *googleProtocolAdapter) TransformBufferedResponse(statusCode int, header
 	if target == "" {
 		target = canonicalProtocolOpenAIChat
 	}
-	convertedBody, convertedUsage, err := convertResponseBetweenProtocols(canonicalProtocolAntigravity, target, body, responseConversionOptions{RequireUsage: true})
+	convertedBody, convertedUsage, err := convertResponseBetweenProtocols(canonicalProtocolGoogleGemini, target, body, responseConversionOptions{RequireUsage: true})
 	if err != nil {
 		return gatewayBufferedResponse{}, err
 	}
@@ -147,14 +145,11 @@ func (g *googleProtocolAdapter) ProxyStream(ctx context.Context, w http.Response
 			if json.Unmarshal([]byte(data), &root) != nil {
 				return
 			}
-			if response, ok := root["response"].(map[string]any); ok {
-				root = response
-			}
-			usage := antigravityUsage(root)
+			usage := googleGeminiUsage(root)
 			if usage.TotalTokens > 0 || usage.PromptTokens > 0 || usage.CompletionTokens > 0 {
 				capture.usage = usage
 			}
-			if antigravityRawFinishReason(root) != "" {
+			if googleGeminiRawFinishReason(root) != "" {
 				capture.streamCompleted = true
 				capture.sawDone = true
 			}
@@ -163,7 +158,7 @@ func (g *googleProtocolAdapter) ProxyStream(ctx context.Context, w http.Response
 	if target == "" {
 		target = canonicalProtocolOpenAIChat
 	}
-	return proxyCanonicalStream(ctx, w, resp, startedAt, canonicalProtocolAntigravity, target, canonicalStreamOptions{IncludeUsage: true, RequireUsage: true, Candidate: candidate})
+	return proxyCanonicalStream(ctx, w, resp, startedAt, canonicalProtocolGoogleGemini, target, canonicalStreamOptions{IncludeUsage: true, RequireUsage: true, Candidate: candidate})
 }
 
 func proxyGoogleGeminiStreamAsOpenAIImages(ctx context.Context, w http.ResponseWriter, resp *http.Response, startedAt time.Time) (streamCaptureState, bool, error) {
@@ -191,23 +186,17 @@ func proxyGoogleGeminiStreamAsOpenAIImages(ctx context.Context, w http.ResponseW
 		if json.Unmarshal([]byte(data), &root) != nil {
 			continue
 		}
-		if response, ok := root["response"].(map[string]any); ok {
-			root = response
-		}
-		usage := antigravityUsage(root)
+		usage := googleGeminiUsage(root)
 		if usage.TotalTokens > 0 || usage.PromptTokens > 0 || usage.CompletionTokens > 0 {
 			capture.usage = usage
 		}
-		images = append(images, antigravityGeminiImages(root)...)
+		images = append(images, googleGeminiImages(root)...)
 	}
 	if len(images) == 0 {
 		root := map[string]any{}
 		if json.Unmarshal(body, &root) == nil {
-			if response, ok := root["response"].(map[string]any); ok {
-				root = response
-			}
-			images = append(images, antigravityGeminiImages(root)...)
-			capture.usage = antigravityUsage(root)
+			images = append(images, googleGeminiImages(root)...)
+			capture.usage = googleGeminiUsage(root)
 		}
 	}
 	if len(images) == 0 {

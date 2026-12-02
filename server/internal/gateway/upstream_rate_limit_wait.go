@@ -25,7 +25,7 @@ func upstreamRateLimitWaitable(candidate routeengine.Candidate, result gatewayAt
 	if result.errorType == "upstream_subscription_limit_exceeded" {
 		return false
 	}
-	if isCodexSite(candidate.Site.SiteType) || isAntigravitySite(candidate.Site.SiteType) {
+	if isCodexSite(candidate.Site.SiteType) {
 		return false
 	}
 	// The rate-limited key is cooled for the advertised window (30s when the

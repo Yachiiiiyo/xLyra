@@ -45,7 +45,6 @@ body:
         - xLyra（级联中转）
         - NewAPI
         - Codex
-        - Antigravity
         - Claude Code
     validations:
       required: true

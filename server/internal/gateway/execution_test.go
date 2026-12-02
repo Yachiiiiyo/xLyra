@@ -468,8 +468,8 @@ func TestOAuthModelRequestAuthFailureOnlyMatchesOAuthUnauthorized(t *testing.T) 
 	if !oauthModelRequestAuthFailure("codex", gatewayAttemptResult{upstreamStatusCode: http.StatusUnauthorized}) {
 		t.Fatal("expected codex upstream 401 to mark oauth connection unavailable")
 	}
-	if !oauthModelRequestAuthFailure("antigravity", gatewayAttemptResult{statusCode: http.StatusUnauthorized}) {
-		t.Fatal("expected antigravity 401 to mark oauth connection unavailable")
+	if !oauthModelRequestAuthFailure("claude_code", gatewayAttemptResult{statusCode: http.StatusUnauthorized}) {
+		t.Fatal("expected claude_code 401 to mark oauth connection unavailable")
 	}
 	if oauthModelRequestAuthFailure("openai", gatewayAttemptResult{upstreamStatusCode: http.StatusUnauthorized}) {
 		t.Fatal("non-oauth site should not mark oauth connection unavailable")

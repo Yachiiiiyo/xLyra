@@ -152,8 +152,6 @@ func rewriteProtocolName(protocol gatewayProtocolAdapter) string {
 		return string(canonicalProtocolGoogleGemini)
 	case codexProtocolAdapter:
 		return string(canonicalProtocolCodexResponses)
-	case antigravityProtocolAdapter:
-		return string(canonicalProtocolAntigravity)
 	case *grokResponsesProtocolAdapter:
 		return string(canonicalProtocolGrok)
 	default:

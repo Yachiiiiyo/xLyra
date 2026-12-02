@@ -207,7 +207,7 @@ func TestEscalatableModelCooldownExclusions(t *testing.T) {
 	if !escalatableModelCooldown(modelInput(store.CooldownReasonUpstreamStreamUnstable), gatewayAttemptResult{}) {
 		t.Fatal("stream instability should escalate")
 	}
-	for _, reason := range []string{store.CooldownReasonUpstreamModelNotFound, "upstream_no_response", "codex_model_capacity", "antigravity_model_rate_limited"} {
+	for _, reason := range []string{store.CooldownReasonUpstreamModelNotFound, "upstream_no_response", "codex_model_capacity"} {
 		if escalatableModelCooldown(modelInput(reason), gatewayAttemptResult{}) {
 			t.Fatalf("reason %q must not escalate", reason)
 		}

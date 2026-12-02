@@ -195,7 +195,7 @@ func TestSiteTypeCredentialClassifiers(t *testing.T) {
 		{name: "openai uses api key", siteType: "openai", wantNewAPI: false, wantOpenAICompat: true},
 		{name: "unknown defaults to api key", siteType: "custom_provider", wantNewAPI: false, wantOpenAICompat: true},
 		{name: "codex oauth is not gateway api key", siteType: " codex ", wantNewAPI: false, wantOpenAICompat: false},
-		{name: "antigravity oauth is not gateway api key", siteType: "antigravity", wantNewAPI: false, wantOpenAICompat: false},
+		{name: "claude_code oauth is not gateway api key", siteType: "claude_code", wantNewAPI: false, wantOpenAICompat: false},
 		{name: "xlyra has dedicated credential flow", siteType: " xlyra ", wantNewAPI: false, wantOpenAICompat: false},
 	}
 	for _, tt := range tests {
@@ -362,7 +362,7 @@ func TestResolveSiteCredentialsXLyra(t *testing.T) {
 func TestResolveSiteCredentialsOAuthAndDefault(t *testing.T) {
 	t.Parallel()
 
-	for _, siteType := range []string{"codex", " antigravity "} {
+	for _, siteType := range []string{"codex", " claude_code "} {
 		siteType := siteType
 		t.Run(siteType, func(t *testing.T) {
 			t.Parallel()

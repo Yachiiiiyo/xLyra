@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 
 	routeengine "xlyra/server/internal/router"
@@ -247,99 +246,10 @@ func TestOpenAIRequestEncodingHelperBoundaries(t *testing.T) {
 	}
 }
 
-func TestAntigravityImagePromptConfigAndModelHelpers(t *testing.T) {
+func TestGoogleGeminiRequestPayloadSystemToolsAndResponses(t *testing.T) {
 	t.Parallel()
 
-	prompt := antigravityCanonicalImagePrompt(canonicalRequest{
-		Params: map[string]any{"quality": "standard", "style": "vivid"},
-		Image: &canonicalImageRequest{
-			Prompt: "  city at night  ",
-			Params: map[string]any{"quality": "hd", "style": "natural"},
-		},
-	})
-	for _, want := range []string{"city at night", "high quality", "natural lighting"} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("prompt %q does not contain %q", prompt, want)
-		}
-	}
-	if strings.Contains(prompt, "vivid colors") {
-		t.Fatalf("image params should override request params, got prompt %q", prompt)
-	}
-	if got := antigravityCanonicalImagePrompt(canonicalRequest{}); got != "A beautiful image" {
-		t.Fatalf("empty image prompt = %q, want default", got)
-	}
-
-	tests := []struct {
-		name            string
-		params          map[string]any
-		model           string
-		wantModel       string
-		wantAspectRatio string
-		wantImageSize   string
-	}{
-		{
-			name:            "direct keys override model suffixes",
-			params:          map[string]any{"aspectRatio": " 4:5 ", "imageSize": " 2k "},
-			model:           "gemini-3-pro-image-16x9-4k",
-			wantModel:       "gemini-3-pro-image",
-			wantAspectRatio: "4:5",
-			wantImageSize:   "2K",
-		},
-		{
-			name:            "pixel size maps to nearby ratio and quality maps size",
-			params:          map[string]any{"size": "1536x1024", "quality": "standard"},
-			model:           "gemini-3-pro-image",
-			wantModel:       "gemini-3-pro-image",
-			wantAspectRatio: "3:2",
-			wantImageSize:   "1K",
-		},
-		{
-			name:            "model suffixes supply defaults",
-			params:          map[string]any{},
-			model:           "gemini-3-pro-image-21-9-hd",
-			wantModel:       "gemini-3-pro-image",
-			wantAspectRatio: "21:9",
-			wantImageSize:   "4K",
-		},
-		{
-			name:            "invalid ratio falls back to square with no image size",
-			params:          map[string]any{"size": "wide"},
-			model:           "",
-			wantModel:       "gemini-3-pro-image",
-			wantAspectRatio: "1:1",
-			wantImageSize:   "",
-		},
-	}
-
-	for _, tt := range tests {
-		tt := tt
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			model, config := antigravityCanonicalImageConfig(canonicalRequest{Params: tt.params}, tt.model)
-			if model != tt.wantModel {
-				t.Fatalf("model = %q, want %q", model, tt.wantModel)
-			}
-			if config["aspectRatio"] != tt.wantAspectRatio {
-				t.Fatalf("aspectRatio = %#v, want %q", config["aspectRatio"], tt.wantAspectRatio)
-			}
-			if tt.wantImageSize == "" {
-				if _, ok := config["imageSize"]; ok {
-					t.Fatalf("imageSize = %#v, want omitted", config["imageSize"])
-				}
-				return
-			}
-			if config["imageSize"] != tt.wantImageSize {
-				t.Fatalf("imageSize = %#v, want %q", config["imageSize"], tt.wantImageSize)
-			}
-		})
-	}
-}
-
-func TestAntigravityRequestPayloadSystemToolsAndResponses(t *testing.T) {
-	t.Parallel()
-
-	payload := encodeCanonicalRequestToAntigravityGemini(canonicalRequest{
+	payload := encodeCanonicalRequestToGoogleGeminiPayload(canonicalRequest{
 		Instructions: "top instruction",
 		Messages: []canonicalMessage{
 			{Type: "message", Role: "system", Content: []canonicalContentPart{{Text: "system message"}}},
@@ -443,11 +353,11 @@ func TestOpenAIResolverDefaultPureAdapters(t *testing.T) {
 			wantName: "openai_images_generations",
 		},
 		{
-			name:     "streaming antigravity chat uses stream protocol name",
+			name:     "streaming google_gemini chat uses stream protocol name",
 			request:  gatewayRequest{DownstreamPath: gatewayEndpointChatCompletions, Stream: true, Payload: map[string]any{"model": "alias", "messages": []any{}}},
-			wantName: "antigravity_stream_generate_content",
+			wantName: "google_stream_generate_content",
 			candidate: routeengine.Candidate{
-				Site: routeengine.CandidateSite{SiteType: " antigravity "},
+				Site: routeengine.CandidateSite{SiteType: " google_gemini "},
 			},
 		},
 	}

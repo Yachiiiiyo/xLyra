@@ -72,10 +72,6 @@ type StartCodexFlowResult struct {
 	ExpiresAt      time.Time
 }
 
-type StartAntigravityFlowParams = StartCodexFlowParams
-
-type StartAntigravityFlowResult = StartCodexFlowResult
-
 type StartClaudeCodeFlowParams = StartCodexFlowParams
 
 type StartClaudeCodeFlowResult = StartCodexFlowResult
@@ -177,67 +173,6 @@ func (s *Service) StartCodexFlow(ctx context.Context, params StartCodexFlowParam
 		AuthorizeURL:   codexAuthorizeLink(state, verifier, codexRedirectURI),
 		CallbackURL:    codexRedirectURI,
 		CallbackPort:   codexCallbackPort,
-		RelayTargetURL: relayTargetURL,
-		ExpiresAt:      expiresAt,
-	}, nil
-}
-
-func (s *Service) StartAntigravityFlow(ctx context.Context, params StartAntigravityFlowParams) (StartAntigravityFlowResult, error) {
-	if s.db == nil {
-		return StartAntigravityFlowResult{}, fmt.Errorf("oauth store is not available")
-	}
-	state, err := newOAuthState()
-	if err != nil {
-		return StartAntigravityFlowResult{}, err
-	}
-	callbackBase := normalizeCallbackBaseURL(params.PublicBaseURL)
-	if callbackBase == "" {
-		return StartAntigravityFlowResult{}, fmt.Errorf("public_base_url must be a valid backend origin")
-	}
-	relayTargetURL := callbackBase + "/api/v1/oauth/providers/antigravity/callback"
-	if err := ensureAntigravityCallbackRelay(s.db); err != nil {
-		return StartAntigravityFlowResult{}, err
-	}
-	now := time.Now()
-	expiresAt := now.Add(10 * time.Minute)
-	sitePayload, err := json.Marshal(params.Site)
-	if err != nil {
-		return StartAntigravityFlowResult{}, fmt.Errorf("marshal oauth site payload: %w", err)
-	}
-	metadata := map[string]any{}
-	for key, value := range params.Metadata {
-		metadata[key] = value
-	}
-	client := antigravityOAuthClientFromEnv(stringFromAny(metadata["oauth_client_key"]))
-	metadata["public_base_url"] = callbackBase
-	metadata["relay_target_url"] = relayTargetURL
-	metadata["antigravity_redirect_uri"] = antigravityRedirectURI
-	metadata["oauth_client_key"] = client.Key
-	meta, err := json.Marshal(metadata)
-	if err != nil {
-		return StartAntigravityFlowResult{}, fmt.Errorf("marshal oauth metadata: %w", err)
-	}
-	session, err := store.NewOAuthSessionRepository(s.db.DB()).Create(ctx, store.CreateOAuthSessionParams{
-		Provider:           antigravityProvider,
-		State:              state,
-		RedirectURI:        antigravityRedirectURI,
-		SuccessRedirectURL: strings.TrimSpace(params.SuccessRedirectURL),
-		FailureRedirectURL: strings.TrimSpace(params.FailureRedirectURL),
-		SiteID:             params.Site.SiteID,
-		SitePayload:        sitePayload,
-		Status:             "pending",
-		ExpiresAt:          expiresAt,
-		Metadata:           meta,
-	})
-	if err != nil {
-		return StartAntigravityFlowResult{}, err
-	}
-	return StartAntigravityFlowResult{
-		SessionID:      session.ID,
-		State:          state,
-		AuthorizeURL:   antigravityAuthorizeLink(state, antigravityRedirectURI, client),
-		CallbackURL:    antigravityRedirectURI,
-		CallbackPort:   antigravityCallbackPort,
 		RelayTargetURL: relayTargetURL,
 		ExpiresAt:      expiresAt,
 	}, nil
@@ -438,6 +373,9 @@ func (s *Service) HandleCodexCallbackWithProxy(ctx context.Context, state string
 	if err != nil {
 		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, err
 	}
+	if session.Provider != codexProvider {
+		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, fmt.Errorf("oauth session provider mismatch")
+	}
 	if session.Status != "pending" {
 		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, fmt.Errorf("oauth session is no longer pending")
 	}
@@ -520,88 +458,6 @@ func (s *Service) HandleCodexCallbackWithProxy(ctx context.Context, state string
 	return session, connection, pendingSite, nil
 }
 
-func (s *Service) HandleAntigravityCallback(ctx context.Context, state string, code string) (store.OAuthSession, store.OAuthConnection, PendingSite, error) {
-	if strings.TrimSpace(state) == "" || strings.TrimSpace(code) == "" {
-		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, fmt.Errorf("state and code are required")
-	}
-	sessionRepo := store.NewOAuthSessionRepository(s.db.DB())
-	connectionRepo := store.NewOAuthConnectionRepository(s.db.DB())
-	session, err := sessionRepo.GetByState(ctx, strings.TrimSpace(state))
-	if err != nil {
-		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, err
-	}
-	if session.Provider != antigravityProvider {
-		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, fmt.Errorf("oauth session provider mismatch")
-	}
-	if session.Status != "pending" {
-		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, fmt.Errorf("oauth session is no longer pending")
-	}
-	if time.Now().After(session.ExpiresAt) {
-		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, fmt.Errorf("oauth session has expired")
-	}
-	sessionMeta := map[string]any{}
-	if len(session.Metadata) > 0 {
-		_ = json.Unmarshal(session.Metadata, &sessionMeta)
-	}
-	client := antigravityOAuthClientFromEnv(stringFromAny(sessionMeta["oauth_client_key"]))
-	tokenResp, err := s.exchangeAntigravityCode(ctx, strings.TrimSpace(code), session.RedirectURI, client)
-	if err != nil {
-		_, _ = sessionRepo.Complete(ctx, session.ID, "failed", session.Metadata)
-		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, err
-	}
-	userInfo, rawProfile, err := s.fetchAntigravityUserInfo(ctx, tokenResp.AccessToken, s.httpClient)
-	if err != nil {
-		_, _ = sessionRepo.Complete(ctx, session.ID, "failed", session.Metadata)
-		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, err
-	}
-	accessEncrypted, accessMasked, err := s.credentials.Encrypt(tokenResp.AccessToken)
-	if err != nil {
-		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, err
-	}
-	refreshEncrypted, refreshMasked, err := s.credentials.Encrypt(tokenResp.RefreshToken)
-	if err != nil {
-		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, err
-	}
-	connectionMeta := map[string]any{
-		"provider":         antigravityProvider,
-		"oauth_client_key": client.Key,
-		"name":             strings.TrimSpace(userInfo.Name),
-	}
-	connectionMetaJSON, err := json.Marshal(connectionMeta)
-	if err != nil {
-		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, fmt.Errorf("marshal antigravity connection meta: %w", err)
-	}
-	var pendingSite PendingSite
-	if len(session.SitePayload) > 0 {
-		_ = json.Unmarshal(session.SitePayload, &pendingSite)
-	}
-	connection, err := connectionRepo.UpsertByProviderEmail(ctx, store.UpsertOAuthConnectionParams{
-		Provider:              antigravityProvider,
-		SiteID:                pendingSite.SiteID,
-		Status:                "connected",
-		AccountID:             firstNonEmptyString(userInfo.ID, userInfo.Email),
-		Email:                 strings.TrimSpace(userInfo.Email),
-		EncryptedAccessToken:  accessEncrypted,
-		MaskedAccessToken:     accessMasked,
-		EncryptedRefreshToken: refreshEncrypted,
-		MaskedRefreshToken:    refreshMasked,
-		TokenType:             defaultTokenType(tokenResp.TokenType),
-		Scopes:                strings.TrimSpace(tokenResp.Scope),
-		ExpiresAt:             antigravityTokenExpiry(time.Now(), tokenResp.ExpiresIn),
-		LastRefreshAt:         time.Now(),
-		RawProfile:            jsonBytes(rawProfile),
-		Metadata:              connectionMetaJSON,
-	})
-	if err != nil {
-		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, err
-	}
-	session, err = sessionRepo.Complete(ctx, session.ID, "completed", session.Metadata)
-	if err != nil {
-		return store.OAuthSession{}, store.OAuthConnection{}, PendingSite{}, err
-	}
-	return session, connection, pendingSite, nil
-}
-
 func (s *Service) ListConnections(ctx context.Context) ([]store.OAuthConnection, error) {
 	return store.NewOAuthConnectionRepository(s.db.DB()).List(ctx)
 }
@@ -640,20 +496,6 @@ func (s *Service) EnsureCodexConnectionFresh(ctx context.Context, siteID uuid.UU
 	return s.refreshConnection(ctx, connection.ID)
 }
 
-func (s *Service) EnsureAntigravityConnectionFresh(ctx context.Context, siteID uuid.UUID) (CodexConnection, error) {
-	connection, err := store.NewOAuthConnectionRepository(s.db.DB()).GetBySiteID(ctx, siteID)
-	if err != nil {
-		return CodexConnection{}, err
-	}
-	if connection.Provider != antigravityProvider {
-		return CodexConnection{}, fmt.Errorf("oauth connection provider %q does not support antigravity refresh", connection.Provider)
-	}
-	if !connection.ExpiresAt.Valid || time.Until(connection.ExpiresAt.Time) > antigravityRefreshLead {
-		return s.codexConnectionDetails(connection)
-	}
-	return s.refreshConnection(ctx, connection.ID)
-}
-
 func (s *Service) EnsureClaudeCodeConnectionFresh(ctx context.Context, siteID uuid.UUID) (CodexConnection, error) {
 	connection, err := store.NewOAuthConnectionRepository(s.db.DB()).GetBySiteID(ctx, siteID)
 	if err != nil {
@@ -670,7 +512,7 @@ func (s *Service) EnsureClaudeCodeConnectionFresh(ctx context.Context, siteID uu
 
 // RefreshCodexConnection refreshes (and rotates) a connection's tokens.
 // Concurrent callers for the same connection are collapsed via singleflight: the
-// Codex/Antigravity refresh rotates refresh_token, so a second concurrent refresh
+// Codex refresh rotates refresh_token, so a second concurrent refresh
 // would present an already-invalidated token, get invalid_grant, and wrongly
 // disable a healthy site. Losers instead receive the winner's fresh result.
 func (s *Service) RefreshCodexConnection(ctx context.Context, connectionID uuid.UUID) (CodexConnection, error) {
@@ -718,7 +560,7 @@ func (s *Service) refreshConnectionOnce(ctx context.Context, connectionID uuid.U
 			if waitedForLease && current.Status == "reconnect_required" {
 				return refreshConnectionFailureError(current)
 			}
-			if current.Provider != codexProvider && current.Provider != antigravityProvider && current.Provider != claudeCodeProvider {
+			if current.Provider != codexProvider && current.Provider != claudeCodeProvider {
 				return fmt.Errorf("oauth connection provider %q is not supported", current.Provider)
 			}
 			if current.RefreshLeaseID != "" && current.RefreshLeaseUntil.Valid && current.RefreshLeaseUntil.Time.After(time.Now()) {
@@ -803,8 +645,6 @@ func connectionStillFresh(connection store.OAuthConnection) bool {
 	}
 	lead := codexRefreshLead
 	switch connection.Provider {
-	case antigravityProvider:
-		lead = antigravityRefreshLead
 	case claudeCodeProvider:
 		lead = claudeCodeRefreshLead
 	}
@@ -812,9 +652,6 @@ func connectionStillFresh(connection store.OAuthConnection) bool {
 }
 
 func (s *Service) refreshConnectionLocked(ctx context.Context, repo store.OAuthConnectionRepository, connection store.OAuthConnection) (CodexConnection, error) {
-	if connection.Provider == antigravityProvider {
-		return s.refreshAntigravityConnection(ctx, repo, connection)
-	}
 	if connection.Provider == claudeCodeProvider {
 		return s.refreshClaudeCodeConnection(ctx, repo, connection)
 	}
@@ -1308,11 +1145,6 @@ func (s *Service) codexConnectionDetails(connection store.OAuthConnection) (Code
 			planType = derived
 		}
 		quota = claudeCodeQuotaForDetails(quota)
-	case antigravityProvider:
-		// Frontend QuotaPanel reads connection.quota.models for Antigravity.
-		// Older syncs only stored nested model.quota snapshots; rebuild the
-		// per_model payload so the panel does not fall back to Codex windows.
-		quota = antigravityQuotaForDetails(quota, models)
 	}
 	return CodexConnection{
 		Connection:   connection,
@@ -1327,75 +1159,6 @@ func (s *Service) codexConnectionDetails(connection store.OAuthConnection) (Code
 		Quota:        quota,
 		Models:       models,
 	}, nil
-}
-
-func antigravityQuotaForDetails(quota map[string]any, models []map[string]any) map[string]any {
-	if quotaModelsLen(quota["models"]) > 0 {
-		if _, ok := quota["type"]; !ok {
-			merged := make(map[string]any, len(quota)+1)
-			for key, value := range quota {
-				merged[key] = value
-			}
-			merged["type"] = "per_model"
-			return merged
-		}
-		return quota
-	}
-	items := make([]map[string]any, 0, len(models))
-	for _, model := range models {
-		nested, _ := model["quota"].(map[string]any)
-		if len(nested) == 0 {
-			continue
-		}
-		name := firstNonEmptyString(
-			stringFromAny(nested["name"]),
-			stringFromAny(model["name"]),
-			stringFromAny(model["upstream_model_name"]),
-			stringFromAny(model["id"]),
-		)
-		displayName := firstNonEmptyString(
-			stringFromAny(nested["display_name"]),
-			stringFromAny(model["display_name"]),
-			stringFromAny(model["display"]),
-			name,
-		)
-		item := map[string]any{
-			"name":              name,
-			"display_name":      displayName,
-			"remaining_percent": nested["remaining_percent"],
-			"used_percent":      nested["used_percent"],
-			"reset_at":          nested["reset_at"],
-			"reset_time":        nested["reset_time"],
-		}
-		items = append(items, item)
-	}
-	if len(items) == 0 {
-		return quota
-	}
-	result := map[string]any{
-		"type":   "per_model",
-		"models": items,
-	}
-	if len(quota) > 0 {
-		for key, value := range quota {
-			if _, exists := result[key]; exists {
-				continue
-			}
-			result[key] = value
-		}
-	}
-	return result
-}
-
-func quotaModelsLen(value any) int {
-	switch models := value.(type) {
-	case []any:
-		return len(models)
-	case []map[string]any:
-		return len(models)
-	default:
-		return 0
-	}
 }
 
 func claudeCodeQuotaForDetails(quota map[string]any) map[string]any {

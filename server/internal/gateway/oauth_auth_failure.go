@@ -22,7 +22,7 @@ func (h Handler) markOAuthConnectionUnavailableOnAuthFailure(ctx context.Context
 }
 
 func oauthModelRequestAuthFailure(siteType string, result gatewayAttemptResult) bool {
-	if !isCodexSite(siteType) && !isAntigravitySite(siteType) && !isClaudeCodeSite(siteType) {
+	if !isCodexSite(siteType) && !isClaudeCodeSite(siteType) {
 		return false
 	}
 	return result.errorType == "upstream_credential_invalid" ||
