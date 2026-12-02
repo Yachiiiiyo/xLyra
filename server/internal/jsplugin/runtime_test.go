@@ -1784,6 +1784,7 @@ export function createStreamFilter() {
   };
 }`
 		p := newStreamPlugin(t, "acme.filterleak", closureLeakSrc, nil)
+		p.streamTimeout = time.Second
 		sess, err := p.OpenStreamFilter(context.Background(), StreamTransformContext{})
 		if err != nil {
 			t.Fatalf("OpenStreamFilter: %v", err)
@@ -1821,6 +1822,7 @@ export function createStreamFilter() {
   };
 }`
 		pMod := newStreamPlugin(t, "acme.modleak", modLeakSrc, nil)
+		pMod.streamTimeout = time.Second
 		sessMod, err := pMod.OpenStreamFilter(context.Background(), StreamTransformContext{})
 		if err != nil {
 			t.Fatalf("OpenStreamFilter(modLeak): %v", err)
