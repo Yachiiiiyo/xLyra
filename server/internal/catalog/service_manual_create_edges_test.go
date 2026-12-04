@@ -104,3 +104,117 @@ func TestCreateMarksManualCreatedWhenReplacingAutoCreatedModel(t *testing.T) {
 		t.Fatalf("saved capabilities = %s, want manual-create marker without raw_name", savedModel.Capabilities)
 	}
 }
+
+func TestCreatePreservesCustomPrefixAndRejectsDuplicateActiveModel(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	baseID := uuid.New()
+	archivedID := uuid.New()
+	db := catalogPostgresGorm(t)
+	state := &fakeCatalogState{
+		models: []store.CanonicalModel{
+			{
+				ID:          baseID,
+				ModelKey:    "deepseek-v4.1-flash",
+				DisplayName: "DeepSeek V4.1 Flash",
+				Provider:    "deepseek",
+				Category:    "chat",
+				Status:      "active",
+			},
+			{
+				ID:          archivedID,
+				ModelKey:    "archived-deepseek-v4.1-flash",
+				DisplayName: "Old Archived",
+				Provider:    "deepseek",
+				Category:    "chat",
+				Status:      "archived",
+			},
+		},
+	}
+	state.install(t, db)
+	st := catalogStoreWithGorm(t, db)
+	service := &Service{db: st, capabilities: NewCapabilityService(st)}
+
+	created, err := service.Create(ctx, UpsertCanonicalModelInput{
+		ModelKey:    "cyber/deepseek-v4.1-flash",
+		DisplayName: "CYBER DEEPSEEK V4.1 FLASH",
+	})
+	if err != nil {
+		t.Fatalf("Create prefixed model returned error: %v", err)
+	}
+	if created.ID == baseID || created.ModelKey != "cyber-deepseek-v4.1-flash" || created.DisplayName != "CYBER DEEPSEEK V4.1 FLASH" || created.Provider != "deepseek" {
+		t.Fatalf("created = %#v, want independent cyber-deepseek-v4.1-flash", created)
+	}
+	if state.models[0].DisplayName != "DeepSeek V4.1 Flash" || state.models[0].ModelKey != "deepseek-v4.1-flash" {
+		t.Fatalf("existing base model was mutated: %#v", state.models[0])
+	}
+
+	createdWithoutDisplayName, err := service.Create(ctx, UpsertCanonicalModelInput{
+		ModelKey: "edge/deepseek-v4.1-flash",
+	})
+	if err != nil {
+		t.Fatalf("Create prefixed model without display name returned error: %v", err)
+	}
+	if createdWithoutDisplayName.ModelKey != "edge-deepseek-v4.1-flash" || createdWithoutDisplayName.DisplayName != "edge-deepseek-v4.1-flash" {
+		t.Fatalf("createdWithoutDisplayName = %#v, want display_name to stay edge-deepseek-v4.1-flash", createdWithoutDisplayName)
+	}
+
+	_, err = service.Create(ctx, UpsertCanonicalModelInput{
+		ModelKey:    "deepseek/deepseek-v4.1-flash",
+		DisplayName: "SHOULD NOT OVERWRITE",
+	})
+	if !errors.Is(err, ErrCanonicalModelAlreadyExists) {
+		t.Fatalf("duplicate Create error = %v, want ErrCanonicalModelAlreadyExists", err)
+	}
+	if state.models[0].DisplayName != "DeepSeek V4.1 Flash" {
+		t.Fatalf("duplicate Create overwrote existing model: %#v", state.models[0])
+	}
+
+	restored, err := service.Create(ctx, UpsertCanonicalModelInput{
+		ModelKey:    "archived/deepseek-v4.1-flash",
+		DisplayName: "RESTORED ARCHIVED",
+	})
+	if err != nil {
+		t.Fatalf("Create archived model returned error: %v", err)
+	}
+	if restored.ID != archivedID || restored.Status != "active" || restored.DisplayName != "RESTORED ARCHIVED" {
+		t.Fatalf("restored = %#v, want restored archived model", restored)
+	}
+}
+
+func TestUpdateRejectsConflictingModelKeyAndAllowsSameRecord(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	baseID := uuid.New()
+	customID := uuid.New()
+	db := catalogPostgresGorm(t)
+	state := &fakeCatalogState{
+		models: []store.CanonicalModel{
+			{ID: baseID, ModelKey: "deepseek-v4.1-flash", DisplayName: "DeepSeek V4.1 Flash", Provider: "deepseek", Category: "chat", Status: "active"},
+			{ID: customID, ModelKey: "cyber-deepseek-v4.1-flash", DisplayName: "CYBER DeepSeek V4.1 Flash", Provider: "deepseek", Category: "chat", Status: "active"},
+		},
+	}
+	state.install(t, db)
+	service := &Service{db: catalogStoreWithGorm(t, db)}
+
+	_, err := service.Update(ctx, customID, UpsertCanonicalModelInput{
+		ModelKey:    "deepseek/deepseek-v4.1-flash",
+		DisplayName: "Conflict",
+	})
+	if !errors.Is(err, ErrCanonicalModelAlreadyExists) {
+		t.Fatalf("conflicting Update error = %v, want ErrCanonicalModelAlreadyExists", err)
+	}
+
+	updated, err := service.Update(ctx, customID, UpsertCanonicalModelInput{
+		ModelKey:    "cyber/deepseek-v4.1-flash",
+		DisplayName: "CYBER DeepSeek Updated",
+	})
+	if err != nil {
+		t.Fatalf("Update same record returned error: %v", err)
+	}
+	if updated.ID != customID || updated.ModelKey != "cyber-deepseek-v4.1-flash" || updated.DisplayName != "CYBER DeepSeek Updated" {
+		t.Fatalf("updated = %#v, want updated custom model", updated)
+	}
+}

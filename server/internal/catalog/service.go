@@ -326,24 +326,46 @@ func (s *Service) List(ctx context.Context) ([]CanonicalModelItem, error) {
 	return items, nil
 }
 
+var ErrCanonicalModelAlreadyExists = errors.New("canonical model already exists")
+
 func (s *Service) Create(ctx context.Context, input UpsertCanonicalModelInput) (store.CanonicalModel, error) {
 	params, err := canonicalModelParams(input)
 	if err != nil {
 		return store.CanonicalModel{}, err
 	}
 
-	if input.DisplayName == "" && s.capabilities != nil {
-		if name := s.capabilities.OfficialName(ctx, params.Provider, params.ModelKey); name != "" {
-			params.DisplayName = name
+	repo := store.NewCanonicalModelRepository(s.db.DB())
+	existing, err := repo.GetByKey(ctx, params.ModelKey)
+	if err == nil {
+		if existing.Status != "archived" {
+			return store.CanonicalModel{}, fmt.Errorf("%w: %s", ErrCanonicalModelAlreadyExists, existing.ModelKey)
 		}
+		s.applyOfficialDisplayNameIfDefault(ctx, input.DisplayName, &params)
+		return repo.MarkManualCreated(ctx, existing.ID, params)
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return store.CanonicalModel{}, err
 	}
 
-	repo := store.NewCanonicalModelRepository(s.db.DB())
-	model, err := repo.Upsert(ctx, params)
+	s.applyOfficialDisplayNameIfDefault(ctx, input.DisplayName, &params)
+
+	model, err := repo.Create(ctx, params)
 	if err != nil {
 		return store.CanonicalModel{}, err
 	}
 	return repo.MarkManualCreated(ctx, model.ID, params)
+}
+
+func (s *Service) applyOfficialDisplayNameIfDefault(ctx context.Context, rawDisplayName string, params *store.UpsertCanonicalModelParams) {
+	if strings.TrimSpace(rawDisplayName) != "" || s.capabilities == nil {
+		return
+	}
+	if params.ModelKey != CanonicalModelKeyFromUpstream(params.ModelKey) {
+		return
+	}
+	if name := s.capabilities.OfficialName(ctx, params.Provider, params.ModelKey); name != "" {
+		params.DisplayName = name
+	}
 }
 
 func (s *Service) Update(ctx context.Context, id uuid.UUID, input UpsertCanonicalModelInput) (store.CanonicalModel, error) {
@@ -352,7 +374,16 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, input UpsertCanonica
 		return store.CanonicalModel{}, err
 	}
 
-	return store.NewCanonicalModelRepository(s.db.DB()).Update(ctx, store.UpdateCanonicalModelParams{
+	repo := store.NewCanonicalModelRepository(s.db.DB())
+	if existing, err := repo.GetByKey(ctx, params.ModelKey); err == nil {
+		if existing.ID != id {
+			return store.CanonicalModel{}, fmt.Errorf("%w: %s", ErrCanonicalModelAlreadyExists, existing.ModelKey)
+		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return store.CanonicalModel{}, err
+	}
+
+	return repo.Update(ctx, store.UpdateCanonicalModelParams{
 		ID:           id,
 		ModelKey:     params.ModelKey,
 		DisplayName:  params.DisplayName,
@@ -812,13 +843,16 @@ func (s *Service) matchOrCreateCanonical(ctx context.Context, repo store.Canonic
 		return store.CanonicalModel{}, 0, fmt.Errorf("site model %s has no usable model name", model.ID)
 	}
 
-	keyModel, keyErr := repo.GetByKey(ctx, normalized)
-	keyFound := keyErr == nil
-	if keyErr != nil && !errors.Is(keyErr, gorm.ErrRecordNotFound) {
+	keyModel, keyFound, matchedRaw, keyErr := lookupCanonicalByKey(ctx, repo, rawNormalized, normalized)
+	if keyErr != nil {
 		return store.CanonicalModel{}, 0, keyErr
 	}
 
-	aliasRow, aliasModel, aliasFound, aliasErr := lookupCanonicalAlias(ctx, repo, rawNormalized, normalized)
+	aliasNormalized := normalized
+	if matchedRaw {
+		aliasNormalized = ""
+	}
+	aliasRow, aliasModel, aliasFound, aliasErr := lookupCanonicalAlias(ctx, repo, rawNormalized, aliasNormalized)
 	if aliasErr != nil {
 		return store.CanonicalModel{}, 0, aliasErr
 	}
@@ -950,7 +984,7 @@ func (s *Service) syncOfficialDisplayName(ctx context.Context, repo store.Canoni
 }
 
 func canonicalModelParams(input UpsertCanonicalModelInput) (store.UpsertCanonicalModelParams, error) {
-	modelKey := CanonicalModelKeyFromUpstream(input.ModelKey)
+	modelKey := NormalizeModelKey(input.ModelKey)
 	if modelKey == "" {
 		return store.UpsertCanonicalModelParams{}, fmt.Errorf("model_key is required")
 	}

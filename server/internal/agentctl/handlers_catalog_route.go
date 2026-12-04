@@ -333,6 +333,9 @@ func (e *Engine) handleModel(ctx context.Context, action string, req CallRequest
 				Commit: func(commitCtx context.Context) (any, error) {
 					created, err := cat.Create(commitCtx, input)
 					if err != nil {
+						if errors.Is(err, catalog.ErrCanonicalModelAlreadyExists) {
+							return nil, newCallError(http.StatusConflict, ErrCodeConflict, err.Error())
+						}
 						return nil, newCallError(http.StatusBadRequest, ErrCodeInvalidArgument, err.Error())
 					}
 					return ctlCanonicalModelBase(created), nil
@@ -396,6 +399,9 @@ func (e *Engine) handleModel(ctx context.Context, action string, req CallRequest
 				Commit: func(commitCtx context.Context) (any, error) {
 					updated, err := cat.Update(commitCtx, cur.Model.ID, next)
 					if err != nil {
+						if errors.Is(err, catalog.ErrCanonicalModelAlreadyExists) {
+							return nil, newCallError(http.StatusConflict, ErrCodeConflict, err.Error())
+						}
 						return nil, newCallError(http.StatusBadRequest, ErrCodeInvalidArgument, err.Error())
 					}
 					return ctlCanonicalModelBase(updated), nil

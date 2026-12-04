@@ -22,15 +22,33 @@ func (s capabilitySource) Lookup(ctx context.Context, input modelcapabilities.In
 	if s.db == nil || s.db.DB() == nil {
 		return nil, false, nil
 	}
+	rawNormalized := NormalizeModelKey(input.ModelID)
 	key := CanonicalModelKeyFromUpstream(input.ModelID)
 	repo := store.NewCanonicalModelRepository(s.db.DB())
-	model, err := repo.GetByKey(ctx, key)
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && model.Status == "archived") {
-		if _, aliasModel, found, aliasErr := lookupCanonicalAlias(ctx, repo, NormalizeModelKey(input.ModelID), key); aliasErr != nil {
-			return nil, false, aliasErr
-		} else if found && aliasModel.Status != "archived" {
-			model = aliasModel
-			err = nil
+	var (
+		model store.CanonicalModel
+		err   = gorm.ErrRecordNotFound
+	)
+	if rawNormalized != "" && rawNormalized != key {
+		rawModel, rawErr := repo.GetByKey(ctx, rawNormalized)
+		if rawErr == nil {
+			if rawModel.Status != "archived" {
+				model = rawModel
+				err = nil
+			}
+		} else if !errors.Is(rawErr, gorm.ErrRecordNotFound) {
+			return nil, false, rawErr
+		}
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		model, err = repo.GetByKey(ctx, key)
+		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && model.Status == "archived") {
+			if _, aliasModel, found, aliasErr := lookupCanonicalAlias(ctx, repo, rawNormalized, key); aliasErr != nil {
+				return nil, false, aliasErr
+			} else if found && aliasModel.Status != "archived" {
+				model = aliasModel
+				err = nil
+			}
 		}
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {

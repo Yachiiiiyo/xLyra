@@ -47,13 +47,16 @@ func ResolveCanonicalModelCandidates(ctx context.Context, repo store.CanonicalMo
 		return nil, fmt.Errorf("model_key is required")
 	}
 
-	keyModel, keyErr := repo.GetByKey(ctx, normalized)
-	keyFound := keyErr == nil
-	if keyErr != nil && !errors.Is(keyErr, gorm.ErrRecordNotFound) {
+	keyModel, keyFound, matchedRaw, keyErr := lookupCanonicalByKey(ctx, repo, rawNormalized, normalized)
+	if keyErr != nil {
 		return nil, keyErr
 	}
 
-	aliasRow, aliasModel, aliasFound, aliasErr := lookupCanonicalAlias(ctx, repo, rawNormalized, normalized)
+	aliasNormalized := normalized
+	if matchedRaw {
+		aliasNormalized = ""
+	}
+	aliasRow, aliasModel, aliasFound, aliasErr := lookupCanonicalAlias(ctx, repo, rawNormalized, aliasNormalized)
 	if aliasErr != nil {
 		return nil, aliasErr
 	}
@@ -110,6 +113,31 @@ func ResolveCanonicalModel(ctx context.Context, repo store.CanonicalModelReposit
 		}
 	}
 	return candidates[0], nil
+}
+
+func lookupCanonicalByKey(ctx context.Context, repo store.CanonicalModelRepository, rawNormalized string, normalized string) (store.CanonicalModel, bool, bool, error) {
+	if rawNormalized != "" && rawNormalized != normalized {
+		rawModel, err := repo.GetByKey(ctx, rawNormalized)
+		if err == nil {
+			if rawModel.Status == "active" {
+				return rawModel, true, true, nil
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return store.CanonicalModel{}, false, false, err
+		}
+	}
+
+	if normalized != "" {
+		model, err := repo.GetByKey(ctx, normalized)
+		if err == nil {
+			return model, true, false, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return store.CanonicalModel{}, false, false, err
+		}
+	}
+
+	return store.CanonicalModel{}, false, false, nil
 }
 
 func lookupCanonicalAlias(ctx context.Context, repo store.CanonicalModelRepository, rawNormalized string, normalized string) (store.CanonicalModelAlias, store.CanonicalModel, bool, error) {

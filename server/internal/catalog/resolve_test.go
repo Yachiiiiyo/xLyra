@@ -381,6 +381,93 @@ func TestResolveCanonicalModelFallsBackWhenKeyArchivedOrEmptyAndPrioritizesManua
 			t.Fatalf("resolved = %s (%s), want raw alias target deepseek-flash (%s)", got.ModelKey, got.ID, flashID)
 		}
 	})
+
+	t.Run("active prefixed canonical model matches without alias and beats stripped base key", func(t *testing.T) {
+		t.Parallel()
+		db := catalogPostgresGorm(t)
+		cyberID := uuid.New()
+		state := &fakeCatalogState{
+			models: []store.CanonicalModel{
+				{ID: v41ID, ModelKey: "deepseek-v4.1-flash", Status: "active"},
+				{ID: cyberID, ModelKey: "cyber-deepseek-v4.1-flash", Status: "active"},
+			},
+			sites: []store.Site{{ID: siteID, Status: "active", Enabled: true}},
+			siteModels: []store.SiteModel{
+				{ID: uuid.New(), SiteID: siteID, CanonicalID: uuid.NullUUID{UUID: v41ID, Valid: true}, Status: "active"},
+				{ID: uuid.New(), SiteID: siteID, CanonicalID: uuid.NullUUID{UUID: cyberID, Valid: true}, Status: "active"},
+			},
+		}
+		state.install(t, db)
+		repo := store.NewCanonicalModelRepository(db)
+
+		for _, input := range []string{"cyber-deepseek-v4.1-flash", "cyber/deepseek-v4.1-flash"} {
+			got, err := ResolveCanonicalModel(ctx, repo, input)
+			if err != nil {
+				t.Fatalf("ResolveCanonicalModel(%q) returned error: %v", input, err)
+			}
+			if got.ID != cyberID {
+				t.Fatalf("ResolveCanonicalModel(%q) = %s (%s), want cyber-deepseek-v4.1-flash (%s)", input, got.ModelKey, got.ID, cyberID)
+			}
+		}
+
+		fallback, err := ResolveCanonicalModel(ctx, repo, "other/deepseek-v4.1-flash")
+		if err != nil {
+			t.Fatalf("ResolveCanonicalModel fallback returned error: %v", err)
+		}
+		if fallback.ID != v41ID {
+			t.Fatalf("fallback = %s (%s), want deepseek-v4.1-flash (%s)", fallback.ModelKey, fallback.ID, v41ID)
+		}
+	})
+
+	t.Run("active prefixed canonical model is not hijacked by manual alias on stripped key", func(t *testing.T) {
+		t.Parallel()
+		db := catalogPostgresGorm(t)
+		cyberID := uuid.New()
+		state := &fakeCatalogState{
+			models: []store.CanonicalModel{
+				{ID: flashID, ModelKey: "deepseek-flash", Status: "active"},
+				{ID: cyberID, ModelKey: "cyber-deepseek-v4.1-flash", Status: "active"},
+			},
+			aliases: []store.CanonicalModelAlias{
+				{ID: uuid.New(), CanonicalModelID: flashID, Alias: "deepseek-v4.1-flash", NormalizedAlias: "deepseek-v4.1-flash", Source: "manual"},
+			},
+			sites: []store.Site{{ID: siteID, Status: "active", Enabled: true}},
+			siteModels: []store.SiteModel{
+				{ID: uuid.New(), SiteID: siteID, CanonicalID: uuid.NullUUID{UUID: flashID, Valid: true}, Status: "active"},
+				{ID: uuid.New(), SiteID: siteID, CanonicalID: uuid.NullUUID{UUID: cyberID, Valid: true}, Status: "active"},
+			},
+		}
+		state.install(t, db)
+
+		got, err := ResolveCanonicalModel(ctx, store.NewCanonicalModelRepository(db), "cyber-deepseek-v4.1-flash")
+		if err != nil {
+			t.Fatalf("ResolveCanonicalModel returned error: %v", err)
+		}
+		if got.ID != cyberID {
+			t.Fatalf("resolved = %s (%s), want cyber-deepseek-v4.1-flash (%s)", got.ModelKey, got.ID, cyberID)
+		}
+	})
+
+	t.Run("archived raw variant does not shadow active canonical base model", func(t *testing.T) {
+		t.Parallel()
+		db := catalogPostgresGorm(t)
+		snapshotID := uuid.New()
+		state := &fakeCatalogState{
+			models: []store.CanonicalModel{
+				{ID: v41ID, ModelKey: "deepseek-v4.1-flash", Status: "active"},
+				{ID: snapshotID, ModelKey: "deepseek-v4.1-flash-1017", Status: "archived"},
+			},
+		}
+		state.install(t, db)
+
+		got, err := ResolveCanonicalModel(ctx, store.NewCanonicalModelRepository(db), "deepseek-v4.1-flash-1017")
+		if err != nil {
+			t.Fatalf("ResolveCanonicalModel returned error: %v", err)
+		}
+		if got.ID != v41ID {
+			t.Fatalf("resolved = %s (%s), want deepseek-v4.1-flash (%s)", got.ModelKey, got.ID, v41ID)
+		}
+	})
 }
 
 func TestMatchOrCreateCanonicalDoesNotResurrectArchivedWhenActiveAliasExists(t *testing.T) {
@@ -445,6 +532,51 @@ func TestMatchOrCreateCanonicalManualAliasBeatsActiveExactKey(t *testing.T) {
 	}
 	if got.ID != flashID || confidence != 95 {
 		t.Fatalf("match = (%s, %d), want manual alias target (deepseek-flash, 95)", got.ModelKey, confidence)
+	}
+}
+
+func TestMatchOrCreateCanonicalMatchesActivePrefixedKeyAndSkipsArchivedVariant(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	baseID := uuid.New()
+	cyberID := uuid.New()
+	archivedSnapshotID := uuid.New()
+
+	db := catalogPostgresGorm(t)
+	state := &fakeCatalogState{
+		models: []store.CanonicalModel{
+			{ID: baseID, ModelKey: "deepseek-v4.1-flash", DisplayName: "DeepSeek V4.1 Flash", Status: "active"},
+			{ID: cyberID, ModelKey: "cyber-deepseek-v4.1-flash", DisplayName: "CYBER DeepSeek V4.1 Flash", Status: "active"},
+			{ID: archivedSnapshotID, ModelKey: "deepseek-v4.1-flash-1017", DisplayName: "deepseek-v4.1-flash-1017", Status: "archived"},
+		},
+	}
+	state.install(t, db)
+	repo := store.NewCanonicalModelRepository(db)
+
+	prefixed, confidence, err := (&Service{}).matchOrCreateCanonical(ctx, repo, store.SiteModel{
+		ID:           uuid.New(),
+		UpstreamName: "cyber/deepseek-v4.1-flash",
+	})
+	if err != nil {
+		t.Fatalf("matchOrCreateCanonical prefixed returned error: %v", err)
+	}
+	if prefixed.ID != cyberID || confidence != 100 {
+		t.Fatalf("prefixed match = (%s, %d), want (cyber-deepseek-v4.1-flash, 100)", prefixed.ModelKey, confidence)
+	}
+
+	snapshot, confidence, err := (&Service{}).matchOrCreateCanonical(ctx, repo, store.SiteModel{
+		ID:           uuid.New(),
+		UpstreamName: "deepseek-v4.1-flash-1017",
+	})
+	if err != nil {
+		t.Fatalf("matchOrCreateCanonical snapshot returned error: %v", err)
+	}
+	if snapshot.ID != baseID || confidence != 100 {
+		t.Fatalf("snapshot match = (%s, %d), want (deepseek-v4.1-flash, 100)", snapshot.ModelKey, confidence)
+	}
+	if len(state.restored) != 0 {
+		t.Fatalf("archived snapshot should not have been restored: %#v", state.restored)
 	}
 }
 

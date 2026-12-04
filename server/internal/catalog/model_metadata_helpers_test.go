@@ -133,8 +133,8 @@ func TestCanonicalModelParamsInfersDefaultsFromDecoratedModelKey(t *testing.T) {
 		t.Fatalf("canonicalModelParams: %v", err)
 	}
 
-	if params.ModelKey != "gemini-2.5-flash" {
-		t.Fatalf("ModelKey = %q, want gemini-2.5-flash", params.ModelKey)
+	if params.ModelKey != "gemini-2.5-flash-search" {
+		t.Fatalf("ModelKey = %q, want gemini-2.5-flash-search", params.ModelKey)
 	}
 	if params.DisplayName != params.ModelKey {
 		t.Fatalf("DisplayName = %q, want %q", params.DisplayName, params.ModelKey)
@@ -150,6 +150,27 @@ func TestCanonicalModelParamsInfersDefaultsFromDecoratedModelKey(t *testing.T) {
 	}
 	if string(params.Capabilities) != "{}" || !json.Valid(params.Capabilities) {
 		t.Fatalf("Capabilities = %s, want valid empty object", string(params.Capabilities))
+	}
+
+	prefixed, err := canonicalModelParams(UpsertCanonicalModelInput{
+		ModelKey:    "cyber/deepseek-v4.1-flash",
+		DisplayName: "CYBER DEEPSEEK V4.1 FLASH",
+	})
+	if err != nil {
+		t.Fatalf("canonicalModelParams prefixed: %v", err)
+	}
+	if prefixed.ModelKey != "cyber-deepseek-v4.1-flash" || prefixed.DisplayName != "CYBER DEEPSEEK V4.1 FLASH" || prefixed.Provider != "deepseek" || prefixed.Category != "chat" {
+		t.Fatalf("prefixed params = %#v, want cyber-deepseek-v4.1-flash / deepseek / chat", prefixed)
+	}
+
+	suffixed, err := canonicalModelParams(UpsertCanonicalModelInput{
+		ModelKey: "deepseek-v4.1-flash-1017",
+	})
+	if err != nil {
+		t.Fatalf("canonicalModelParams suffixed: %v", err)
+	}
+	if suffixed.ModelKey != "deepseek-v4.1-flash-1017" || suffixed.Provider != "deepseek" {
+		t.Fatalf("suffixed params = %#v, want deepseek-v4.1-flash-1017 / deepseek", suffixed)
 	}
 
 	_, err = canonicalModelParams(UpsertCanonicalModelInput{ModelKey: "models/openai/!!!"})

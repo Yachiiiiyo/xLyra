@@ -64,3 +64,52 @@ func TestCatalogCapabilitiesRemainAvailableForManualPricing(t *testing.T) {
 		t.Fatalf("manual-priced catalog endpoints = %#v", got)
 	}
 }
+
+func TestCatalogCapabilitiesPreferActivePrefixedCanonicalModel(t *testing.T) {
+	service := catalogServiceWithQueryCallback(t, func(tx *gorm.DB) {
+		models := tx.Statement.Dest.(*[]store.CanonicalModel)
+		*models = []store.CanonicalModel{
+			{
+				ModelKey:               "deepseek-v4.1-flash",
+				DisplayName:            "DeepSeek V4.1 Flash",
+				Status:                 "active",
+				Capabilities:           store.JSON(`{"reasoning":true}`),
+				SupportedEndpointTypes: store.JSON(`["openai"]`),
+			},
+			{
+				ModelKey:               "cyber-deepseek-v4.1-flash",
+				DisplayName:            "CYBER DeepSeek V4.1 Flash",
+				Status:                 "active",
+				Capabilities:           store.JSON(`{"reasoning":true}`),
+				SupportedEndpointTypes: store.JSON(`["openai","openai-response"]`),
+			},
+			{
+				ModelKey:               "deepseek-v4.1-flash-1017",
+				DisplayName:            "Archived Snapshot",
+				Status:                 "archived",
+				Capabilities:           store.JSON(`{}`),
+				SupportedEndpointTypes: store.JSON(`[]`),
+			},
+		}
+		tx.RowsAffected = int64(len(*models))
+	})
+
+	caps := NewCapabilityService(service.db)
+	prefixed := caps.Enrich(t.Context(), modelcapabilities.Input{
+		Provider: "openai",
+		SiteType: "openai",
+		ModelID:  "cyber/deepseek-v4.1-flash",
+	})
+	if prefixed.Capabilities["name"] != "CYBER DeepSeek V4.1 Flash" {
+		t.Fatalf("prefixed capability name = %#v, want CYBER DeepSeek V4.1 Flash", prefixed.Capabilities["name"])
+	}
+
+	snapshot := caps.Enrich(t.Context(), modelcapabilities.Input{
+		Provider: "openai",
+		SiteType: "openai",
+		ModelID:  "deepseek-v4.1-flash-1017",
+	})
+	if snapshot.Capabilities["name"] != "DeepSeek V4.1 Flash" {
+		t.Fatalf("archived snapshot fallback name = %#v, want DeepSeek V4.1 Flash", snapshot.Capabilities["name"])
+	}
+}

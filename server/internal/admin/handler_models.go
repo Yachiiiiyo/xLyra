@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -45,6 +46,10 @@ func (h Handler) CreateModel(w http.ResponseWriter, r *http.Request) {
 
 	model, err := h.catalog.Create(r.Context(), payload.toInput())
 	if err != nil {
+		if errors.Is(err, catalog.ErrCanonicalModelAlreadyExists) {
+			h.writeError(w, r, http.StatusConflict, "canonical_model_already_exists", err.Error())
+			return
+		}
 		h.writeError(w, r, http.StatusBadRequest, "canonical_model_create_failed", err.Error())
 		return
 	}
@@ -71,6 +76,10 @@ func (h Handler) UpdateModel(w http.ResponseWriter, r *http.Request) {
 
 	model, err := h.catalog.Update(r.Context(), modelID, payload.toInput())
 	if err != nil {
+		if errors.Is(err, catalog.ErrCanonicalModelAlreadyExists) {
+			h.writeError(w, r, http.StatusConflict, "canonical_model_already_exists", err.Error())
+			return
+		}
 		h.writeError(w, r, http.StatusBadRequest, "canonical_model_update_failed", err.Error())
 		return
 	}

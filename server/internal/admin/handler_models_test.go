@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"xlyra/server/internal/catalog"
 	"xlyra/server/internal/store"
@@ -328,4 +329,37 @@ func TestProviderIconURL(t *testing.T) {
 
 func ioNopCloserString(value string) io.ReadCloser {
 	return io.NopCloser(strings.NewReader(value))
+}
+
+func TestCreateAndUpdateModelReturnConflictWhenKeyAlreadyExists(t *testing.T) {
+	t.Parallel()
+
+	existingID := uuid.New()
+	otherID := uuid.New()
+	st := adminStoreWithCallbacks(t, adminGormCallbacks{
+		query: func(tx *gorm.DB) {
+			if dest, ok := tx.Statement.Dest.(*[]store.CanonicalModel); ok {
+				*dest = []store.CanonicalModel{
+					{ID: existingID, ModelKey: "deepseek-v4.1-flash", DisplayName: "DeepSeek V4.1 Flash", Status: "active"},
+					{ID: otherID, ModelKey: "cyber-deepseek-v4.1-flash", DisplayName: "CYBER DeepSeek V4.1 Flash", Status: "active"},
+				}
+				tx.Statement.RowsAffected = 2
+				return
+			}
+			tx.AddError(gorm.ErrRecordNotFound)
+		},
+	})
+	handler := Handler{catalog: catalog.NewService(st)}
+
+	createRec := adminPerform(handler.CreateModel, adminTestRequest(
+		http.MethodPost,
+		"/api/v1/models",
+		`{"model_key":"deepseek/deepseek-v4.1-flash","display_name":"Duplicate"}`,
+	))
+	assertAdminErrorCode(t, createRec, http.StatusConflict, "canonical_model_already_exists")
+
+	updateReq := adminRequestWithRouteParam(http.MethodPut, "/api/v1/models/"+otherID.String(), "", "modelID", otherID.String())
+	updateReq.Body = ioNopCloserString(`{"model_key":"deepseek/deepseek-v4.1-flash","display_name":"Duplicate"}`)
+	updateRec := adminPerform(handler.UpdateModel, updateReq)
+	assertAdminErrorCode(t, updateRec, http.StatusConflict, "canonical_model_already_exists")
 }
