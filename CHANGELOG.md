@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.20.2](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.1...v1.20.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* 🐛 修复手动创建带前缀标准模型时覆盖已有模型及解析误匹配的问题 ([8547394](https://github.com/Yachiiiiyo/xLyra/commit/8547394bd85512eab83422e8d0bd70c7c1809625))
+
 ## [1.20.1](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.0...v1.20.1) (2026-12-02)
 
 本版本完整剥离内置 Antigravity OAuth 接入并新增存量数据自动清理，同步将 JS 插件宿主运行时对齐至 `moejs v0.1.0-yachiyo.4`（补齐原生 `Uint8Array`、有状态流过滤器、步数与堆限额、静态校验/分析与 `CompileTS`），并升级前端生产依赖以修复高危及严重安全漏洞。
