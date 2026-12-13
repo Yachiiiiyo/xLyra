@@ -266,6 +266,7 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 						capture.errorDetail = truncatedStreamErrorDetail(string(failure.Body))
 					}
 					capture.preOutputFailureDeferred = true
+					capture.preOutputCommitEventType = ""
 					capture.semanticFailure = failure
 					return capture, false, nil
 				}
@@ -279,6 +280,12 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 			if decodeErr != nil {
 				if flushErr := flushPreOutput(); flushErr != nil {
 					return capture, headersWritten, flushErr
+				}
+				if deferResponsesPreOutput && headersWritten && !responsesPreOutputCommitted {
+					responsesPreOutputCommitted = true
+					if capture.preOutputCommitEventType == "" {
+						capture.preOutputCommitEventType = responsesStreamPreOutputCommitEventType(line)
+					}
 				}
 				// Once content is in flight, a single malformed or truncated line
 				// (e.g. a half-line JSON on upstream EOF) must not abort the whole
@@ -297,6 +304,9 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 			} else {
 				if deferResponsesPreOutput && !headersWritten && !responsesPreOutputCommitted && preOutputDisposition == responsesPreOutputCommit {
 					responsesPreOutputCommitted = true
+					if capture.preOutputCommitEventType == "" {
+						capture.preOutputCommitEventType = responsesStreamPreOutputCommitEventType(line)
+					}
 					if flushErr := flushPreOutput(); flushErr != nil {
 						return capture, headersWritten, flushErr
 					}

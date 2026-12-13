@@ -148,6 +148,9 @@ func proxyResponsesStreamPassthrough(ctx context.Context, w http.ResponseWriter,
 					capture.semanticFailure = failure
 					return capture, false, nil
 				case responsesPreOutputCommit:
+					if capture.preOutputCommitEventType == "" {
+						capture.preOutputCommitEventType = responsesStreamPreOutputCommitEventType(line)
+					}
 					if commitErr := commitPreOutput(); commitErr != nil {
 						capture.endReason = "downstream_stream_write_failed"
 						return capture, headersWritten, commitErr
@@ -247,17 +250,32 @@ func responsesStreamPreOutputDispositionForLine(line []byte) (responsesPreOutput
 			return responsesPreOutputCommit, nil
 		}
 		return responsesPreOutputDefer, nil
-	case "response.content_part.added", "response.content_part.done":
+	case "response.content_part.added", "response.content_part.done",
+		"response.reasoning_summary_part.added", "response.reasoning_summary_part.done":
 		if responsesContentPartStartsBusiness(event["part"]) || responsesContentPartStartsBusiness(event["content_part"]) {
 			return responsesPreOutputCommit, nil
 		}
 		return responsesPreOutputDefer, nil
-	case "response.image_generation_call.in_progress", "response.image_generation_call.generating", "response.mcp_call.in_progress", "response.tool_call.started":
+	case "response.image_generation_call.in_progress", "response.image_generation_call.generating",
+		"response.web_search_call.in_progress", "response.web_search_call.searching",
+		"response.file_search_call.in_progress", "response.file_search_call.searching",
+		"response.code_interpreter_call.in_progress", "response.code_interpreter_call.interpreting",
+		"response.mcp_call.in_progress", "response.mcp_list_tools.in_progress",
+		"response.tool_call.started":
 		return responsesPreOutputDefer, nil
 	case "response.output_text.delta", "response.output_text.done", "response.refusal.delta", "response.refusal.done",
-		"response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.reasoning_delta", "response.reasoning_summary.delta",
-		"response.reasoning.encrypted_content.delta", "response.reasoning.encrypted_content.done", "response.function_call_arguments.delta",
-		"response.function_call_arguments.done", "response.output_text.annotation.added":
+		"response.reasoning_summary_text.delta", "response.reasoning_summary_text.done",
+		"response.reasoning_text.delta", "response.reasoning_text.done",
+		"response.reasoning_delta", "response.reasoning.done",
+		"response.reasoning_summary.delta", "response.reasoning_summary.done",
+		"response.reasoning.encrypted_content.delta", "response.reasoning.encrypted_content.done",
+		"response.function_call_arguments.delta", "response.function_call_arguments.done",
+		"response.custom_tool_call_input.delta", "response.custom_tool_call_input.done",
+		"response.code_interpreter_call_code.delta", "response.code_interpreter_call_code.done",
+		"response.mcp_call_arguments.delta", "response.mcp_call_arguments.done",
+		"response.audio.delta", "response.audio.done",
+		"response.audio.transcript.delta", "response.audio.transcript.done",
+		"response.output_text.annotation.added":
 		if responsesEventHasBusinessOutput(event) {
 			return responsesPreOutputCommit, nil
 		}
@@ -267,6 +285,27 @@ func responsesStreamPreOutputDispositionForLine(line []byte) (responsesPreOutput
 	}
 }
 
+func responsesStreamPreOutputCommitEventType(line []byte) string {
+	data, done, ok := sseDataFromLine(line)
+	if !ok {
+		return ""
+	}
+	if done {
+		return "[DONE]"
+	}
+	var event map[string]any
+	if err := json.Unmarshal([]byte(data), &event); err != nil {
+		if json.Valid([]byte(data)) {
+			return "unknown_json"
+		}
+		return "malformed_data"
+	}
+	if eventType := strings.ToLower(strings.TrimSpace(anyString(event["type"]))); eventType != "" {
+		return eventType
+	}
+	return "unknown_json"
+}
+
 func responsesOutputItemStartsBusiness(value any) bool {
 	object, ok := value.(map[string]any)
 	if !ok {
@@ -274,6 +313,20 @@ func responsesOutputItemStartsBusiness(value any) bool {
 	}
 	switch strings.ToLower(strings.TrimSpace(anyString(object["type"]))) {
 	case "", "message":
+		content, _ := object["content"].([]any)
+		for _, item := range content {
+			if responsesContentPartStartsBusiness(item) {
+				return true
+			}
+		}
+		return responsesEventHasBusinessOutput(object)
+	case "reasoning":
+		summary, _ := object["summary"].([]any)
+		for _, item := range summary {
+			if responsesContentPartStartsBusiness(item) {
+				return true
+			}
+		}
 		content, _ := object["content"].([]any)
 		for _, item := range content {
 			if responsesContentPartStartsBusiness(item) {
@@ -299,7 +352,7 @@ func responsesContentPartStartsBusiness(value any) bool {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(anyString(object["type"]))) {
-	case "", "output_text", "refusal", "text":
+	case "", "output_text", "refusal", "text", "summary_text", "reasoning_text", "input_text":
 		return responsesEventHasBusinessOutput(object)
 	default:
 		return responsesObjectHasNonStructuralPayload(object)
@@ -309,7 +362,8 @@ func responsesContentPartStartsBusiness(value any) bool {
 func responsesObjectHasNonStructuralPayload(object map[string]any) bool {
 	for key, value := range object {
 		switch strings.ToLower(strings.TrimSpace(key)) {
-		case "type", "id", "status", "role", "call_id", "name", "index", "output_index", "content_index", "item_id", "sequence_number":
+		case "type", "id", "status", "role", "call_id", "name", "index", "output_index", "content_index", "item_id", "sequence_number",
+			"summary_index", "part_index", "response_id", "container_id", "server_label", "effort", "phase", "created_at", "obfuscation":
 			continue
 		}
 		if responsesBusinessValuePresent(value) {
@@ -320,7 +374,11 @@ func responsesObjectHasNonStructuralPayload(object map[string]any) bool {
 }
 
 func responsesEventHasBusinessOutput(object map[string]any) bool {
-	for _, key := range []string{"text", "refusal", "delta", "arguments", "result", "partial_image_b64", "stdout", "input", "output", "annotation", "patch", "command", "query", "encrypted_content"} {
+	for _, key := range []string{
+		"text", "refusal", "delta", "arguments", "result", "partial_image_b64", "partial_image",
+		"stdout", "input", "output", "annotation", "patch", "command", "query",
+		"encrypted_content", "code", "transcript", "reasoning_content", "thinking",
+	} {
 		if responsesBusinessValuePresent(object[key]) {
 			return true
 		}
