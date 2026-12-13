@@ -186,3 +186,82 @@ func TestClassifyResponseTreatsWrappedUpstreamAuthFailureAsCredentialInvalid(t *
 		}
 	}
 }
+
+func TestClassifyResponseTreatsUpstreamOverloadAsTransientNotLimited(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name     string
+		status   int
+		body     string
+		wantCode string
+		wantType string
+	}{
+		{
+			name:     "http 200 responses api response.failed server_is_overloaded",
+			status:   http.StatusOK,
+			body:     `{"type":"response.failed","response":{"id":"resp_123","status":"failed","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"The server is currently overloaded. Please try again later."}}}`,
+			wantCode: "server_is_overloaded",
+			wantType: "service_unavailable_error",
+		},
+		{
+			name:     "http 200 direct error server_is_overloaded",
+			status:   http.StatusOK,
+			body:     `{"type":"response.failed","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"try again later"}}`,
+			wantCode: "server_is_overloaded",
+			wantType: "service_unavailable_error",
+		},
+		{
+			name:     "http 200 anthropic overloaded_error",
+			status:   http.StatusOK,
+			body:     `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`,
+			wantType: "overloaded_error",
+		},
+		{
+			name:     "http 200 model_overloaded code",
+			status:   http.StatusOK,
+			body:     `{"error":{"code":"model_overloaded","message":"Model is busy"}}`,
+			wantCode: "model_overloaded",
+		},
+		{
+			name:     "http 200 capacity_exceeded code",
+			status:   http.StatusOK,
+			body:     `{"error":{"code":"capacity_exceeded","message":"Upstream capacity reached"}}`,
+			wantCode: "capacity_exceeded",
+		},
+		{
+			name:     "http 200 service_unavailable code",
+			status:   http.StatusOK,
+			body:     `{"error":{"code":"service_unavailable","message":"Upstream temporarily unavailable"}}`,
+			wantCode: "service_unavailable",
+		},
+		{
+			name:   "truncated sse payload with server_is_overloaded",
+			status: http.StatusOK,
+			body:   `{"type":"response.failed","response":{"error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"The server is`,
+		},
+	} {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := ClassifyResponse(test.status, nil, []byte(test.body))
+			if got.Class != FailureTransient || !got.Transient() {
+				t.Fatalf("ClassifyResponse() = %#v, want transient", got)
+			}
+			if got.Limited() || got.SubscriptionLimited() || got.CredentialInvalid() {
+				t.Fatalf("ClassifyResponse() = %#v, must not be limited or credential_invalid", got)
+			}
+			if test.wantCode != "" && got.Code != test.wantCode {
+				t.Fatalf("Code = %q, want %q", got.Code, test.wantCode)
+			}
+			if test.wantType != "" && got.Type != test.wantType {
+				t.Fatalf("Type = %q, want %q", got.Type, test.wantType)
+			}
+		})
+	}
+
+	if got := ClassifyMessage("stream failed: server_is_overloaded"); got.Class != FailureTransient || got.Limited() {
+		t.Fatalf("ClassifyMessage(server_is_overloaded) = %#v, want transient", got)
+	}
+}

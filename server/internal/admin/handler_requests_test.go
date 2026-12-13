@@ -566,3 +566,154 @@ func TestRequestLogPayloadOmitsUnknownFirstByteLatencyAndCredential(t *testing.T
 		t.Fatalf("credential without id/name = %#v, want nil", payload["credential"])
 	}
 }
+
+func TestRequestLogPayloadProjectsUpstreamErrorCodeAndStreamErrorFallback(t *testing.T) {
+	t.Parallel()
+
+	streamDetail := `{"type":"response.failed","response":{"status":"failed","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"The server is currently overloaded."}}}`
+	metadata, err := json.Marshal(map[string]any{
+		"upstream_status_code": http.StatusOK,
+		"upstream_error_code":  "server_is_overloaded",
+		"stream_error_detail":  streamDetail,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	payload := requestLogPayload(store.RequestLogDetail{
+		RequestLog: store.RequestLog{
+			ID:         uuid.New(),
+			RequestID:  "req_stream_overloaded",
+			Success:    false,
+			StatusCode: http.StatusOK,
+			ErrorType:  sql.NullString{String: "upstream_stream_error", Valid: true},
+			Metadata:   metadata,
+		},
+	}, false)
+
+	if payload["upstream_error_code"] != "server_is_overloaded" {
+		t.Fatalf("upstream_error_code = %#v, want server_is_overloaded", payload["upstream_error_code"])
+	}
+	if payload["stream_error_detail"] != streamDetail {
+		t.Fatalf("stream_error_detail = %#v, want %q", payload["stream_error_detail"], streamDetail)
+	}
+	failureResp, ok := payload["failure_response"].(map[string]any)
+	if !ok || failureResp["type"] != "response.failed" {
+		t.Fatalf("failure_response = %#v, want parsed JSON object", payload["failure_response"])
+	}
+}
+
+func TestRequestLogPayloadFailureResponsePrecedenceAndPlainStreamFallback(t *testing.T) {
+	t.Parallel()
+
+	t.Run("upstream_response wins over error_response and stream_error_detail", func(t *testing.T) {
+		t.Parallel()
+		metadata, err := json.Marshal(map[string]any{
+			"upstream_response":   map[string]any{"source": "upstream"},
+			"error_response":      map[string]any{"source": "error"},
+			"stream_error_detail": `{"source":"stream"}`,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload := requestLogPayload(store.RequestLogDetail{
+			RequestLog: store.RequestLog{ID: uuid.New(), RequestID: "req_precedence_1", Success: false, Metadata: metadata},
+		}, false)
+		resp, _ := payload["failure_response"].(map[string]any)
+		if resp["source"] != "upstream" {
+			t.Fatalf("failure_response = %#v, want upstream_response", payload["failure_response"])
+		}
+	})
+
+	t.Run("error_response wins over stream_error_detail", func(t *testing.T) {
+		t.Parallel()
+		metadata, err := json.Marshal(map[string]any{
+			"error_response":      map[string]any{"source": "error"},
+			"stream_error_detail": `{"source":"stream"}`,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload := requestLogPayload(store.RequestLogDetail{
+			RequestLog: store.RequestLog{ID: uuid.New(), RequestID: "req_precedence_2", Success: false, Metadata: metadata},
+		}, false)
+		resp, _ := payload["failure_response"].(map[string]any)
+		if resp["source"] != "error" {
+			t.Fatalf("failure_response = %#v, want error_response", payload["failure_response"])
+		}
+	})
+
+	t.Run("truncated non-JSON stream_error_detail falls back as string", func(t *testing.T) {
+		t.Parallel()
+		truncated := `{"type":"response.failed","response":{"error":{"code":"server_is_overloaded"`
+		metadata, err := json.Marshal(map[string]any{
+			"stream_error_detail": truncated,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload := requestLogPayload(store.RequestLogDetail{
+			RequestLog: store.RequestLog{ID: uuid.New(), RequestID: "req_truncated", Success: false, Metadata: metadata},
+		}, false)
+		if payload["failure_response"] != truncated {
+			t.Fatalf("failure_response = %#v, want raw truncated string", payload["failure_response"])
+		}
+	})
+}
+
+func TestRequestLogFailoverTraceProjectsUpstreamErrorCode(t *testing.T) {
+	t.Parallel()
+
+	makeMeta := func(site, credID, credName, code string, attempt int) store.JSON {
+		value, err := json.Marshal(map[string]any{
+			"parent_request_id":    "req-overload-trace",
+			"site_name":            site,
+			"site_type":            "openai",
+			"upstream_status_code": http.StatusOK,
+			"upstream_error_code":  code,
+			"credential_id":        credID,
+			"credential_name":      credName,
+			"credential_attempt":   attempt,
+			"credential_total":     2,
+			"credential_masked":    "sk-...secret",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+
+	trace := requestLogFailoverTracePayload([]store.RequestLogDetail{
+		{
+			RequestLog: store.RequestLog{
+				ID:         uuid.New(),
+				RequestID:  "req-overload-trace:1",
+				Success:    false,
+				StatusCode: http.StatusOK,
+				ErrorType:  sql.NullString{String: "upstream_stream_error", Valid: true},
+				Metadata:   makeMeta("Primary", "cred-1", "Key A", "server_is_overloaded", 1),
+			},
+		},
+		{
+			RequestLog: store.RequestLog{
+				ID:         uuid.New(),
+				RequestID:  "req-overload-trace:2",
+				Success:    true,
+				StatusCode: http.StatusOK,
+				Metadata:   makeMeta("Backup", "cred-2", "Key B", "", 2),
+			},
+		},
+	})
+	if trace == nil {
+		t.Fatal("expected failover trace")
+	}
+
+	defaultChannel, _ := trace["default_channel"].(map[string]any)
+	if defaultChannel["upstream_error_code"] != "server_is_overloaded" {
+		t.Fatalf("default_channel.upstream_error_code = %#v, want server_is_overloaded", defaultChannel["upstream_error_code"])
+	}
+	credentialAttempts, _ := trace["credential_attempts"].([]map[string]any)
+	if len(credentialAttempts) != 2 || credentialAttempts[0]["upstream_error_code"] != "server_is_overloaded" || credentialAttempts[1]["upstream_error_code"] != nil {
+		t.Fatalf("credential_attempts = %#v", credentialAttempts)
+	}
+}

@@ -186,6 +186,7 @@ export type RequestFailoverChannel = {
   siteName: string
   siteType: string | null
   errorType: string | null
+  upstreamErrorCode: string | null
   statusCode: number | null
 }
 
@@ -213,7 +214,22 @@ export function requestFailoverTrace(item: Pick<RequestLogItem, 'failover_trace'
   }
 }
 
-export function requestFailoverFailureReason(channel: RequestFailoverChannel, t: TFunction): string {
+export function requestFailoverFailureReason(
+  channel: Pick<RequestFailoverChannel, 'errorType' | 'statusCode'> & { upstreamErrorCode?: string | null },
+  t: TFunction,
+): string {
+  const upstreamErrorCode = (channel.upstreamErrorCode ?? '').toLowerCase()
+  if (
+    upstreamErrorCode.includes('overload')
+    || upstreamErrorCode.includes('capacity')
+    || upstreamErrorCode.includes('service_unavailable')
+  ) {
+    return t('detail.failoverFailureOverloaded')
+  }
+  if (upstreamErrorCode.includes('rate_limit') || upstreamErrorCode.includes('usage_limit')) {
+    return t('detail.failoverFailureRateLimited')
+  }
+
   const statusCode = channel.statusCode
   if (statusCode === 401) return t('detail.failoverFailureAuth')
   if (statusCode === 403) return t('detail.failoverFailurePermission')
@@ -240,6 +256,7 @@ function requestFailoverChannel(value?: RequestLogFailoverChannel | null): Reque
     siteName,
     siteType: nonEmptyString(value.site.site_type),
     errorType: nonEmptyString(value.error_type),
+    upstreamErrorCode: nonEmptyString(value.upstream_error_code),
     statusCode: requestFailoverStatusCode(value),
   }
 }
@@ -580,7 +597,21 @@ function formatDecimal(value?: number | null) {
 
 export function formatFailureResponse(value: unknown) {
   if (value == null) return '-'
-  if (typeof value === 'string') return value
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return '-'
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed)
+        if (parsed != null && typeof parsed === 'object') {
+          return JSON.stringify(parsed, null, 2)
+        }
+      } catch {
+        return value
+      }
+    }
+    return value
+  }
 
   try {
     return JSON.stringify(value, null, 2)

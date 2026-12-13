@@ -141,6 +141,11 @@ func classifyResponseAt(statusCode int, headers http.Header, body []byte, now ti
 	root := decodePayload(body)
 	errorPayload := nestedMap(root, "error")
 	if errorPayload == nil {
+		if responsePayload := nestedMap(root, "response"); responsePayload != nil {
+			errorPayload = nestedMap(responsePayload, "error")
+		}
+	}
+	if errorPayload == nil {
 		errorPayload = root
 	}
 	failure.Code = firstString(errorPayload["code"], root["code"])
@@ -177,7 +182,7 @@ func classifyFailure(failure Failure, rawBody string) FailureClass {
 	if failure.StatusCode == http.StatusTooManyRequests {
 		return FailureLimited
 	}
-	if failure.StatusCode == http.StatusRequestTimeout || failure.StatusCode == http.StatusTooEarly || failure.StatusCode >= 500 || transientMessage(message) || transientMessage(raw) {
+	if failure.StatusCode == http.StatusRequestTimeout || failure.StatusCode == http.StatusTooEarly || failure.StatusCode >= 500 || transientCode(code) || transientCode(typeName) || transientMessage(message) || transientMessage(raw) {
 		return FailureTransient
 	}
 	return FailureUnknown
@@ -348,6 +353,24 @@ func credentialInvalidMessage(value string) bool {
 	return false
 }
 
+func transientCode(value string) bool {
+	switch value {
+	case "server_is_overloaded",
+		"server_overloaded",
+		"overloaded",
+		"overloaded_error",
+		"model_overloaded",
+		"engine_overloaded",
+		"service_unavailable",
+		"service_unavailable_error",
+		"capacity_exceeded",
+		"temporarily_unavailable":
+		return true
+	default:
+		return false
+	}
+}
+
 func transientMessage(value string) bool {
 	if value == "" {
 		return false
@@ -360,6 +383,17 @@ func transientMessage(value string) bool {
 		"no such host",
 		"unexpected eof",
 		"tls handshake timeout",
+		"server_is_overloaded",
+		"overloaded_error",
+		"service_unavailable_error",
+		"service_unavailable",
+		"model_overloaded",
+		"capacity_exceeded",
+		"server is overloaded",
+		"server is currently overloaded",
+		"currently overloaded",
+		"service temporarily unavailable",
+		"temporarily unavailable",
 	} {
 		if strings.Contains(value, token) {
 			return true

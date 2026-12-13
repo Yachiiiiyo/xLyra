@@ -39,3 +39,45 @@ describe('request detail response model', () => {
     client.clear()
   })
 })
+
+describe('request detail failure rendering', () => {
+  it('renders overload reason, upstream error code, error type, and pretty-printed stream error detail fallback', () => {
+    const streamDetail = '{"type":"response.failed","response":{"status":"failed","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"The server is currently overloaded."}}}'
+    const item: RequestLogItem = {
+      id: 'log-stream-overload',
+      request_id: 'req-stream-overload',
+      success: false,
+      status_code: 200,
+      upstream_status_code: 200,
+      error_type: 'upstream_stream_error',
+      upstream_error_code: 'server_is_overloaded',
+      stream_error_detail: streamDetail,
+      created_at: '',
+      api_key: {},
+      site: { name: 'Primary', site_type: 'openai' },
+      usage: {},
+      model: {},
+      requested_model: 'gpt-5',
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    client.setQueryData(requestQueryKeys.detail(item.id), { request: item })
+    const markup = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <I18nextProvider i18n={i18n}>
+          <RequestDetailContent item={item} />
+        </I18nextProvider>
+      </QueryClientProvider>,
+    )
+
+    expect(markup).toContain('>失败原因</span>')
+    expect(markup).toContain('>上游服务繁忙</span>')
+    expect(markup).toContain('>上游错误码</span>')
+    expect(markup).toContain('>server_is_overloaded</code>')
+    expect(markup).toContain('>错误类型</span>')
+    expect(markup).toContain('>upstream_stream_error</code>')
+    expect(markup).toContain('service_unavailable_error')
+    expect(markup).toContain('The server is currently overloaded.')
+    expect(markup).not.toContain('>上游响应中断</span>')
+    client.clear()
+  })
+})

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RequestLogDetail } from '@/features/requests/api/requests'
 import {
+  formatFailureResponse,
   formatLatency,
   requestCostFormula,
   requestCredentialMultiplier,
@@ -83,6 +84,7 @@ describe('request log display helpers', () => {
         success: false,
         site: { name: 'Default', site_type: 'openai' },
         error_type: 'upstream_timeout',
+        upstream_error_code: 'server_is_overloaded',
         upstream_status_code: 504,
       },
       intermediate_channels: [
@@ -124,6 +126,7 @@ describe('request log display helpers', () => {
         siteName: 'Default',
         siteType: 'openai',
         errorType: 'upstream_timeout',
+        upstreamErrorCode: 'server_is_overloaded',
         statusCode: 504,
       },
       intermediateChannels: [{
@@ -131,6 +134,7 @@ describe('request log display helpers', () => {
         siteName: 'Fallback A',
         siteType: 'openai',
         errorType: 'upstream_credential_limited',
+        upstreamErrorCode: null,
         statusCode: 429,
       }],
       finalChannel: {
@@ -138,6 +142,7 @@ describe('request log display helpers', () => {
         siteName: 'Fallback B',
         siteType: 'anthropic',
         errorType: null,
+        upstreamErrorCode: null,
         statusCode: null,
       },
       credentialAttempts: [
@@ -146,6 +151,7 @@ describe('request log display helpers', () => {
           siteName: 'Default',
           siteType: 'openai',
           errorType: 'upstream_credential_limited',
+          upstreamErrorCode: null,
           statusCode: 429,
           credentialId: 'credential-a',
           credentialName: 'Primary',
@@ -157,6 +163,7 @@ describe('request log display helpers', () => {
           siteName: 'Default',
           siteType: 'openai',
           errorType: null,
+          upstreamErrorCode: null,
           statusCode: null,
           credentialId: 'credential-b',
           credentialName: 'Backup',
@@ -181,6 +188,68 @@ describe('request log display helpers', () => {
     expect(trace).not.toBeNull()
     expect(requestFailoverFailureReason(trace!.defaultChannel, t)).toBe('detail.failoverFailureTimeout')
     expect(requestFailoverFailureReason({ ...trace!.defaultChannel, errorType: null, statusCode: 429 }, t)).toBe('detail.failoverFailureRateLimited')
+    expect(requestFailoverFailureReason({
+      ...trace!.defaultChannel,
+      errorType: 'upstream_stream_error',
+      upstreamErrorCode: 'server_is_overloaded',
+      statusCode: 200,
+    }, t)).toBe('detail.failoverFailureOverloaded')
+    expect(requestFailoverFailureReason({
+      ...trace!.defaultChannel,
+      errorType: 'upstream_stream_error',
+      upstreamErrorCode: 'service_unavailable_error',
+      statusCode: 200,
+    }, t)).toBe('detail.failoverFailureOverloaded')
+    expect(requestFailoverFailureReason({
+      ...trace!.defaultChannel,
+      errorType: 'upstream_stream_error',
+      upstreamErrorCode: 'capacity_exceeded',
+      statusCode: 200,
+    }, t)).toBe('detail.failoverFailureOverloaded')
+    expect(requestFailoverFailureReason({
+      ...trace!.defaultChannel,
+      errorType: 'upstream_stream_error',
+      upstreamErrorCode: 'rate_limit_exceeded',
+      statusCode: 200,
+    }, t)).toBe('detail.failoverFailureRateLimited')
+    expect(requestFailoverFailureReason({
+      ...trace!.defaultChannel,
+      errorType: 'upstream_stream_error',
+      upstreamErrorCode: 'usage_limit_exceeded',
+      statusCode: 200,
+    }, t)).toBe('detail.failoverFailureRateLimited')
+    expect(requestFailoverFailureReason({
+      ...trace!.defaultChannel,
+      errorType: 'upstream_stream_error',
+      upstreamErrorCode: null,
+      statusCode: 200,
+    }, t)).toBe('detail.failoverFailureStream')
+    expect(requestFailoverFailureReason({
+      ...trace!.defaultChannel,
+      errorType: 'upstream_credential_unavailable',
+      upstreamErrorCode: null,
+      statusCode: 502,
+    }, t)).toBe('detail.failoverFailureCredential')
+    expect(requestFailoverFailureReason({
+      ...trace!.defaultChannel,
+      errorType: null,
+      upstreamErrorCode: null,
+      statusCode: 502,
+    }, t)).toBe('detail.failoverFailureUpstream')
+    expect(requestFailoverFailureReason({
+      ...trace!.defaultChannel,
+      errorType: null,
+      upstreamErrorCode: null,
+      statusCode: null,
+    }, t)).toBe('detail.failoverFailureUnknown')
+  })
+
+  it('pretty-prints JSON string failure responses and falls back cleanly for truncated or empty values', () => {
+    const raw = '{"type":"response.failed","response":{"error":{"type":"service_unavailable_error","code":"server_is_overloaded"}}}'
+    expect(formatFailureResponse(raw)).toBe(JSON.stringify(JSON.parse(raw), null, 2))
+    expect(formatFailureResponse('{"type":"response.failed","error":')).toBe('{"type":"response.failed","error":')
+    expect(formatFailureResponse('   ')).toBe('-')
+    expect(formatFailureResponse(null)).toBe('-')
   })
 
   it('keeps missing first-byte latency unknown', () => {
