@@ -2,25 +2,315 @@ name: Release
 
 on:
   push:
-    branches:
-      - main
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布或补打的版本标签（如 v1.20.2 或 v1.21.0-test.1）'
+        required: true
+        type: string
+      push_latest:
+        description: '正式版同时更新 latest 标签（预发布测试版始终不更新 latest）'
+        required: false
+        type: boolean
+        default: true
+      create_release:
+        description: '正式版同时创建 GitHub Release（预发布测试版始终不创建）'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
+env:
+  DOCKER_BUILD_RECORD_UPLOAD: false
+
 jobs:
-  release:
-    name: Release Please
+  prepare:
+    name: Prepare metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      image: ${{ steps.meta.outputs.image }}
+      tags: ${{ steps.meta.outputs.tags }}
+      version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.meta.outputs.commit }}
+      build_time: ${{ steps.meta.outputs.build_time }}
+      build_timestamp: ${{ steps.meta.outputs.build_timestamp }}
+      mark_latest: ${{ steps.meta.outputs.mark_latest }}
+      create_release: ${{ steps.meta.outputs.create_release }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || '' }}
+
+      - name: Compute metadata
+        id: meta
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUSH_LATEST: ${{ inputs.push_latest }}
+          INPUT_CREATE_RELEASE: ${{ inputs.create_release }}
+        run: |
+          if [[ -z "${DOCKERHUB_USERNAME}" ]]; then
+            echo "DOCKERHUB_USERNAME variable is not set" >&2
+            exit 1
+          fi
+
+          owner="${DOCKERHUB_USERNAME}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          repo="${repo,,}"
+          image="${owner}/${repo}"
+          commit="$(git rev-parse HEAD)"
+          build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          build_timestamp="$(git show -s --format=%cI HEAD)"
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            tag="${INPUT_TAG}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
+          else
+            echo "unsupported trigger: ${GITHUB_EVENT_NAME} (${GITHUB_REF})" >&2
+            exit 1
+          fi
+
+          if [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            is_prerelease="false"
+          elif [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$ ]]; then
+            is_prerelease="true"
+          else
+            echo "invalid tag: ${tag} (expected vX.Y.Z or vX.Y.Z-prerelease)" >&2
+            exit 1
+          fi
+
+          version="${tag#v}"
+          if [[ "${is_prerelease}" == "true" ]]; then
+            tags="${image}:${version} ${image}:test"
+            mark_latest="false"
+            create_release="false"
+          else
+            tags="${image}:${version}"
+            if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+              if [[ "${INPUT_PUSH_LATEST}" == "true" ]]; then
+                tags="${tags} ${image}:latest"
+                mark_latest="true"
+              else
+                mark_latest="false"
+              fi
+              if [[ "${INPUT_CREATE_RELEASE}" == "true" ]]; then
+                create_release="true"
+              else
+                create_release="false"
+              fi
+            else
+              tags="${tags} ${image}:latest"
+              mark_latest="true"
+              create_release="true"
+            fi
+          fi
+
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
+          echo "tags=${tags}" >> "${GITHUB_OUTPUT}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "commit=${commit}" >> "${GITHUB_OUTPUT}"
+          echo "build_time=${build_time}" >> "${GITHUB_OUTPUT}"
+          echo "build_timestamp=${build_timestamp}" >> "${GITHUB_OUTPUT}"
+          echo "mark_latest=${mark_latest}" >> "${GITHUB_OUTPUT}"
+          echo "create_release=${create_release}" >> "${GITHUB_OUTPUT}"
+
+  build:
+    name: Build image (${{ matrix.platform }})
+    needs: prepare
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+            suffix: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            suffix: arm64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ needs.prepare.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.suffix }}
+          cache-to: type=gha,scope=${{ matrix.suffix }},mode=max
+          build-args: |
+            VERSION=${{ needs.prepare.outputs.version }}
+            COMMIT=${{ needs.prepare.outputs.commit }}
+            BUILD_TIME=${{ needs.prepare.outputs.build_time }}
+            BUILD_TIMESTAMP=${{ needs.prepare.outputs.build_timestamp }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.commit }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+
+      - name: Export digest
+        shell: bash
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.suffix }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish multi-arch manifest
+    needs:
+      - prepare
+      - build
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Run release-please
-        id: release
-        uses: googleapis/release-please-action@v4
+      - name: Download digests
+        uses: actions/download-artifact@v4
         with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-          release-type: simple
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Create and push manifest
+        shell: bash
+        env:
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          IMAGE_TAGS: ${{ needs.prepare.outputs.tags }}
+        run: |
+          refs=()
+          while IFS= read -r digest_file; do
+            refs+=("${IMAGE}@sha256:$(basename "${digest_file}")")
+          done < <(find /tmp/digests -type f | sort)
+
+          if [ "${#refs[@]}" -ne 2 ]; then
+            echo "expected 2 digests, got ${#refs[@]}" >&2
+            exit 1
+          fi
+
+          read -r -a image_tags <<< "${IMAGE_TAGS}"
+          tag_args=()
+          for t in "${image_tags[@]}"; do
+            tag_args+=(--tag "${t}")
+          done
+
+          docker buildx imagetools create "${tag_args[@]}" "${refs[@]}"
+
+  github-release:
+    name: Create GitHub Release
+    needs:
+      - prepare
+      - publish
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.publish.result == 'success' && needs.prepare.outputs.create_release == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          version = os.environ["VERSION"]
+          changelog = pathlib.Path("CHANGELOG.md")
+          if changelog.is_file():
+              lines = changelog.read_text(encoding="utf-8").splitlines()
+              heading = re.compile(r"^##\s+\[?v?" + re.escape(version) + r"\]?(?:$|\s|\()")
+              start = None
+              for i, line in enumerate(lines):
+                  if heading.match(line):
+                      start = i + 1
+                      break
+              if start is not None:
+                  end = len(lines)
+                  for j in range(start, len(lines)):
+                      if lines[j].startswith("## "):
+                          end = j
+                          break
+                  body = "\n".join(lines[start:end]).strip()
+                  if body:
+                      pathlib.Path("/tmp/release-notes.md").write_text(body + "\n", encoding="utf-8")
+          PY
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          MARK_LATEST: ${{ needs.prepare.outputs.mark_latest }}
+        run: |
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "GitHub Release ${TAG} already exists, skipping."
+            exit 0
+          fi
+
+          if [ -s /tmp/release-notes.md ]; then
+            gh release create "${TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --verify-tag \
+              --title "${TAG}" \
+              --notes-file /tmp/release-notes.md \
+              --latest="${MARK_LATEST}"
+          else
+            gh release create "${TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --verify-tag \
+              --title "${TAG}" \
+              --generate-notes \
+              --latest="${MARK_LATEST}"
+          fi

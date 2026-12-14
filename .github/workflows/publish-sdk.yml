@@ -1,14 +1,9 @@
 name: Publish plugin SDK
 
-# Publishes when sdk/js changes land on main and package.json carries a version
-# that is not on npm yet. Re-runs and unrelated commits are no-ops. Manual runs
-# default to a dry run.
+# Manually triggered release workflow for the plugin SDK. Defaults to a dry run;
+# uncheck dry_run to publish when sdk/js/package.json carries a version that is
+# not on npm yet.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "sdk/js/**"
   workflow_dispatch:
     inputs:
       dry_run:
