@@ -120,6 +120,7 @@ export type RequestLogFailoverChannel = {
   success: boolean
   site: RequestLogSite
   error_type?: string | null
+  upstream_error_code?: string | null
   status_code?: number | null
   upstream_status_code?: number | null
 }
@@ -142,6 +143,7 @@ export type RequestLogItem = {
   request_id: string
   parent_request_id?: string | null
   scope?: string | null
+  stage?: string | null
   is_test?: boolean | null
   requested_model?: string | null
   upstream_response_model?: string | null
@@ -163,6 +165,7 @@ export type RequestLogItem = {
   stream_received_done?: boolean | null
   stream_incomplete?: boolean | null
   stream_end_reason?: string | null
+  stream_error_detail?: string | null
   stream_failure_scope?: string | null
   pre_output_events_buffered?: number | null
   pre_output_failure_deferred?: boolean | null
@@ -174,6 +177,7 @@ export type RequestLogItem = {
   upstream_status_code?: number | null
   success: boolean
   error_type?: string | null
+  upstream_error_code?: string | null
   latency_ms?: number | null
   first_byte_latency_ms?: number | null
   reasoning_effort?: string | null

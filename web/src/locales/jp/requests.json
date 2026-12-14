@@ -97,6 +97,8 @@
     "downstream": "下流",
     "upstream": "上流",
     "failureLabel": "失敗",
+    "upstreamErrorCode": "上流エラーコード",
+    "errorType": "エラー種別",
     "failoverDefaultChannel": "デフォルトチャネル",
     "failoverIntermediateChannel": "切替チャネル {{count}}",
     "failoverIntermediateSummary": "中間に {{count}} 件のチャネル",

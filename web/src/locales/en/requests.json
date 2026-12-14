@@ -99,6 +99,8 @@
     "downstream": "Downstream",
     "upstream": "Upstream",
     "failureLabel": "Failure",
+    "upstreamErrorCode": "Upstream error code",
+    "errorType": "Error type",
     "failoverDefaultChannel": "Default channel",
     "failoverIntermediateChannel": "Fallback channel {{count}}",
     "failoverIntermediateSummary": "{{count}} intermediate channel(s)",

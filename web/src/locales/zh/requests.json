@@ -99,6 +99,8 @@
     "downstream": "下游",
     "upstream": "上游",
     "failureLabel": "失败",
+    "upstreamErrorCode": "上游错误码",
+    "errorType": "错误类型",
     "failoverDefaultChannel": "默认渠道",
     "failoverIntermediateChannel": "第 {{count}} 个切换渠道",
     "failoverIntermediateSummary": "中间经过 {{count}} 个渠道",

@@ -39,3 +39,112 @@ describe('request detail response model', () => {
     client.clear()
   })
 })
+
+describe('request detail failure rendering', () => {
+  it('renders overload reason, upstream error code, error type, and pretty-printed stream error detail fallback', () => {
+    const streamDetail = '{"type":"response.failed","response":{"status":"failed","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"The server is currently overloaded."}}}'
+    const item: RequestLogItem = {
+      id: 'log-stream-overload',
+      request_id: 'req-stream-overload',
+      success: false,
+      status_code: 200,
+      upstream_status_code: 200,
+      error_type: 'upstream_stream_error',
+      upstream_error_code: 'server_is_overloaded',
+      stream_error_detail: streamDetail,
+      created_at: '',
+      api_key: {},
+      site: { name: 'Primary', site_type: 'openai' },
+      usage: {},
+      model: {},
+      requested_model: 'gpt-5',
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    client.setQueryData(requestQueryKeys.detail(item.id), { request: item })
+    const markup = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <I18nextProvider i18n={i18n}>
+          <RequestDetailContent item={item} />
+        </I18nextProvider>
+      </QueryClientProvider>,
+    )
+
+    expect(markup).toContain('>失败原因</span>')
+    expect(markup).toContain('>上游服务繁忙</span>')
+    expect(markup).toContain('>上游错误码</span>')
+    expect(markup).toContain('>server_is_overloaded</code>')
+    expect(markup).toContain('>错误类型</span>')
+    expect(markup).toContain('>upstream_stream_error</code>')
+    expect(markup).toContain('service_unavailable_error')
+    expect(markup).toContain('The server is currently overloaded.')
+    expect(markup).not.toContain('>上游响应中断</span>')
+    client.clear()
+  })
+
+  it('hides upstream failure reason badge for gateway-local failures while keeping error type and payload', () => {
+    const item: RequestLogItem = {
+      id: 'log-gateway-rate-limit',
+      request_id: 'req-gateway-rate-limit',
+      stage: 'rate_limit',
+      attempt: 0,
+      success: false,
+      status_code: 429,
+      upstream_status_code: 0,
+      error_type: 'rate_limit_exceeded',
+      failure_response: { error: { code: 'rate_limit_exceeded', message: 'too many requests' } },
+      created_at: '',
+      api_key: {},
+      site: {},
+      usage: {},
+      model: {},
+      requested_model: 'gpt-5',
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    client.setQueryData(requestQueryKeys.detail(item.id), { request: item })
+    const markup = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <I18nextProvider i18n={i18n}>
+          <RequestDetailContent item={item} />
+        </I18nextProvider>
+      </QueryClientProvider>,
+    )
+
+    expect(markup).not.toContain('>失败原因</span>')
+    expect(markup).not.toContain('>触发上游限流</span>')
+    expect(markup).toContain('>错误类型</span>')
+    expect(markup).toContain('>rate_limit_exceeded</code>')
+    expect(markup).toContain('too many requests')
+    client.clear()
+  })
+
+  it('falls back to status_code when upstream_status_code is zero on upstream failure', () => {
+    const item: RequestLogItem = {
+      id: 'log-upstream-zero-status',
+      request_id: 'req-upstream-zero-status',
+      attempt: 1,
+      success: false,
+      status_code: 502,
+      upstream_status_code: 0,
+      error_type: 'upstream_failed',
+      created_at: '',
+      api_key: {},
+      site: { name: 'Primary', site_type: 'openai' },
+      usage: {},
+      model: {},
+      requested_model: 'gpt-5',
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    client.setQueryData(requestQueryKeys.detail(item.id), { request: item })
+    const markup = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <I18nextProvider i18n={i18n}>
+          <RequestDetailContent item={item} />
+        </I18nextProvider>
+      </QueryClientProvider>,
+    )
+
+    expect(markup).toContain('>失败原因</span>')
+    expect(markup).toContain('>上游服务异常</span>')
+    client.clear()
+  })
+})

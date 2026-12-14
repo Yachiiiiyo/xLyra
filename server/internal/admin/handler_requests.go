@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -323,6 +324,7 @@ func requestLogPayload(item store.RequestLogDetail, includeMetadata bool) map[st
 		"upstream_status_code":        metadata["upstream_status_code"],
 		"success":                     item.Success,
 		"error_type":                  nullStringValue(item.ErrorType),
+		"upstream_error_code":         metadataString(metadata, "upstream_error_code"),
 		"latency_ms":                  nullInt64Value(item.LatencyMS),
 		"first_byte_latency_ms":       requestMetadataInt64(metadata, "first_byte_latency"),
 		"reasoning_effort":            metadataString(metadata, "reasoning_effort"),
@@ -352,9 +354,10 @@ func requestLogPayload(item store.RequestLogDetail, includeMetadata bool) map[st
 	}
 
 	if !item.Success {
-		payload["failure_response"] = valueOrFallback(metadata["upstream_response"], metadata["error_response"])
+		payload["failure_response"] = requestLogFailureResponse(metadata)
 	}
 	if includeMetadata {
+		payload["stream_error_detail"] = metadataString(metadata, "stream_error_detail")
 		payload["metadata"] = requestLogMetadataForResponse(metadata)
 	}
 
@@ -447,6 +450,7 @@ func requestLogFailoverChannelPayload(item store.RequestLogDetail) map[string]an
 		"success":              item.Success,
 		"site":                 site,
 		"error_type":           valueOrFallback(nullStringValue(item.ErrorType), metadataString(metadata, "error_type")),
+		"upstream_error_code":  metadataString(metadata, "upstream_error_code"),
 		"status_code":          requestLogStatusCode(item.StatusCode),
 		"upstream_status_code": requestLogStatusCode(intFromAny(metadata["upstream_status_code"])),
 	}
@@ -468,12 +472,75 @@ func requestLogCredentialAttemptsPayload(attempts []store.RequestLogDetail) []ma
 			"credential_attempt":   credentialAttempt,
 			"credential_total":     intFromAny(metadata["credential_total"]),
 			"error_type":           valueOrFallback(nullStringValue(item.ErrorType), metadataString(metadata, "error_type")),
+			"upstream_error_code":  metadataString(metadata, "upstream_error_code"),
 			"status_code":          requestLogStatusCode(item.StatusCode),
 			"upstream_status_code": requestLogStatusCode(intFromAny(metadata["upstream_status_code"])),
 		}
 		result = append(result, payload)
 	}
 	return result
+}
+
+func requestLogFailureResponse(metadata map[string]any) any {
+	if value := nonEmptyMetadataValue(metadata["upstream_response"]); value != nil {
+		if detail, ok := streamEnvelopeErrorDetail(value, metadata); ok {
+			return parseFailureResponseDetail(detail)
+		}
+		return value
+	}
+	if value := nonEmptyMetadataValue(metadata["error_response"]); value != nil {
+		return value
+	}
+	detail, ok := metadataString(metadata, "stream_error_detail").(string)
+	if !ok {
+		return nil
+	}
+	return parseFailureResponseDetail(detail)
+}
+
+func streamEnvelopeErrorDetail(value any, metadata map[string]any) (string, bool) {
+	envelope, ok := value.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	if _, hasCompleted := envelope["stream_completed"].(bool); !hasCompleted {
+		return "", false
+	}
+	if detail, ok := metadataString(envelope, "stream_error_detail").(string); ok {
+		return detail, true
+	}
+	detail, ok := metadataString(metadata, "stream_error_detail").(string)
+	return detail, ok
+}
+
+func nonEmptyMetadataValue(value any) any {
+	if value == nil {
+		return nil
+	}
+	if text, ok := value.(string); ok {
+		if strings.TrimSpace(text) == "" {
+			return nil
+		}
+		return text
+	}
+	return value
+}
+
+func parseFailureResponseDetail(detail string) any {
+	trimmed := strings.TrimSpace(detail)
+	if trimmed == "" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		var parsed any
+		if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
+			switch parsed.(type) {
+			case map[string]any, []any:
+				return parsed
+			}
+		}
+	}
+	return trimmed
 }
 
 func requestLogStatusCode(value int) any {

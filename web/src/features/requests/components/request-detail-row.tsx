@@ -25,6 +25,7 @@ import {
   requestCostFormula,
   requestDisplayPath,
   requestFailoverFailureReason,
+  requestFailoverStatusCode,
   requestFailoverTrace,
   type RequestFailoverChannel,
   type RequestFailoverCredentialAttempt,
@@ -33,6 +34,7 @@ import {
   requestGroupRatio,
   requestHasBillingDetails,
   requestIsFastBilling,
+  requestIsUpstreamFailure,
   requestMappedModel,
   requestModelName,
 } from '@/features/requests/lib/request-utils'
@@ -86,6 +88,21 @@ export function RequestDetailContent({ item }: { item: RequestLogItem }) {
   const longContextInputMultiplier = detail.cost_calculation?.long_context_input_multiplier
   const longContextOutputMultiplier = detail.cost_calculation?.long_context_output_multiplier
   const failoverTrace = requestFailoverTrace(detail)
+  const errorType = detail.error_type?.trim() || null
+  const upstreamErrorCode = detail.upstream_error_code?.trim() || null
+  const failureReason = requestIsUpstreamFailure(detail) && (errorType || upstreamErrorCode)
+    ? requestFailoverFailureReason(
+        {
+          errorType,
+          upstreamErrorCode,
+          statusCode: requestFailoverStatusCode(detail),
+        },
+        t,
+      )
+    : null
+  const failureResponse = detail.failure_response != null && detail.failure_response !== ''
+    ? detail.failure_response
+    : detail.stream_error_detail
   const ratios = compactJoin([
     ratioPart(t('detail.ratioModel'), detail.pricing?.model_ratio),
     ratioPart(t('detail.ratioCompletion'), detail.pricing?.completion_ratio),
@@ -226,8 +243,17 @@ export function RequestDetailContent({ item }: { item: RequestLogItem }) {
 
       {!detail.success ? (
         <DetailRow label={t('detail.failureLabel')}>
-          <pre className="max-h-72 min-w-0 overflow-auto rounded-inner border border-separator bg-fill-3 px-3 py-2 whitespace-pre-wrap break-all text-footnote leading-6 text-label-3">
-            {formatFailureResponse(detail.failure_response)}
+          {failureReason ? (
+            <InlineItem label={t('detail.failoverFailureReason')}>
+              <Badge variant="danger" className="max-w-full rounded-inner px-2 py-0.5 text-footnote">
+                <span className="truncate">{failureReason}</span>
+              </Badge>
+            </InlineItem>
+          ) : null}
+          <InlineItem label={t('detail.upstreamErrorCode')} value={upstreamErrorCode} tone="code" />
+          <InlineItem label={t('detail.errorType')} value={errorType} tone="code" />
+          <pre className="max-h-72 w-full min-w-0 basis-full overflow-auto rounded-inner border border-separator bg-fill-3 px-3 py-2 whitespace-pre-wrap break-all text-footnote leading-6 text-label-3">
+            {formatFailureResponse(failureResponse)}
           </pre>
         </DetailRow>
       ) : null}
@@ -282,6 +308,11 @@ function FailoverChannel({
           {t('detail.failoverFailureReason')}: {reason}
         </span>
       ) : null}
+      {!channel.success && channel.upstreamErrorCode ? (
+        <code className="min-w-0 truncate rounded-inner bg-fill-3 px-2 py-0.5 font-mono text-footnote text-label">
+          {channel.upstreamErrorCode}
+        </code>
+      ) : null}
     </div>
   )
 }
@@ -320,6 +351,11 @@ function FailoverCredentialAttempt({
         <span className="min-w-0 truncate text-footnote text-danger">
           {t('detail.failoverFailureReason')}: {reason}
         </span>
+      ) : null}
+      {!attempt.success && attempt.upstreamErrorCode ? (
+        <code className="min-w-0 truncate rounded-inner bg-fill-3 px-2 py-0.5 font-mono text-footnote text-label">
+          {attempt.upstreamErrorCode}
+        </code>
       ) : null}
     </div>
   )
