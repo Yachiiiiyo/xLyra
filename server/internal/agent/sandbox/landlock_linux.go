@@ -215,10 +215,10 @@ func devPlan(spec Spec) []devRule {
 // 创建失败时降级去掉 scope 并在 stderr 写一行,但网络规则不降级。
 func applyLandlock(spec Spec, abi int) error {
 	fsBits := fsAccessForABI(abi)
-	attr := unix.LandlockRulesetAttr{Access_fs: fsBits}
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: fsBits}
 	size := uintptr(landlockAttrSizeFS)
 	if spec.Net != "" {
-		attr.Access_net = accessNetBindTCP | accessNetConnectTCP
+		attr.Handled_access_net = accessNetBindTCP | accessNetConnectTCP
 		size = landlockAttrSizeNet
 	}
 	wantScope := abi >= 6
