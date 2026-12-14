@@ -166,6 +166,7 @@ export type RequestLogItem = {
   stream_failure_scope?: string | null
   pre_output_events_buffered?: number | null
   pre_output_failure_deferred?: boolean | null
+  pre_output_commit_event?: string | null
   endpoint?: string | null
   downstream_path?: string | null
   upstream_path?: string | null

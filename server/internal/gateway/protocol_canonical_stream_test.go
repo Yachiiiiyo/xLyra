@@ -458,17 +458,18 @@ func TestResponsesStreamPreOutputDispositionForLine(t *testing.T) {
 		{name: "reasoning item with encrypted content", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"encrypted_content\":\"gAAAAAB\"}}\n", want: responsesPreOutputCommit},
 		{name: "reasoning item with reasoning_content", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"reasoning_content\":\"plan\"}}\n", want: responsesPreOutputCommit},
 		{name: "reasoning item with thinking", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"thinking\":\"plan\"}}\n", want: responsesPreOutputCommit},
+		{name: "reasoning item with thinking signature", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"thinking_signature\":\"sig_1\"}}\n", want: responsesPreOutputCommit},
 		{name: "function item without arguments", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"name\":\"lookup\",\"arguments\":\"\"}}\n", want: responsesPreOutputDefer},
 		{name: "empty image item", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"ig_1\",\"type\":\"image_generation_call\",\"status\":\"in_progress\"}}\n", want: responsesPreOutputDefer},
 		{name: "empty code interpreter item with structural metadata", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"ci_1\",\"type\":\"code_interpreter_call\",\"status\":\"in_progress\",\"container_id\":\"cntr_1\",\"response_id\":\"resp_1\",\"created_at\":1710000000,\"obfuscation\":\"x\"}}\n", want: responsesPreOutputDefer},
 		{name: "empty mcp item with server label", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"mcp_1\",\"type\":\"mcp_call\",\"status\":\"in_progress\",\"server_label\":\"github\",\"name\":\"search\"}}\n", want: responsesPreOutputDefer},
 		{name: "image item with result", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"ig_1\",\"type\":\"image_generation_call\",\"status\":\"completed\",\"result\":\"aW1hZ2U=\"}}\n", want: responsesPreOutputCommit},
 		{name: "web search in progress", line: "data: {\"type\":\"response.web_search_call.in_progress\",\"item_id\":\"ws_1\"}\n", want: responsesPreOutputDefer},
-		{name: "web search searching", line: "data: {\"type\":\"response.web_search_call.searching\",\"item_id\":\"ws_1\"}\n", want: responsesPreOutputDefer},
+		{name: "web search searching", line: "data: {\"type\":\"response.web_search_call.searching\",\"item_id\":\"ws_1\"}\n", want: responsesPreOutputCommit},
 		{name: "file search in progress", line: "data: {\"type\":\"response.file_search_call.in_progress\",\"item_id\":\"fs_1\"}\n", want: responsesPreOutputDefer},
-		{name: "file search searching", line: "data: {\"type\":\"response.file_search_call.searching\",\"item_id\":\"fs_1\"}\n", want: responsesPreOutputDefer},
+		{name: "file search searching", line: "data: {\"type\":\"response.file_search_call.searching\",\"item_id\":\"fs_1\"}\n", want: responsesPreOutputCommit},
 		{name: "code interpreter in progress", line: "data: {\"type\":\"response.code_interpreter_call.in_progress\",\"item_id\":\"ci_1\"}\n", want: responsesPreOutputDefer},
-		{name: "code interpreter interpreting", line: "data: {\"type\":\"response.code_interpreter_call.interpreting\",\"item_id\":\"ci_1\"}\n", want: responsesPreOutputDefer},
+		{name: "code interpreter interpreting", line: "data: {\"type\":\"response.code_interpreter_call.interpreting\",\"item_id\":\"ci_1\"}\n", want: responsesPreOutputCommit},
 		{name: "mcp list tools in progress", line: "data: {\"type\":\"response.mcp_list_tools.in_progress\",\"item_id\":\"mcp_1\"}\n", want: responsesPreOutputDefer},
 		{name: "empty reasoning summary text done", line: "data: {\"type\":\"response.reasoning_summary_text.done\",\"text\":\"\"}\n", want: responsesPreOutputDefer},
 		{name: "reasoning summary text done with text", line: "data: {\"type\":\"response.reasoning_summary_text.done\",\"text\":\"summary\"}\n", want: responsesPreOutputCommit},
@@ -535,6 +536,7 @@ func TestResponsesStreamPreOutputCommitEventType(t *testing.T) {
 		{name: "done sentinel", line: "data: [DONE]\n", want: "[DONE]"},
 		{name: "typed json normalized", line: "data: {\"type\":\" Response.Output_Text.Delta \",\"delta\":\"hi\"}\n", want: "response.output_text.delta"},
 		{name: "unknown advanced event", line: "data: {\"type\":\"response.approval_request.created\",\"approval_id\":\"a1\"}\n", want: "response.approval_request.created"},
+		{name: "overlong event type truncated", line: "data: {\"type\":\"" + strings.Repeat("a", 200) + "\"}\n", want: strings.Repeat("a", responsesPreOutputCommitEventMaxLength)},
 		{name: "json without type", line: "data: {\"foo\":\"bar\"}\n", want: "unknown_json"},
 		{name: "malformed data", line: "data: {invalid\n", want: "malformed_data"},
 	}
@@ -925,6 +927,43 @@ func TestProxyCanonicalStreamResponsesRecordsPreOutputCommitEventType(t *testing
 			}
 		})
 	}
+
+	t.Run("ignores non-emitting unknown event before actual header write", func(t *testing.T) {
+		t.Parallel()
+		_, capture, started, err := proxyCanonicalStreamTest(t,
+			gatewaySSEEvent("response.in_progress", `{"type":"response.in_progress","response":{"id":"resp_noop"}}`)+
+				gatewaySSEEvent("vendor_heartbeat", `{"type":"vendor_heartbeat","seq":1}`)+
+				gatewaySSEEvent("response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_1","delta":"hello"}`)+
+				gatewaySSEEvent("response.completed", `{"type":"response.completed","response":{"id":"resp_noop","created_at":1710000000,"model":"gpt-5.4"}}`),
+			canonicalProtocolOpenAIResponses, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
+		if err != nil {
+			t.Fatalf("proxyCanonicalStream returned error: %v", err)
+		}
+		if !started || !capture.streamCompleted {
+			t.Fatalf("expected started completed stream, started=%v capture=%+v", started, capture)
+		}
+		if capture.preOutputCommitEventType != "response.output_text.delta" {
+			t.Fatalf("preOutputCommitEventType = %q, want response.output_text.delta", capture.preOutputCommitEventType)
+		}
+	})
+
+	t.Run("keeps failure deferred when non-emitting unknown event precedes response.failed", func(t *testing.T) {
+		t.Parallel()
+		rec, capture, started, err := proxyCanonicalStreamTest(t,
+			gatewaySSEEvent("response.in_progress", `{"type":"response.in_progress","response":{"id":"resp_noop_fail"}}`)+
+				gatewaySSEEvent("vendor_heartbeat", `{"type":"vendor_heartbeat","seq":1}`)+
+				gatewaySSEEvent("response.failed", `{"type":"response.failed","response":{"id":"resp_noop_fail","status":"failed","error":{"code":"server_is_overloaded","message":"try again later"}}}`),
+			canonicalProtocolOpenAIResponses, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
+		if err != nil {
+			t.Fatalf("proxyCanonicalStream returned error: %v", err)
+		}
+		if started || !capture.preOutputFailureDeferred || capture.preOutputCommitEventType != "" {
+			t.Fatalf("expected deferred failure without commit event, started=%v capture=%+v", started, capture)
+		}
+		if rec.Body.Len() != 0 {
+			t.Fatalf("unexpected body written downstream: %q", rec.Body.String())
+		}
+	})
 }
 
 func TestProxyCanonicalStreamGoogleGeminiToolCallToResponses(t *testing.T) {

@@ -12,13 +12,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 var synthesizedResponseCounter uint64
 
 const (
-	responsesPreOutputMaxBytes = 16 << 20
-	responsesPreOutputMaxLine  = 32 << 20
+	responsesPreOutputMaxBytes             = 16 << 20
+	responsesPreOutputMaxLine              = 32 << 20
+	responsesPreOutputCommitEventMaxLength = 128
 )
 
 var errResponsesPreOutputTooLarge = errors.New("responses pre-output stream exceeded the buffering limit")
@@ -136,7 +138,7 @@ func proxyResponsesStreamPassthrough(ctx context.Context, w http.ResponseWriter,
 				line = normalizedLine
 			}
 			if !headersWritten {
-				disposition, failure := responsesStreamPreOutputDispositionForLine(line)
+				disposition, commitEvent, failure := responsesStreamPreOutputInspectLine(line)
 				switch disposition {
 				case responsesPreOutputFail:
 					inspectResponsesStreamLine(line, &capture)
@@ -149,7 +151,7 @@ func proxyResponsesStreamPassthrough(ctx context.Context, w http.ResponseWriter,
 					return capture, false, nil
 				case responsesPreOutputCommit:
 					if capture.preOutputCommitEventType == "" {
-						capture.preOutputCommitEventType = responsesStreamPreOutputCommitEventType(line)
+						capture.preOutputCommitEventType = commitEvent
 					}
 					if commitErr := commitPreOutput(); commitErr != nil {
 						capture.endReason = "downstream_stream_write_failed"
@@ -222,47 +224,64 @@ func readResponsesPreOutputLine(reader *bufio.Reader) ([]byte, error) {
 }
 
 func responsesStreamPreOutputDispositionForLine(line []byte) (responsesPreOutputDisposition, *upstreamSemanticFailure) {
+	disposition, _, failure := responsesStreamPreOutputInspectLine(line)
+	return disposition, failure
+}
+
+func responsesStreamPreOutputCommitEventType(line []byte) string {
+	_, eventType, _ := responsesStreamPreOutputInspectLine(line)
+	return eventType
+}
+
+func responsesStreamPreOutputInspectLine(line []byte) (responsesPreOutputDisposition, string, *upstreamSemanticFailure) {
 	data, done, ok := sseDataFromLine(line)
 	if !ok {
-		return responsesPreOutputDefer, nil
+		return responsesPreOutputDefer, "", nil
 	}
 	if done {
-		return responsesPreOutputCommit, nil
+		return responsesPreOutputCommit, "[DONE]", nil
 	}
 	if strings.TrimSpace(data) == "" {
-		return responsesPreOutputDefer, nil
-	}
-	if failure, failed := semanticFailureFromJSON([]byte(data)); failed {
-		return responsesPreOutputFail, failure
+		return responsesPreOutputDefer, "", nil
 	}
 	var event map[string]any
 	if err := json.Unmarshal([]byte(data), &event); err != nil {
-		return responsesPreOutputCommit, nil
+		if json.Valid([]byte(data)) {
+			return responsesPreOutputCommit, "unknown_json", nil
+		}
+		return responsesPreOutputCommit, "malformed_data", nil
 	}
 	eventType := strings.ToLower(strings.TrimSpace(anyString(event["type"])))
+	commitType := truncatePreOutputCommitEventType(eventType)
+	if commitType == "" {
+		commitType = "unknown_json"
+	}
+	if failure, failed := semanticFailureFromObject(event, []byte(data)); failed {
+		return responsesPreOutputFail, commitType, failure
+	}
 	switch eventType {
 	case "response.created", "response.in_progress", "response.queued", "keepalive", "ping":
-		return responsesPreOutputDefer, nil
+		return responsesPreOutputDefer, commitType, nil
 	case "response.completed", "response.incomplete":
-		return responsesPreOutputCommit, nil
+		return responsesPreOutputCommit, commitType, nil
 	case "response.output_item.added", "response.output_item.done":
 		if responsesOutputItemStartsBusiness(event["item"]) {
-			return responsesPreOutputCommit, nil
+			return responsesPreOutputCommit, commitType, nil
 		}
-		return responsesPreOutputDefer, nil
+		return responsesPreOutputDefer, commitType, nil
 	case "response.content_part.added", "response.content_part.done",
 		"response.reasoning_summary_part.added", "response.reasoning_summary_part.done":
 		if responsesContentPartStartsBusiness(event["part"]) || responsesContentPartStartsBusiness(event["content_part"]) {
-			return responsesPreOutputCommit, nil
+			return responsesPreOutputCommit, commitType, nil
 		}
-		return responsesPreOutputDefer, nil
+		return responsesPreOutputDefer, commitType, nil
 	case "response.image_generation_call.in_progress", "response.image_generation_call.generating",
-		"response.web_search_call.in_progress", "response.web_search_call.searching",
-		"response.file_search_call.in_progress", "response.file_search_call.searching",
-		"response.code_interpreter_call.in_progress", "response.code_interpreter_call.interpreting",
+		"response.web_search_call.in_progress",
+		"response.file_search_call.in_progress",
+		"response.code_interpreter_call.in_progress",
 		"response.mcp_call.in_progress", "response.mcp_list_tools.in_progress",
 		"response.tool_call.started":
-		return responsesPreOutputDefer, nil
+		return responsesPreOutputDefer, commitType, nil
 	case "response.output_text.delta", "response.output_text.done", "response.refusal.delta", "response.refusal.done",
 		"response.reasoning_summary_text.delta", "response.reasoning_summary_text.done",
 		"response.reasoning_text.delta", "response.reasoning_text.done",
@@ -277,33 +296,23 @@ func responsesStreamPreOutputDispositionForLine(line []byte) (responsesPreOutput
 		"response.audio.transcript.delta", "response.audio.transcript.done",
 		"response.output_text.annotation.added":
 		if responsesEventHasBusinessOutput(event) {
-			return responsesPreOutputCommit, nil
+			return responsesPreOutputCommit, commitType, nil
 		}
-		return responsesPreOutputDefer, nil
+		return responsesPreOutputDefer, commitType, nil
 	default:
-		return responsesPreOutputCommit, nil
+		return responsesPreOutputCommit, commitType, nil
 	}
 }
 
-func responsesStreamPreOutputCommitEventType(line []byte) string {
-	data, done, ok := sseDataFromLine(line)
-	if !ok {
-		return ""
+func truncatePreOutputCommitEventType(value string) string {
+	if len(value) <= responsesPreOutputCommitEventMaxLength {
+		return value
 	}
-	if done {
-		return "[DONE]"
+	end := responsesPreOutputCommitEventMaxLength
+	for end > 0 && !utf8.RuneStart(value[end]) {
+		end--
 	}
-	var event map[string]any
-	if err := json.Unmarshal([]byte(data), &event); err != nil {
-		if json.Valid([]byte(data)) {
-			return "unknown_json"
-		}
-		return "malformed_data"
-	}
-	if eventType := strings.ToLower(strings.TrimSpace(anyString(event["type"]))); eventType != "" {
-		return eventType
-	}
-	return "unknown_json"
+	return value[:end]
 }
 
 func responsesOutputItemStartsBusiness(value any) bool {
@@ -377,7 +386,7 @@ func responsesEventHasBusinessOutput(object map[string]any) bool {
 	for _, key := range []string{
 		"text", "refusal", "delta", "arguments", "result", "partial_image_b64", "partial_image",
 		"stdout", "input", "output", "annotation", "patch", "command", "query",
-		"encrypted_content", "code", "transcript", "reasoning_content", "thinking",
+		"encrypted_content", "code", "transcript", "reasoning_content", "thinking", "thinking_signature",
 	} {
 		if responsesBusinessValuePresent(object[key]) {
 			return true

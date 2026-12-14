@@ -256,9 +256,11 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 				options.UpstreamLineInspect(line, &capture)
 			}
 			preOutputDisposition := responsesPreOutputCommit
+			preOutputCommitEvent := ""
 			if deferResponsesPreOutput && !headersWritten {
-				disposition, failure := responsesStreamPreOutputDispositionForLine(line)
+				disposition, commitEvent, failure := responsesStreamPreOutputInspectLine(line)
 				preOutputDisposition = disposition
+				preOutputCommitEvent = commitEvent
 				if disposition == responsesPreOutputFail {
 					inspectResponsesStreamLine(line, &capture)
 					if capture.endReason == "" {
@@ -277,15 +279,19 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 					capture.webSearchRequests++
 				}
 			}
-			if decodeErr != nil {
-				if flushErr := flushPreOutput(); flushErr != nil {
-					return capture, headersWritten, flushErr
-				}
+			recordCommitIfHeadersWritten := func() {
 				if deferResponsesPreOutput && headersWritten && !responsesPreOutputCommitted {
 					responsesPreOutputCommitted = true
 					if capture.preOutputCommitEventType == "" {
-						capture.preOutputCommitEventType = responsesStreamPreOutputCommitEventType(line)
+						capture.preOutputCommitEventType = preOutputCommitEvent
 					}
+				}
+			}
+			if decodeErr != nil {
+				flushErr := flushPreOutput()
+				recordCommitIfHeadersWritten()
+				if flushErr != nil {
+					return capture, headersWritten, flushErr
 				}
 				// Once content is in flight, a single malformed or truncated line
 				// (e.g. a half-line JSON on upstream EOF) must not abort the whole
@@ -303,15 +309,15 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 				}
 			} else {
 				if deferResponsesPreOutput && !headersWritten && !responsesPreOutputCommitted && preOutputDisposition == responsesPreOutputCommit {
-					responsesPreOutputCommitted = true
-					if capture.preOutputCommitEventType == "" {
-						capture.preOutputCommitEventType = responsesStreamPreOutputCommitEventType(line)
-					}
-					if flushErr := flushPreOutput(); flushErr != nil {
+					flushErr := flushPreOutput()
+					recordCommitIfHeadersWritten()
+					if flushErr != nil {
 						return capture, headersWritten, flushErr
 					}
 				}
-				if encodeErr := encodeEvents(events); encodeErr != nil {
+				encodeErr := encodeEvents(events)
+				recordCommitIfHeadersWritten()
+				if encodeErr != nil {
 					return capture, headersWritten, encodeErr
 				}
 			}
