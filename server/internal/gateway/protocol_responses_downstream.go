@@ -260,7 +260,7 @@ func responsesStreamPreOutputInspectLine(line []byte) (responsesPreOutputDisposi
 		return responsesPreOutputFail, commitType, failure
 	}
 	switch eventType {
-	case "response.created", "response.in_progress", "response.queued", "keepalive", "ping":
+	case "response.created", "response.in_progress", "response.queued", "response.metadata", "keepalive", "ping":
 		return responsesPreOutputDefer, commitType, nil
 	case "response.completed", "response.incomplete":
 		return responsesPreOutputCommit, commitType, nil

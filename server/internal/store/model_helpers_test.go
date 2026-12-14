@@ -287,6 +287,23 @@ func TestRequestLogSchemaIncludesParentRequestIndex(t *testing.T) {
 	}
 }
 
+func TestCanonicalModelSchemaIncludesModelKeyIndex(t *testing.T) {
+	t.Parallel()
+
+	canonicalSchema := parseStoreSchema(t, &CanonicalModel{})
+	field := canonicalSchema.LookUpField("ModelKey")
+	if field == nil || field.DBName != "model_key" {
+		t.Fatalf("canonical model key field = %#v", field)
+	}
+	index := canonicalSchema.LookIndex("canonical_models_model_key_idx")
+	if index == nil || len(index.Fields) != 1 {
+		t.Fatalf("canonical model key index = %#v, want one field", index)
+	}
+	if index.Fields[0].Field == nil || index.Fields[0].Field.DBName != "model_key" || index.Fields[0].Expression != "" {
+		t.Fatalf("canonical model key index field = %#v", index.Fields[0])
+	}
+}
+
 func parseStoreSchema(t *testing.T, model any) *schema.Schema {
 	t.Helper()
 

@@ -441,6 +441,7 @@ func TestResponsesStreamPreOutputDispositionForLine(t *testing.T) {
 		{name: "created", line: "data: {\"type\":\"response.created\"}\n", want: responsesPreOutputDefer},
 		{name: "in progress", line: "data: {\"type\":\"response.in_progress\"}\n", want: responsesPreOutputDefer},
 		{name: "queued", line: "data: {\"type\":\"response.queued\"}\n", want: responsesPreOutputDefer},
+		{name: "metadata", line: "data: {\"type\":\"response.metadata\",\"response\":{\"id\":\"resp_1\"}}\n", want: responsesPreOutputDefer},
 		{name: "keepalive", line: "data: {\"type\":\"keepalive\"}\n", want: responsesPreOutputDefer},
 		{name: "ping", line: "data: {\"type\":\"ping\"}\n", want: responsesPreOutputDefer},
 		{name: "empty message item", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"message\",\"content\":[]}}\n", want: responsesPreOutputDefer},
@@ -676,6 +677,51 @@ func TestProxyResponsesStreamPassthroughDefersPreOutputOverloadForFailover(t *te
 	}
 }
 
+func TestProxyResponsesStreamPassthroughDefersMetadataBeforeOverloadFailure(t *testing.T) {
+	t.Parallel()
+
+	rec, capture, started, err := proxyResponsesStreamPassthroughTest(t,
+		gatewaySSEEvent("response.created", `{"type":"response.created","response":{"id":"resp_meta_overload"}}`)+
+			gatewaySSEEvent("response.in_progress", `{"type":"response.in_progress","response":{"id":"resp_meta_overload","status":"in_progress"}}`)+
+			gatewaySSEEvent("response.metadata", `{"type":"response.metadata","response":{"id":"resp_meta_overload"}}`)+
+			gatewaySSEEvent("response.failed", `{"type":"response.failed","response":{"id":"resp_meta_overload","status":"failed","error":{"type":"service_unavailable_error","code":"server_is_overloaded","headers":{"retry-after":"341","retry-after-ms":"341000"},"message":"The server is currently overloaded."}}}`),
+	)
+	if err != nil {
+		t.Fatalf("proxyResponsesStreamPassthrough returned error: %v", err)
+	}
+	if started || !capture.preOutputFailureDeferred || capture.preOutputCommitEventType != "" || capture.endReason != "upstream_stream_error" || capture.semanticFailure == nil {
+		t.Fatalf("expected deferred metadata overload failure without commit, started=%v capture=%+v", started, capture)
+	}
+	if capture.preOutputEventsBuffered != 3 {
+		t.Fatalf("buffered pre-output events = %d, want 3", capture.preOutputEventsBuffered)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("pre-output metadata overload leaked downstream: %q", rec.Body.String())
+	}
+}
+
+func TestProxyResponsesStreamPassthroughCommitsAfterBufferedMetadata(t *testing.T) {
+	t.Parallel()
+
+	rec, capture, started, err := proxyResponsesStreamPassthroughTest(t,
+		gatewaySSEEvent("response.created", `{"type":"response.created","response":{"id":"resp_meta_ok"}}`)+
+			gatewaySSEEvent("response.in_progress", `{"type":"response.in_progress","response":{"id":"resp_meta_ok","status":"in_progress"}}`)+
+			gatewaySSEEvent("response.metadata", `{"type":"response.metadata","response":{"id":"resp_meta_ok"}}`)+
+			gatewaySSEEvent("response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_1","delta":"hello"}`)+
+			gatewaySSEEvent("response.completed", `{"type":"response.completed","response":{"id":"resp_meta_ok","output":[]}}`),
+	)
+	if err != nil {
+		t.Fatalf("proxyResponsesStreamPassthrough returned error: %v", err)
+	}
+	if !started || !capture.streamCompleted || capture.preOutputCommitEventType != "response.output_text.delta" {
+		t.Fatalf("expected committed stream after metadata, started=%v capture=%+v", started, capture)
+	}
+	if capture.preOutputEventsBuffered != 3 {
+		t.Fatalf("buffered pre-output events = %d, want 3", capture.preOutputEventsBuffered)
+	}
+	assertGatewayBodyContainsAll(t, rec.Body.String(), "response.created", "response.in_progress", "response.metadata", "response.output_text.delta", "hello")
+}
+
 func TestProxyResponsesStreamPassthroughDefersOverloadAfterEmptyOutputItem(t *testing.T) {
 	t.Parallel()
 
@@ -882,6 +928,36 @@ func TestProxyCanonicalStreamResponsesDefersEmptyReasoningContainersBeforeFailur
 			}
 			if rec.Body.Len() != 0 {
 				t.Fatalf("empty reasoning containers leaked converted response for %s: %q", target, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestProxyCanonicalStreamResponsesDefersMetadataBeforeOverloadFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, target := range []canonicalProtocol{
+		canonicalProtocolOpenAIChat,
+		canonicalProtocolAnthropicMessages,
+	} {
+		target := target
+		t.Run(string(target), func(t *testing.T) {
+			t.Parallel()
+
+			rec, capture, started, err := proxyCanonicalStreamTest(t,
+				gatewaySSEEvent("response.created", `{"type":"response.created","response":{"id":"resp_meta_overload","model":"gpt-5.6-terra"}}`)+
+					gatewaySSEEvent("response.in_progress", `{"type":"response.in_progress","response":{"id":"resp_meta_overload","status":"in_progress"}}`)+
+					gatewaySSEEvent("response.metadata", `{"type":"response.metadata","response":{"id":"resp_meta_overload"}}`)+
+					gatewaySSEEvent("response.failed", `{"type":"response.failed","response":{"id":"resp_meta_overload","status":"failed","error":{"type":"service_unavailable_error","code":"server_is_overloaded","headers":{"retry-after":"341","retry-after-ms":"341000"},"message":"The server is currently overloaded."}}}`),
+				canonicalProtocolOpenAIResponses, target, canonicalStreamOptions{})
+			if err != nil {
+				t.Fatalf("proxyCanonicalStream returned error: %v", err)
+			}
+			if started || !capture.preOutputFailureDeferred || capture.preOutputCommitEventType != "" || capture.endReason != "upstream_stream_error" || capture.semanticFailure == nil {
+				t.Fatalf("expected deferred metadata overload failure without commit, target=%s started=%v capture=%+v", target, started, capture)
+			}
+			if rec.Body.Len() != 0 {
+				t.Fatalf("metadata overload leaked converted response for %s: %q", target, rec.Body.String())
 			}
 		})
 	}

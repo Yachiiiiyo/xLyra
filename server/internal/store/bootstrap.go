@@ -23,6 +23,7 @@ const databaseInitRetryInterval = 500 * time.Millisecond
 const apiKeyPeriodicQuotaBackfillMarker = "api_keys_periodic_quota_v1"
 const apiKeyTotalQuotaBackfillMarker = "api_keys_total_quota_v1"
 const openAIKeyPricingUpgradeMarker = "openai_key_pricing_v1"
+const canonicalModelsLowercaseKeyMarker = "canonical_models_lowercase_key_v1"
 
 type schemaUpgradeMarker struct {
 	Name        string `gorm:"primaryKey;size:128"`
@@ -257,6 +258,12 @@ func ensureSchemaUpgrades(ctx context.Context, db *gorm.DB) error {
 			return fmt.Errorf("ensure canonical_models.audio_completion_ratio column: %w", err)
 		}
 	}
+	if err := ensureSchemaIndex(migrator, &CanonicalModel{}, "canonical_models_model_key_idx"); err != nil {
+		return err
+	}
+	if err := ensureCanonicalModelKeysLowercase(ctx, db, time.Now()); err != nil {
+		return err
+	}
 	if !migrator.HasColumn(&APIKey{}, "ImageToolBridge") {
 		if err := migrator.AddColumn(&APIKey{}, "ImageToolBridge"); err != nil {
 			return fmt.Errorf("ensure api_keys.image_tool_bridge column: %w", err)
@@ -370,6 +377,38 @@ func ensureSchemaUpgrades(ctx context.Context, db *gorm.DB) error {
 	}
 	if err := CleanupDeprecatedOAuthProviders(ctx, db); err != nil {
 		return err
+	}
+	return nil
+}
+
+func ensureCanonicalModelKeysLowercase(ctx context.Context, db *gorm.DB, now time.Time) error {
+	var marker schemaUpgradeMarker
+	markerErr := db.WithContext(ctx).Where(&schemaUpgradeMarker{Name: canonicalModelsLowercaseKeyMarker}).First(&marker).Error
+	if errors.Is(markerErr, gorm.ErrRecordNotFound) {
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var models []CanonicalModel
+			if err := tx.Find(&models).Error; err != nil {
+				return fmt.Errorf("inspect canonical models for lowercase key normalization: %w", err)
+			}
+			for i := range models {
+				normalized := normalizeCanonicalModelKey(models[i].ModelKey)
+				if normalized == "" || normalized == models[i].ModelKey {
+					continue
+				}
+				if err := tx.Model(&CanonicalModel{}).Where(&CanonicalModel{ID: models[i].ID}).Updates(map[string]any{"model_key": normalized}).Error; err != nil {
+					return fmt.Errorf("normalize canonical model key: %w", err)
+				}
+			}
+			return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&schemaUpgradeMarker{
+				Name:        canonicalModelsLowercaseKeyMarker,
+				CompletedAt: now,
+			}).Error
+		})
+		if err != nil {
+			return fmt.Errorf("normalize canonical model keys: %w", err)
+		}
+	} else if markerErr != nil {
+		return fmt.Errorf("check canonical model lowercase key marker: %w", markerErr)
 	}
 	return nil
 }

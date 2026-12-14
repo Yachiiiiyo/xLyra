@@ -12,28 +12,82 @@ import (
 )
 
 const (
-	siteSyncWorkerPollInterval   = 500 * time.Millisecond
-	siteSyncWorkerConcurrency    = 3
-	siteSyncJobTimeout           = 10 * time.Minute
-	siteSyncJobStaleAfter        = 15 * time.Minute
-	siteSyncMaintenanceInterval  = 5 * time.Minute
-	siteSyncFinishedJobRetention = 7 * 24 * time.Hour
+	siteSyncWorkerPollInterval    = 1 * time.Second
+	siteSyncWorkerMaxPollInterval = 10 * time.Second
+	siteSyncWorkerConcurrency     = 3
+	siteSyncJobTimeout            = 10 * time.Minute
+	siteSyncJobStaleAfter         = 15 * time.Minute
+	siteSyncMaintenanceInterval   = 5 * time.Minute
+	siteSyncFinishedJobRetention  = 7 * 24 * time.Hour
 )
 
 type SyncWorker struct {
-	service      *Service
-	logger       *slog.Logger
-	invalidate   func()
-	pollInterval time.Duration
+	service         *Service
+	logger          *slog.Logger
+	invalidate      func()
+	pollInterval    time.Duration
+	maxPollInterval time.Duration
+	wake            chan struct{}
 }
 
 func NewSyncWorker(service *Service, logger *slog.Logger, invalidate func()) *SyncWorker {
-	return &SyncWorker{
+	if logger == nil {
+		logger = slog.Default()
+	}
+	worker := &SyncWorker{
 		service:      service,
 		logger:       logger,
 		invalidate:   invalidate,
 		pollInterval: siteSyncWorkerPollInterval,
+		wake:         make(chan struct{}, 1),
 	}
+	if service != nil {
+		service.SetOnSyncJobEnqueued(worker.Notify)
+	}
+	return worker
+}
+
+func (w *SyncWorker) Notify() {
+	if w == nil || w.wake == nil {
+		return
+	}
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (w *SyncWorker) basePollInterval() time.Duration {
+	if w == nil || w.pollInterval <= 0 {
+		return siteSyncWorkerPollInterval
+	}
+	return w.pollInterval
+}
+
+func (w *SyncWorker) maxIdlePollInterval(base time.Duration) time.Duration {
+	if w != nil && w.maxPollInterval > 0 {
+		if w.maxPollInterval < base {
+			return base
+		}
+		return w.maxPollInterval
+	}
+	if base == siteSyncWorkerPollInterval {
+		return siteSyncWorkerMaxPollInterval
+	}
+	return base * 10
+}
+
+func (w *SyncWorker) nextIdlePollInterval(current time.Duration) time.Duration {
+	base := w.basePollInterval()
+	maxDelay := w.maxIdlePollInterval(base)
+	if current <= 0 {
+		return base
+	}
+	next := current * 2
+	if next > maxDelay {
+		return maxDelay
+	}
+	return next
 }
 
 func (w *SyncWorker) Run(ctx context.Context) {
@@ -75,6 +129,7 @@ func (w *SyncWorker) supervise(ctx context.Context, name string, fn func(context
 }
 
 func (w *SyncWorker) runJobLoop(ctx context.Context) {
+	idleDelay := w.basePollInterval()
 	for {
 		processed, err := w.processNext(ctx)
 		if err != nil {
@@ -84,14 +139,29 @@ func (w *SyncWorker) runJobLoop(ctx context.Context) {
 			w.logger.Error("site sync worker failed", "error", err)
 		}
 		if processed {
+			idleDelay = w.basePollInterval()
 			continue
 		}
-		timer := time.NewTimer(w.pollInterval)
+		timer := time.NewTimer(idleDelay)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
 			return
+		case <-w.wake:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			idleDelay = w.basePollInterval()
 		case <-timer.C:
+			idleDelay = w.nextIdlePollInterval(idleDelay)
 		}
 	}
 }

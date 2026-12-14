@@ -805,6 +805,7 @@ const (
 	backupTransferRequestTimeout = 10 * time.Minute
 	// agent 会话命令的同步执行上限：/compact 压缩大上下文（一次摘要 LLM 调用 + 瞬态重试）
 	agentLongOpRequestTimeout = 10 * time.Minute
+	siteRefreshRequestTimeout = 2 * time.Minute
 )
 
 func routeAwareTimeout(timeout time.Duration) func(http.Handler) http.Handler {
@@ -813,10 +814,16 @@ func routeAwareTimeout(timeout time.Duration) func(http.Handler) http.Handler {
 	// agent 会话命令可能是同步长操作（/compact 压缩大上下文是一次完整 LLM 调用），
 	// 30s 默认超时会把它们拦腰掐断
 	agentLongOp := middleware.Timeout(agentLongOpRequestTimeout)
+	siteRefreshTimeout := siteRefreshRequestTimeout
+	if timeout > siteRefreshTimeout {
+		siteRefreshTimeout = timeout
+	}
+	siteRefresh := middleware.Timeout(siteRefreshTimeout)
 	return func(next http.Handler) http.Handler {
 		timeoutHandler := base(next)
 		backupTransferTimeoutHandler := backupTransfer(next)
 		agentLongOpTimeoutHandler := agentLongOp(next)
+		siteRefreshTimeoutHandler := siteRefresh(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet && r.URL.Path == "/v1/responses" && strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket") {
 				next.ServeHTTP(w, r)
@@ -824,6 +831,10 @@ func routeAwareTimeout(timeout time.Duration) func(http.Handler) http.Handler {
 			}
 			if isBackupTransferRequest(r) {
 				backupTransferTimeoutHandler.ServeHTTP(w, r)
+				return
+			}
+			if isSiteRefreshRequest(r) {
+				siteRefreshTimeoutHandler.ServeHTTP(w, r)
 				return
 			}
 			if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/agent/sessions") {
@@ -862,6 +873,17 @@ func isBackupTransferRequest(r *http.Request) bool {
 		return true
 	}
 	return r.Method == http.MethodPost && (r.URL.Path == backupImportPath || r.URL.Path == backupExportPath || r.URL.Path == automaticBackupRunPath || r.URL.Path == automaticBackupRestorePath)
+}
+
+func isSiteRefreshRequest(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	path := r.URL.Path
+	if !strings.HasPrefix(path, "/api/v1/sites/") {
+		return false
+	}
+	return strings.HasSuffix(path, "/refresh") || strings.HasSuffix(path, "/sync-models")
 }
 
 func spaHandler(staticDir string) http.Handler {

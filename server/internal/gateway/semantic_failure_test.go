@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	routeengine "xlyra/server/internal/router"
+	"xlyra/server/internal/upstream"
 )
 
 func TestSemanticFailureFromJSONRecognizesNestedResponsesFailure(t *testing.T) {
@@ -185,5 +187,85 @@ func TestHandleBufferedResponseDoesNotTreatNon2xxErrorBodyAsSemanticFailure(t *t
 	}
 	if result.errorType == "upstream_response_failed" {
 		t.Fatal("HTTP 400 must not enter the semantic failure path; got upstream_response_failed")
+	}
+}
+
+func TestSemanticFailureClassificationBodyPreservesErrorHeadersAndType(t *testing.T) {
+	t.Parallel()
+
+	raw := []byte(`{"type":"response.failed","response":{"status":"failed","error":{"type":"service_unavailable_error","code":"server_is_overloaded","headers":{"retry-after":"341","retry-after-ms":"341000"},"message":"The server is currently overloaded."}}}`)
+	failure, ok := semanticFailureFromJSON(raw)
+	if !ok {
+		t.Fatal("expected semantic failure")
+	}
+	classificationBody := semanticFailureClassificationBody(failure)
+	classified := upstream.ClassifyResponse(http.StatusOK, nil, classificationBody)
+	if !classified.Transient() || classified.Code != "server_is_overloaded" || classified.Type != "service_unavailable_error" {
+		t.Fatalf("classified = %#v, want transient server_is_overloaded", classified)
+	}
+	if !classified.HasRetryAfter || classified.RetryAfterSeconds != 341 {
+		t.Fatalf("classified retry-after = %d (%v), want 341 (true)", classified.RetryAfterSeconds, classified.HasRetryAfter)
+	}
+	responseBody := string(semanticFailureResponseBody(failure))
+	if strings.Contains(responseBody, "retry-after") || !strings.Contains(responseBody, "server_is_overloaded") {
+		t.Fatalf("responseBody = %q, want clean error without upstream headers", responseBody)
+	}
+}
+
+func TestHandleStreamResponseDefersMetadataOverloadAndAppliesClampedRetryAfterCooldown(t *testing.T) {
+	t.Parallel()
+
+	streamBody := gatewaySSEEvent("response.created", `{"type":"response.created","response":{"id":"resp_meta_overload"}}`) +
+		gatewaySSEEvent("response.in_progress", `{"type":"response.in_progress","response":{"id":"resp_meta_overload","status":"in_progress"}}`) +
+		gatewaySSEEvent("response.metadata", `{"type":"response.metadata","response":{"id":"resp_meta_overload"}}`) +
+		gatewaySSEEvent("response.failed", `{"type":"response.failed","response":{"id":"resp_meta_overload","status":"failed","error":{"type":"service_unavailable_error","code":"server_is_overloaded","headers":{"retry-after":"341","retry-after-ms":"341000"},"message":"The server is currently overloaded."}}}`)
+
+	candidate := resolverCooldownCandidate("codex")
+	rec := httptest.NewRecorder()
+	result := Handler{logger: gatewayDiscardLogger()}.handleStreamResponse(
+		context.Background(),
+		rec,
+		"req-meta-overload",
+		uuid.New(),
+		uuid.New(),
+		candidate,
+		openAIResponsesProtocolAdapter{downstreamProtocol: canonicalProtocolOpenAIResponses},
+		&http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(streamBody)),
+		},
+		gatewayAttemptResult{attempt: 1, downstreamPath: gatewayEndpointResponses, stream: true},
+		time.Now(),
+	)
+
+	if result.success || result.responseStarted {
+		t.Fatalf("result = %#v, want unstarted failure eligible for failover", result)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("downstream body leaked before failover: %q", rec.Body.String())
+	}
+	if result.preOutputEventsBuffered != 3 || !result.preOutputFailureDeferred || result.preOutputCommitEventType != "" {
+		t.Fatalf("pre-output metrics = buffered:%d deferred:%v commit:%q, want 3/true/empty", result.preOutputEventsBuffered, result.preOutputFailureDeferred, result.preOutputCommitEventType)
+	}
+	if result.statusCode != http.StatusBadGateway || result.errorType != "upstream_response_failed" || result.upstreamErrorCode != "server_is_overloaded" {
+		t.Fatalf("result classification = %#v", result)
+	}
+	if result.retryAfterSeconds != 341 {
+		t.Fatalf("retryAfterSeconds = %d, want 341", result.retryAfterSeconds)
+	}
+	if strings.Contains(string(result.body), "retry-after") {
+		t.Fatalf("client body leaked upstream headers: %q", string(result.body))
+	}
+
+	input, ok := cooldownInputForFailure(candidate, result)
+	if !ok || input.Scope != "model" || input.Duration != transientCooldownMaxDuration {
+		t.Fatalf("cooldown input = %#v ok=%v, want model cooldown clamped to %s", input, ok, transientCooldownMaxDuration)
+	}
+	if input.Metadata["retry_after_seconds"] != int64(341) {
+		t.Fatalf("cooldown metadata = %#v, want retry_after_seconds=341", input.Metadata)
+	}
+	if escalatableModelCooldown(input, result) {
+		t.Fatal("retry-after driven overload cooldown must not escalate")
 	}
 }

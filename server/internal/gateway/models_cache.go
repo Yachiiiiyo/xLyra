@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	modelsCacheFreshTTL       = 5 * time.Minute
-	modelsCacheStaleTTL       = 30 * time.Minute
-	modelsCacheRefreshTimeout = 2 * time.Minute
+	modelsCacheFreshTTL         = 5 * time.Minute
+	modelsCacheStaleTTL         = 30 * time.Minute
+	modelsCacheRefreshTimeout   = 2 * time.Minute
+	modelsCacheBuildMaxAttempts = 3
 )
 
 type modelsCache struct {
@@ -37,11 +38,12 @@ type modelsCacheEntry struct {
 }
 
 type modelsCacheCall struct {
-	revision string
-	cancel   context.CancelFunc
-	done     chan struct{}
-	payload  map[string]any
-	err      error
+	revision    string
+	cancel      context.CancelFunc
+	done        chan struct{}
+	payload     map[string]any
+	err         error
+	invalidated bool
 }
 
 func newModelsCache() *modelsCache {
@@ -52,27 +54,36 @@ func newModelsCache() *modelsCache {
 }
 
 func (c *modelsCache) getOrBuild(ctx context.Context, apiKey store.APIKey, revision string, build func(context.Context, store.APIKey) (map[string]any, error)) (map[string]any, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	item, cached := c.items[apiKey.ID]
-	if cached && item.revision == revision && time.Since(item.cached) <= modelsCacheStaleTTL {
-		if time.Since(item.cached) > modelsCacheFreshTTL {
-			c.startBuildLocked(ctx, apiKey, revision, build)
+	for attempt := 0; attempt < modelsCacheBuildMaxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
+		c.mu.Lock()
+		item, cached := c.items[apiKey.ID]
+		if cached && item.revision == revision && time.Since(item.cached) <= modelsCacheStaleTTL {
+			if time.Since(item.cached) > modelsCacheFreshTTL {
+				c.startBuildLocked(ctx, apiKey, revision, build)
+			}
+			c.mu.Unlock()
+			return cloneModelsPayload(item.payload), nil
+		}
+		delete(c.items, apiKey.ID)
+		call := c.startBuildLocked(ctx, apiKey, revision, build)
 		c.mu.Unlock()
-		return cloneModelsPayload(item.payload), nil
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-call.done:
+			c.mu.Lock()
+			invalidated := call.invalidated
+			c.mu.Unlock()
+			if call.err != nil && invalidated && ctx.Err() == nil && attempt+1 < modelsCacheBuildMaxAttempts {
+				continue
+			}
+			return cloneModelsPayload(call.payload), call.err
+		}
 	}
-	delete(c.items, apiKey.ID)
-	call := c.startBuildLocked(ctx, apiKey, revision, build)
-	c.mu.Unlock()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-call.done:
-		return cloneModelsPayload(call.payload), call.err
-	}
+	return nil, ctx.Err()
 }
 
 func (c *modelsCache) startBuildLocked(ctx context.Context, apiKey store.APIKey, revision string, build func(context.Context, store.APIKey) (map[string]any, error)) *modelsCacheCall {
@@ -107,6 +118,7 @@ func (c *modelsCache) invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, call := range c.inflight {
+		call.invalidated = true
 		call.cancel()
 	}
 	c.items = map[uuid.UUID]modelsCacheEntry{}
@@ -120,6 +132,7 @@ func (c *modelsCache) invalidateKey(apiKeyID uuid.UUID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if call, ok := c.inflight[apiKeyID]; ok {
+		call.invalidated = true
 		call.cancel()
 	}
 	delete(c.items, apiKeyID)

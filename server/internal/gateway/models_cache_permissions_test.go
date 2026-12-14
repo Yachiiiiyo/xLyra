@@ -365,50 +365,134 @@ func TestModelsCacheInvalidationStopsObsoleteDatabaseWork(t *testing.T) {
 			cache := newModelsCache()
 			key := store.APIKey{ID: uuid.New()}
 			otherKey := store.APIKey{ID: uuid.New()}
-			started := make(chan struct{})
-			otherStarted := make(chan context.Context, 1)
-			done := make(chan error, 1)
-			otherDone := make(chan struct{})
+			firstBuildCtxCh := make(chan context.Context, 1)
+			otherFirstCtxCh := make(chan context.Context, 1)
+			type buildResult struct {
+				payload map[string]any
+				err     error
+			}
+			done := make(chan buildResult, 1)
+			otherDone := make(chan buildResult, 1)
+			otherCallerCtx, cancelOther := context.WithCancel(context.Background())
+			defer cancelOther()
 			defer cache.invalidate()
+			var keyAttempts atomic.Int32
+			var otherAttempts atomic.Int32
 			go func() {
-				_, err := cache.getOrBuild(context.Background(), key, "old", func(ctx context.Context, _ store.APIKey) (map[string]any, error) {
-					close(started)
-					<-ctx.Done()
-					return nil, ctx.Err()
+				payload, err := cache.getOrBuild(context.Background(), key, "old", func(ctx context.Context, _ store.APIKey) (map[string]any, error) {
+					if keyAttempts.Add(1) == 1 {
+						firstBuildCtxCh <- ctx
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					return map[string]any{"object": "fresh"}, nil
 				})
-				done <- err
+				done <- buildResult{payload: payload, err: err}
 			}()
 			go func() {
-				defer close(otherDone)
-				_, _ = cache.getOrBuild(context.Background(), otherKey, "old", func(ctx context.Context, _ store.APIKey) (map[string]any, error) {
-					otherStarted <- ctx
-					<-ctx.Done()
-					return nil, ctx.Err()
+				payload, err := cache.getOrBuild(otherCallerCtx, otherKey, "old", func(ctx context.Context, _ store.APIKey) (map[string]any, error) {
+					if otherAttempts.Add(1) == 1 {
+						otherFirstCtxCh <- ctx
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					return map[string]any{"object": "other-fresh"}, nil
 				})
+				otherDone <- buildResult{payload: payload, err: err}
 			}()
-			<-started
-			otherCtx := <-otherStarted
+			firstBuildCtx := <-firstBuildCtxCh
+			otherCtx := <-otherFirstCtxCh
 			if mode == "key" {
 				cache.invalidateKey(key.ID)
+				if firstBuildCtx.Err() == nil {
+					t.Fatal("key invalidation left an obsolete build running")
+				}
 				if otherCtx.Err() != nil {
 					t.Fatal("key invalidation canceled another key's build")
 				}
 			} else {
 				cache.invalidate()
-				if otherCtx.Err() == nil {
+				if firstBuildCtx.Err() == nil {
 					t.Fatal("global invalidation left an obsolete build running")
+				}
+				if otherCtx.Err() == nil {
+					t.Fatal("global invalidation left another key's obsolete build running")
 				}
 			}
 			select {
-			case err := <-done:
-				if !errors.Is(err, context.Canceled) {
-					t.Fatalf("obsolete build error = %v", err)
+			case res := <-done:
+				if res.err != nil || res.payload["object"] != "fresh" {
+					t.Fatalf("retried build result = %v err=%v, want fresh payload with nil error", res.payload, res.err)
 				}
 			case <-time.After(time.Second):
-				t.Fatal("invalidation left obsolete database work running")
+				t.Fatal("invalidation left obsolete database work running or caller blocked")
 			}
+			cancelOther()
 			cache.invalidate()
-			<-otherDone
+			select {
+			case <-otherDone:
+			case <-time.After(time.Second):
+				t.Fatal("other caller did not exit")
+			}
 		})
 	}
+}
+
+func TestModelsCacheInvalidationRetryBoundsAndCallerCancel(t *testing.T) {
+	t.Run("bounded retries fail after max attempts", func(t *testing.T) {
+		cache := newModelsCache()
+		key := store.APIKey{ID: uuid.New()}
+		var attempts atomic.Int32
+		payload, err := cache.getOrBuild(context.Background(), key, "rev", func(ctx context.Context, _ store.APIKey) (map[string]any, error) {
+			attempts.Add(1)
+			go cache.invalidate()
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		if !errors.Is(err, context.Canceled) || payload != nil {
+			t.Fatalf("payload = %v err = %v, want context.Canceled after bounded retries", payload, err)
+		}
+		if attempts.Load() != modelsCacheBuildMaxAttempts {
+			t.Fatalf("attempts = %d, want %d", attempts.Load(), modelsCacheBuildMaxAttempts)
+		}
+	})
+
+	t.Run("caller cancel returns promptly without retrying", func(t *testing.T) {
+		cache := newModelsCache()
+		key := store.APIKey{ID: uuid.New()}
+		callerCtx, cancelCaller := context.WithCancel(context.Background())
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var attempts atomic.Int32
+		done := make(chan error, 1)
+		go func() {
+			_, err := cache.getOrBuild(callerCtx, key, "rev", func(ctx context.Context, _ store.APIKey) (map[string]any, error) {
+				if attempts.Add(1) == 1 {
+					close(started)
+				}
+				select {
+				case <-release:
+					return map[string]any{"object": "fresh"}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			})
+			done <- err
+		}()
+		<-started
+		cancelCaller()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("caller cancel err = %v, want context.Canceled", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("canceled caller did not return promptly")
+		}
+		close(release)
+		cache.invalidate()
+		if attempts.Load() != 1 {
+			t.Fatalf("attempts = %d, want 1", attempts.Load())
+		}
+	})
 }

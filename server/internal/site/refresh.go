@@ -71,7 +71,11 @@ type refreshKeySummary struct {
 const refreshKeySummaryWorkers = 4
 
 const siteMetaAutoDisabledByRefresh = "auto_disabled_by_refresh"
+const siteMetaAutoDisabledRefreshFailures = "auto_disabled_refresh_failures"
+const siteMetaAutoDisabledNextRetryAt = "auto_disabled_next_retry_at"
 const credentialMetaAutoDisabledByRefresh = "auto_disabled_by_refresh"
+const autoDisabledRefreshBaseBackoff = 30 * time.Minute
+const autoDisabledRefreshMaxBackoff = 24 * time.Hour
 
 // partial is a persisted sync status the site UI already treats as non-fatal
 // when validation stays ok. "skipped" is only the in-memory fallback for a
@@ -227,10 +231,26 @@ func (s *Service) shouldSkipBulkRefresh(ctx context.Context, item store.Site) (b
 	if pluginProviderUnavailable(item.SiteType) {
 		return true, pluginProviderUnavailableDetail(item.SiteType, "skipped by bulk refresh")
 	}
-	if !item.Enabled && !siteAutoDisabledByRefresh(item) {
-		return true, "site is disabled; skipped by bulk refresh"
+	if !item.Enabled {
+		if !siteAutoDisabledByRefresh(item) {
+			return true, "site is disabled; skipped by bulk refresh"
+		}
+		if skip, reason := shouldSkipAutoDisabledBulkRefreshAt(item, time.Now()); skip {
+			return true, reason
+		}
 	}
 	return s.shouldSkipBulkOAuthRefresh(ctx, item)
+}
+
+func shouldSkipAutoDisabledBulkRefreshAt(item store.Site, now time.Time) (bool, string) {
+	if item.Enabled || !siteAutoDisabledByRefresh(item) {
+		return false, ""
+	}
+	nextRetryAt, ok := siteAutoDisabledNextRetryAt(item)
+	if !ok || !now.Before(nextRetryAt) {
+		return false, ""
+	}
+	return true, fmt.Sprintf("auto-disabled site in retry backoff until %s; skipped by bulk refresh", nextRetryAt.UTC().Format(time.RFC3339))
 }
 
 func (s *Service) shouldSkipBulkOAuthRefresh(ctx context.Context, item store.Site) (bool, string) {
@@ -962,6 +982,9 @@ func (s *Service) markRefreshFailed(ctx context.Context, item store.Site, messag
 	if recoverable {
 		validationOK = true
 		syncStatus = "partial"
+		if !item.Enabled && siteAutoDisabledByRefresh(item) {
+			item = s.autoDisableSiteAfterRefreshFailure(ctx, item)
+		}
 	} else {
 		item = s.autoDisableSiteAfterRefreshFailure(ctx, item)
 	}
@@ -990,14 +1013,25 @@ func (s *Service) markRefreshFailed(ctx context.Context, item store.Site, messag
 }
 
 func (s *Service) autoDisableSiteAfterRefreshFailure(ctx context.Context, item store.Site) store.Site {
+	return s.autoDisableSiteAfterRefreshFailureAt(ctx, item, time.Now())
+}
+
+func (s *Service) autoDisableSiteAfterRefreshFailureAt(ctx context.Context, item store.Site, now time.Time) store.Site {
 	if item.ID == uuid.Nil {
 		return item
 	}
 	if !item.Enabled && !siteAutoDisabledByRefresh(item) {
 		return item
 	}
+	if s == nil || s.db == nil {
+		return item
+	}
 	meta := siteMetaMap(item)
+	failures := siteAutoDisabledRefreshFailures(meta) + 1
+	backoff := autoDisabledRefreshBackoff(failures)
 	meta[siteMetaAutoDisabledByRefresh] = true
+	meta[siteMetaAutoDisabledRefreshFailures] = failures
+	meta[siteMetaAutoDisabledNextRetryAt] = now.UTC().Add(backoff).Format(time.RFC3339)
 	updated, err := store.NewSiteRepository(s.db.DB()).SetEnabledAndMeta(ctx, item.ID, false, store.JSON(jsonBytes(meta)))
 	if err != nil {
 		return item
@@ -1009,13 +1043,92 @@ func (s *Service) restoreAutoDisabledSiteAfterRefreshSuccess(ctx context.Context
 	if item.ID == uuid.Nil || !siteAutoDisabledByRefresh(item) {
 		return item
 	}
+	if s == nil || s.db == nil {
+		return item
+	}
 	meta := siteMetaMap(item)
-	delete(meta, siteMetaAutoDisabledByRefresh)
+	clearAutoDisabledRefreshMeta(meta)
 	updated, err := store.NewSiteRepository(s.db.DB()).SetEnabledAndMeta(ctx, item.ID, true, store.JSON(jsonBytes(meta)))
 	if err != nil {
 		return item
 	}
 	return updated
+}
+
+func autoDisabledRefreshBackoff(failures int) time.Duration {
+	if failures <= 1 {
+		return autoDisabledRefreshBaseBackoff
+	}
+	delay := autoDisabledRefreshBaseBackoff
+	for i := 1; i < failures; i++ {
+		if delay >= autoDisabledRefreshMaxBackoff/2 {
+			return autoDisabledRefreshMaxBackoff
+		}
+		delay *= 2
+	}
+	if delay > autoDisabledRefreshMaxBackoff {
+		return autoDisabledRefreshMaxBackoff
+	}
+	return delay
+}
+
+func siteAutoDisabledRefreshFailures(meta map[string]any) int {
+	value, ok := int64FromAny(meta[siteMetaAutoDisabledRefreshFailures])
+	if !ok || value < 0 {
+		return 0
+	}
+	return int(value)
+}
+
+func siteAutoDisabledNextRetryAt(item store.Site) (time.Time, bool) {
+	raw := stringFromMap(siteMetaMap(item), siteMetaAutoDisabledNextRetryAt)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed, true
+}
+
+func clearAutoDisabledRefreshMeta(meta map[string]any) {
+	delete(meta, siteMetaAutoDisabledByRefresh)
+	delete(meta, siteMetaAutoDisabledRefreshFailures)
+	delete(meta, siteMetaAutoDisabledNextRetryAt)
+}
+
+func clearAutoDisabledMetaBytes(existing []byte, clearAutoDisabledFlag bool) []byte {
+	if len(existing) == 0 {
+		return existing
+	}
+	root := map[string]any{}
+	if err := json.Unmarshal(existing, &root); err != nil || len(root) == 0 {
+		return existing
+	}
+	changed := false
+	if _, ok := root[siteMetaAutoDisabledRefreshFailures]; ok {
+		delete(root, siteMetaAutoDisabledRefreshFailures)
+		changed = true
+	}
+	if _, ok := root[siteMetaAutoDisabledNextRetryAt]; ok {
+		delete(root, siteMetaAutoDisabledNextRetryAt)
+		changed = true
+	}
+	if clearAutoDisabledFlag {
+		if _, ok := root[siteMetaAutoDisabledByRefresh]; ok {
+			delete(root, siteMetaAutoDisabledByRefresh)
+			changed = true
+		}
+	}
+	if !changed {
+		return existing
+	}
+	encoded, err := json.Marshal(root)
+	if err != nil {
+		return existing
+	}
+	return encoded
 }
 
 func siteAutoDisabledByRefresh(item store.Site) bool {

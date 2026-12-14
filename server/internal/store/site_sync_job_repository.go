@@ -105,14 +105,37 @@ func (r SiteSyncJobRepository) Enqueue(ctx context.Context, params EnqueueSiteSy
 	return SiteSyncJob{}, fmt.Errorf("enqueue site sync job: conflicting active job disappeared before it could be read")
 }
 
+type siteSyncJobProbe struct {
+	ID uuid.UUID
+}
+
 func (r SiteSyncJobRepository) ClaimNext(ctx context.Context, now time.Time) (SiteSyncJob, bool, error) {
+	var probe []siteSyncJobProbe
+	if err := r.db.WithContext(ctx).
+		Model(&SiteSyncJob{}).
+		Where(&SiteSyncJob{Status: SiteSyncJobStatusQueued}).
+		Limit(1).
+		Find(&probe).Error; err != nil {
+		return SiteSyncJob{}, false, fmt.Errorf("claim site sync job: %w", err)
+	}
+	if len(probe) == 0 {
+		return SiteSyncJob{}, false, nil
+	}
+
 	var claimed SiteSyncJob
+	var found bool
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		query := tx.Clauses(
-			clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"},
+			clause.Locking{
+				Strength: clause.LockingStrengthUpdate,
+				Options:  clause.LockingOptionsSkipLocked,
+			},
 			clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "created_at"}}}},
 		).Where(&SiteSyncJob{Status: SiteSyncJobStatusQueued})
 		if err := query.First(&claimed).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
 			return err
 		}
 		claimed.Status = SiteSyncJobStatusRunning
@@ -123,13 +146,14 @@ func (r SiteSyncJobRepository) ClaimNext(ctx context.Context, now time.Time) (Si
 		if err := tx.Save(&claimed).Error; err != nil {
 			return fmt.Errorf("mark site sync job running: %w", err)
 		}
+		found = true
 		return nil
 	})
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return SiteSyncJob{}, false, nil
-	}
 	if err != nil {
 		return SiteSyncJob{}, false, fmt.Errorf("claim site sync job: %w", err)
+	}
+	if !found {
+		return SiteSyncJob{}, false, nil
 	}
 	return claimed, true, nil
 }

@@ -286,3 +286,82 @@ func TestClassifyResponseTreatsUpstreamOverloadAsTransientNotLimited(t *testing.
 		t.Fatalf("ClassifyResponse(429, server_is_overloaded) = %#v, want limited", got)
 	}
 }
+
+func TestClassifyResponseParsesRetryAfterFromErrorHeaders(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	httpDate := now.Add(45 * time.Second).Format(http.TimeFormat)
+
+	tests := []struct {
+		name           string
+		status         int
+		headers        http.Header
+		body           string
+		wantClass      FailureClass
+		wantRetryAfter int64
+		wantHasRetry   bool
+	}{
+		{
+			name:           "responses failed error headers retry-after",
+			status:         http.StatusOK,
+			body:           `{"type":"response.failed","response":{"error":{"type":"service_unavailable_error","code":"server_is_overloaded","headers":{"retry-after":"341","retry-after-ms":"341000"},"message":"The server is currently overloaded."}}}`,
+			wantClass:      FailureTransient,
+			wantRetryAfter: 341,
+			wantHasRetry:   true,
+		},
+		{
+			name:           "error headers retry-after-ms rounds up",
+			status:         http.StatusOK,
+			body:           `{"type":"response.failed","response":{"error":{"code":"server_is_overloaded","headers":{"retry-after-ms":"1500"},"message":"overloaded"}}}`,
+			wantClass:      FailureTransient,
+			wantRetryAfter: 2,
+			wantHasRetry:   true,
+		},
+		{
+			name:           "error headers sub-second retry-after-ms rounds to 1s",
+			status:         http.StatusServiceUnavailable,
+			body:           `{"error":{"code":"server_is_overloaded","headers":{"Retry-After-Ms":"500"}}}`,
+			wantClass:      FailureTransient,
+			wantRetryAfter: 1,
+			wantHasRetry:   true,
+		},
+		{
+			name:           "error headers http-date retry-after",
+			status:         http.StatusServiceUnavailable,
+			body:           `{"error":{"code":"server_is_overloaded","headers":{"Retry-After":"` + httpDate + `"}}}`,
+			wantClass:      FailureTransient,
+			wantRetryAfter: 45,
+			wantHasRetry:   true,
+		},
+		{
+			name:           "root headers slice retry-after",
+			status:         http.StatusServiceUnavailable,
+			body:           `{"headers":{"Retry-After":["60"]},"error":{"code":"server_is_overloaded"}}`,
+			wantClass:      FailureTransient,
+			wantRetryAfter: 60,
+			wantHasRetry:   true,
+		},
+		{
+			name:           "http header retry-after-ms",
+			status:         http.StatusTooManyRequests,
+			headers:        http.Header{"Retry-After-Ms": []string{"2500"}},
+			body:           `{"error":{"code":"rate_limit_exceeded"}}`,
+			wantClass:      FailureLimited,
+			wantRetryAfter: 3,
+			wantHasRetry:   true,
+		},
+	}
+
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := ClassifyResponseAt(test.status, test.headers, []byte(test.body), now)
+			if got.Class != test.wantClass || got.RetryAfterSeconds != test.wantRetryAfter || got.HasRetryAfter != test.wantHasRetry {
+				t.Fatalf("ClassifyResponseAt() = %#v, want class=%s retryAfter=%d hasRetry=%v", got, test.wantClass, test.wantRetryAfter, test.wantHasRetry)
+			}
+		})
+	}
+}

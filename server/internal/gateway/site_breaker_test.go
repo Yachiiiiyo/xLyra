@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"gorm.io/gorm"
 	"net/http"
 	"testing"
@@ -255,5 +256,48 @@ func TestNoteSiteFailureOpensASiteScopedCooldownOnlyForSiteSideFailures(t *testi
 	}
 	if remaining := time.Until(got.ActiveUntil); remaining <= 0 || remaining > siteBreakerBaseOpen {
 		t.Fatalf("breaker lasts %s, want up to %s", remaining, siteBreakerBaseOpen)
+	}
+}
+
+func TestNoteSiteFailureActivatesBreakerWithCanceledContext(t *testing.T) {
+	t.Parallel()
+
+	var created []store.RouteCooldown
+	db := softMappingGorm(t)
+	if err := db.Callback().Create().Replace("gorm:create", func(tx *gorm.DB) {
+		if tx.Statement.Context != nil && tx.Statement.Context.Err() != nil {
+			_ = tx.AddError(tx.Statement.Context.Err())
+			return
+		}
+		if item, ok := tx.Statement.Dest.(*store.RouteCooldown); ok {
+			created = append(created, *item)
+		}
+		tx.Statement.RowsAffected = 1
+	}); err != nil {
+		t.Fatalf("replace create callback: %v", err)
+	}
+	if err := db.Callback().Update().Replace("gorm:update", func(tx *gorm.DB) {
+		if tx.Statement.Context != nil && tx.Statement.Context.Err() != nil {
+			_ = tx.AddError(tx.Statement.Context.Err())
+			return
+		}
+		tx.Statement.RowsAffected = 1
+	}); err != nil {
+		t.Fatalf("replace update callback: %v", err)
+	}
+	handler := Handler{
+		router:  routeengine.NewService(gatewayStoreWithGorm(t, db)),
+		logger:  gatewayDiscardLogger(),
+		breaker: newSiteBreakers(),
+	}
+	candidate := routeengineCandidateForTest()
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	for i := 0; i < siteBreakerMinSamples; i++ {
+		handler.noteSiteFailure(canceledCtx, candidate, gatewayAttemptResult{errorType: "upstream_http_error", statusCode: 502, upstreamStatusCode: 502})
+	}
+	if len(created) != 1 || created[0].Reason != store.CooldownReasonUpstreamSiteBreaker {
+		t.Fatalf("created = %#v, want 1 site breaker cooldown persisted despite canceled context", created)
 	}
 }

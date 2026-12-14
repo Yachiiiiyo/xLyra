@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -120,6 +119,17 @@ type RequestLogCacheObservation struct {
 	CreatedAt        time.Time
 }
 
+type requestLogEmbeddedCacheObservation struct {
+	ID        uuid.UUID
+	Success   bool
+	Metadata  JSON
+	CreatedAt time.Time
+}
+
+type requestLogSiteIDRow struct {
+	SiteID uuid.NullUUID
+}
+
 type RequestLogRepository struct {
 	db *gorm.DB
 }
@@ -226,7 +236,7 @@ func (r RequestLogRepository) ListRecentCacheObservations(ctx context.Context, a
 	if len(items) >= limit {
 		return items, nil
 	}
-	var embedded []RequestLogCacheObservation
+	var embedded []requestLogEmbeddedCacheObservation
 	if err := r.db.WithContext(ctx).
 		Model(&RequestLog{}).
 		Clauses(clause.Where{Exprs: []clause.Expression{
@@ -242,7 +252,26 @@ func (r RequestLogRepository) ListRecentCacheObservations(ctx context.Context, a
 		Find(&embedded).Error; err != nil {
 		return nil, fmt.Errorf("list recent request log cache observations: %w", err)
 	}
-	items = append(items, embedded...)
+	seen := make(map[uuid.UUID]struct{}, len(items))
+	for _, item := range items {
+		if item.RequestLogID != uuid.Nil {
+			seen[item.RequestLogID] = struct{}{}
+		}
+	}
+	for _, row := range embedded {
+		if row.ID != uuid.Nil {
+			if _, exists := seen[row.ID]; exists {
+				continue
+			}
+			seen[row.ID] = struct{}{}
+		}
+		items = append(items, RequestLogCacheObservation{
+			RequestLogID: row.ID,
+			Success:      row.Success,
+			Metadata:     row.Metadata,
+			CreatedAt:    row.CreatedAt,
+		})
+	}
 	sort.SliceStable(items, func(i, j int) bool {
 		return items[i].CreatedAt.After(items[j].CreatedAt)
 	})
@@ -533,24 +562,50 @@ func (r RequestLogRepository) DailyKeyAggregate(ctx context.Context, params List
 
 func (r RequestLogRepository) SiteIDsWithRequests(ctx context.Context, siteIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
 	result := map[uuid.UUID]bool{}
-	seen := map[uuid.UUID]bool{}
+	seen := make(map[uuid.UUID]struct{}, len(siteIDs))
+	uniqueIDs := make([]any, 0, len(siteIDs))
 	for _, siteID := range siteIDs {
-		if siteID == uuid.Nil || seen[siteID] {
+		if siteID == uuid.Nil {
 			continue
 		}
-		seen[siteID] = true
-
-		var log RequestLog
-		err := r.db.WithContext(ctx).
-			Where(map[string]any{"site_id": siteID}).
-			First(&log).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if _, ok := seen[siteID]; ok {
 			continue
 		}
-		if err != nil {
+		seen[siteID] = struct{}{}
+		uniqueIDs = append(uniqueIDs, siteID)
+	}
+	if len(uniqueIDs) == 0 {
+		return result, nil
+	}
+	const batchSize = 500
+	for start := 0; start < len(uniqueIDs); start += batchSize {
+		end := start + batchSize
+		if end > len(uniqueIDs) {
+			end = len(uniqueIDs)
+		}
+		var rows []requestLogSiteIDRow
+		if err := r.db.WithContext(ctx).
+			Model(&RequestLog{}).
+			Clauses(
+				clause.Select{
+					Distinct: true,
+					Columns:  []clause.Column{{Name: "site_id"}},
+				},
+				clause.Where{Exprs: []clause.Expression{
+					clause.IN{
+						Column: clause.Column{Name: "site_id"},
+						Values: uniqueIDs[start:end],
+					},
+				}},
+			).
+			Find(&rows).Error; err != nil {
 			return nil, fmt.Errorf("find request logs for site: %w", err)
 		}
-		result[siteID] = true
+		for _, row := range rows {
+			if row.SiteID.Valid && row.SiteID.UUID != uuid.Nil {
+				result[row.SiteID.UUID] = true
+			}
+		}
 	}
 	return result, nil
 }

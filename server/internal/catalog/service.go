@@ -507,6 +507,26 @@ func (s *Service) MatchSiteModels(ctx context.Context, siteID uuid.UUID) ([]stor
 		return nil, err
 	}
 
+	needsAutoMatch := false
+	for _, model := range models {
+		if !(model.MatchSource == "manual" && model.CanonicalID.Valid) {
+			needsAutoMatch = true
+			break
+		}
+	}
+	var lookupIndex *canonicalLookupIndex
+	if needsAutoMatch {
+		allCanonical, err := canonicalRepo.ListAll(ctx)
+		if err != nil {
+			return nil, err
+		}
+		allAliases, err := canonicalRepo.ListAllAliases(ctx)
+		if err != nil {
+			return nil, err
+		}
+		lookupIndex = newCanonicalLookupIndex(allCanonical, allAliases)
+	}
+
 	type modelMatch struct {
 		model      store.SiteModel
 		canonical  store.CanonicalModel
@@ -519,7 +539,7 @@ func (s *Service) MatchSiteModels(ctx context.Context, siteID uuid.UUID) ([]stor
 			continue
 		}
 
-		canonical, confidence, err := s.matchOrCreateCanonical(ctx, canonicalRepo, model)
+		canonical, confidence, err := s.matchOrCreateCanonicalWithIndex(ctx, canonicalRepo, model, lookupIndex)
 		if err != nil {
 			return nil, err
 		}
@@ -535,6 +555,13 @@ func (s *Service) MatchSiteModels(ctx context.Context, siteID uuid.UUID) ([]stor
 		for _, match := range matches {
 			canonicalIDs = append(canonicalIDs, match.canonical.ID)
 			if match.model.MatchSource == "manual" && match.model.CanonicalID.Valid {
+				matched = append(matched, match.model)
+				continue
+			}
+			if match.model.CanonicalID.Valid &&
+				match.model.CanonicalID.UUID == match.canonical.ID &&
+				match.model.MatchSource == "auto" &&
+				match.model.MatchConfidence == match.confidence {
 				matched = append(matched, match.model)
 				continue
 			}
@@ -578,6 +605,9 @@ func ReconcileCategories(ctx context.Context, db store.Tx) error {
 			continue
 		}
 		category := categoryFromSiteModelProtocols(canonical.ModelKey, siteModels)
+		if canonical.Category == category {
+			continue
+		}
 		if _, err := canonicalRepo.UpdateCategory(ctx, canonical.ID, category); err != nil {
 			return err
 		}
@@ -610,9 +640,8 @@ func ReconcileProviders(ctx context.Context, db store.Tx) (int, error) {
 }
 
 func ReconcileCanonicalCategories(ctx context.Context, db store.Tx, canonicalIDs ...uuid.UUID) error {
-	canonicalRepo := store.NewCanonicalModelRepository(db)
-	siteModelRepo := store.NewSiteModelRepository(db)
-	seen := map[uuid.UUID]struct{}{}
+	uniqueIDs := make([]uuid.UUID, 0, len(canonicalIDs))
+	seen := make(map[uuid.UUID]struct{}, len(canonicalIDs))
 	for _, canonicalID := range canonicalIDs {
 		if canonicalID == uuid.Nil {
 			continue
@@ -621,19 +650,67 @@ func ReconcileCanonicalCategories(ctx context.Context, db store.Tx, canonicalIDs
 			continue
 		}
 		seen[canonicalID] = struct{}{}
+		uniqueIDs = append(uniqueIDs, canonicalID)
+	}
+	if len(uniqueIDs) == 0 {
+		return nil
+	}
 
+	canonicalRepo := store.NewCanonicalModelRepository(db)
+	siteModelRepo := store.NewSiteModelRepository(db)
+	if len(uniqueIDs) == 1 {
+		canonicalID := uniqueIDs[0]
 		canonical, err := canonicalRepo.GetByID(ctx, canonicalID)
 		if err != nil {
 			return err
 		}
 		if canonical.Status != "active" {
-			continue
+			return nil
 		}
 		siteModels, err := siteModelRepo.ListByCanonical(ctx, canonicalID)
 		if err != nil {
 			return err
 		}
 		category := categoryFromSiteModelProtocols(canonical.ModelKey, siteModels)
+		if canonical.Category == category {
+			return nil
+		}
+		if _, err := canonicalRepo.UpdateCategory(ctx, canonicalID, category); err != nil {
+			return err
+		}
+		return nil
+	}
+
+	canonicals, err := canonicalRepo.ListByIDs(ctx, uniqueIDs)
+	if err != nil {
+		return err
+	}
+	canonicalByID := make(map[uuid.UUID]store.CanonicalModel, len(canonicals))
+	for _, canonical := range canonicals {
+		canonicalByID[canonical.ID] = canonical
+	}
+	siteModels, err := siteModelRepo.ListByCanonicalIDs(ctx, uniqueIDs)
+	if err != nil {
+		return err
+	}
+	modelsByCanonicalID := make(map[uuid.UUID][]store.SiteModel, len(uniqueIDs))
+	for _, siteModel := range siteModels {
+		if siteModel.CanonicalID.Valid {
+			modelsByCanonicalID[siteModel.CanonicalID.UUID] = append(modelsByCanonicalID[siteModel.CanonicalID.UUID], siteModel)
+		}
+	}
+	for _, canonicalID := range uniqueIDs {
+		canonical, ok := canonicalByID[canonicalID]
+		if !ok {
+			return fmt.Errorf("get canonical model: %w", gorm.ErrRecordNotFound)
+		}
+		if canonical.Status != "active" {
+			continue
+		}
+		category := categoryFromSiteModelProtocols(canonical.ModelKey, modelsByCanonicalID[canonicalID])
+		if canonical.Category == category {
+			continue
+		}
 		if _, err := canonicalRepo.UpdateCategory(ctx, canonicalID, category); err != nil {
 			return err
 		}
@@ -832,7 +909,111 @@ func (s *Service) Matrix(ctx context.Context, canonicalID uuid.UUID) (Matrix, er
 	}, nil
 }
 
+type canonicalLookupIndex struct {
+	byKey          map[string]store.CanonicalModel
+	byID           map[uuid.UUID]store.CanonicalModel
+	aliasByNormKey map[string]store.CanonicalModelAlias
+}
+
+func newCanonicalLookupIndex(models []store.CanonicalModel, aliases []store.CanonicalModelAlias) *canonicalLookupIndex {
+	idx := &canonicalLookupIndex{
+		byKey:          make(map[string]store.CanonicalModel, len(models)),
+		byID:           make(map[uuid.UUID]store.CanonicalModel, len(models)),
+		aliasByNormKey: make(map[string]store.CanonicalModelAlias, len(aliases)),
+	}
+	for _, model := range models {
+		idx.put(model)
+	}
+	for _, alias := range aliases {
+		idx.aliasByNormKey[alias.NormalizedAlias] = alias
+	}
+	return idx
+}
+
+func (idx *canonicalLookupIndex) put(model store.CanonicalModel) {
+	if model.ID != uuid.Nil {
+		idx.byID[model.ID] = model
+	}
+	if key := strings.ToLower(strings.TrimSpace(model.ModelKey)); key != "" {
+		idx.byKey[key] = model
+	}
+}
+
+func (idx *canonicalLookupIndex) lookupByKey(rawNormalized string, normalized string) (store.CanonicalModel, bool, bool) {
+	if rawNormalized != "" && rawNormalized != normalized {
+		if rawModel, ok := idx.byKey[strings.ToLower(rawNormalized)]; ok && rawModel.Status == "active" {
+			return rawModel, true, true
+		}
+	}
+	if normalized != "" {
+		if model, ok := idx.byKey[strings.ToLower(normalized)]; ok {
+			return model, true, false
+		}
+	}
+	return store.CanonicalModel{}, false, false
+}
+
+func (idx *canonicalLookupIndex) lookupAlias(rawNormalized string, normalized string) (store.CanonicalModelAlias, store.CanonicalModel, bool) {
+	keys := make([]string, 0, 2)
+	if rawNormalized != "" {
+		keys = append(keys, rawNormalized)
+	}
+	if normalized != "" && normalized != rawNormalized {
+		keys = append(keys, normalized)
+	}
+	for _, key := range keys {
+		alias, ok := idx.aliasByNormKey[key]
+		if !ok || alias.CanonicalModelID == uuid.Nil {
+			continue
+		}
+		model, ok := idx.byID[alias.CanonicalModelID]
+		if !ok || model.ID == uuid.Nil {
+			continue
+		}
+		return alias, model, true
+	}
+	return store.CanonicalModelAlias{}, store.CanonicalModel{}, false
+}
+
+func (idx *canonicalLookupIndex) officialName(modelID string) string {
+	rawNormalized := NormalizeModelKey(modelID)
+	key := CanonicalModelKeyFromUpstream(modelID)
+	if rawNormalized == "" && key == "" {
+		return ""
+	}
+	var (
+		model store.CanonicalModel
+		found bool
+	)
+	if rawNormalized != "" && rawNormalized != key {
+		if rawModel, ok := idx.byKey[strings.ToLower(rawNormalized)]; ok && rawModel.Status != "archived" {
+			model = rawModel
+			found = true
+		}
+	}
+	if !found {
+		if keyModel, ok := idx.byKey[strings.ToLower(key)]; ok {
+			model = keyModel
+			found = true
+		}
+		if !found || model.Status == "archived" {
+			if _, aliasModel, aliasFound := idx.lookupAlias(rawNormalized, key); aliasFound && aliasModel.Status != "archived" {
+				model = aliasModel
+				found = true
+			}
+		}
+	}
+	if !found {
+		return ""
+	}
+	return model.DisplayName
+}
+
 func (s *Service) matchOrCreateCanonical(ctx context.Context, repo store.CanonicalModelRepository, model store.SiteModel) (store.CanonicalModel, int, error) {
+	return s.matchOrCreateCanonicalWithIndex(ctx, repo, model, nil)
+}
+
+func (s *Service) matchOrCreateCanonicalWithIndex(ctx context.Context, repo store.CanonicalModelRepository, model store.SiteModel, index *canonicalLookupIndex) (store.CanonicalModel, int, error) {
 	normalized := CanonicalModelKeyFromUpstream(model.UpstreamName)
 	rawNormalized := NormalizeModelKey(model.UpstreamName)
 	if normalized == "" {
@@ -843,32 +1024,52 @@ func (s *Service) matchOrCreateCanonical(ctx context.Context, repo store.Canonic
 		return store.CanonicalModel{}, 0, fmt.Errorf("site model %s has no usable model name", model.ID)
 	}
 
-	keyModel, keyFound, matchedRaw, keyErr := lookupCanonicalByKey(ctx, repo, rawNormalized, normalized)
-	if keyErr != nil {
-		return store.CanonicalModel{}, 0, keyErr
+	var (
+		keyModel   store.CanonicalModel
+		keyFound   bool
+		matchedRaw bool
+		keyErr     error
+	)
+	if index != nil {
+		keyModel, keyFound, matchedRaw = index.lookupByKey(rawNormalized, normalized)
+	} else {
+		keyModel, keyFound, matchedRaw, keyErr = lookupCanonicalByKey(ctx, repo, rawNormalized, normalized)
+		if keyErr != nil {
+			return store.CanonicalModel{}, 0, keyErr
+		}
 	}
 
 	aliasNormalized := normalized
 	if matchedRaw {
 		aliasNormalized = ""
 	}
-	aliasRow, aliasModel, aliasFound, aliasErr := lookupCanonicalAlias(ctx, repo, rawNormalized, aliasNormalized)
-	if aliasErr != nil {
-		return store.CanonicalModel{}, 0, aliasErr
+	var (
+		aliasRow   store.CanonicalModelAlias
+		aliasModel store.CanonicalModel
+		aliasFound bool
+		aliasErr   error
+	)
+	if index != nil {
+		aliasRow, aliasModel, aliasFound = index.lookupAlias(rawNormalized, aliasNormalized)
+	} else {
+		aliasRow, aliasModel, aliasFound, aliasErr = lookupCanonicalAlias(ctx, repo, rawNormalized, aliasNormalized)
+		if aliasErr != nil {
+			return store.CanonicalModel{}, 0, aliasErr
+		}
 	}
 
 	if aliasFound && isManualAliasSource(aliasRow.Source) && aliasModel.Status == "active" {
-		s.syncOfficialDisplayName(ctx, repo, &aliasModel)
+		s.syncOfficialDisplayNameWithIndex(ctx, repo, &aliasModel, index)
 		return aliasModel, 95, nil
 	}
 
 	if keyFound && keyModel.Status == "active" {
-		s.syncOfficialDisplayName(ctx, repo, &keyModel)
+		s.syncOfficialDisplayNameWithIndex(ctx, repo, &keyModel, index)
 		return keyModel, 100, nil
 	}
 
 	if aliasFound && aliasModel.Status == "active" {
-		s.syncOfficialDisplayName(ctx, repo, &aliasModel)
+		s.syncOfficialDisplayNameWithIndex(ctx, repo, &aliasModel, index)
 		return aliasModel, 95, nil
 	}
 
@@ -879,8 +1080,11 @@ func (s *Service) matchOrCreateCanonical(ctx context.Context, repo store.Canonic
 				return store.CanonicalModel{}, 0, err
 			}
 			keyModel = restored
+			if index != nil {
+				index.put(keyModel)
+			}
 		}
-		s.syncOfficialDisplayName(ctx, repo, &keyModel)
+		s.syncOfficialDisplayNameWithIndex(ctx, repo, &keyModel, index)
 		return keyModel, 100, nil
 	}
 
@@ -891,8 +1095,11 @@ func (s *Service) matchOrCreateCanonical(ctx context.Context, repo store.Canonic
 				return store.CanonicalModel{}, 0, err
 			}
 			aliasModel = restored
+			if index != nil {
+				index.put(aliasModel)
+			}
 		}
-		s.syncOfficialDisplayName(ctx, repo, &aliasModel)
+		s.syncOfficialDisplayNameWithIndex(ctx, repo, &aliasModel, index)
 		return aliasModel, 95, nil
 	}
 
@@ -906,7 +1113,13 @@ func (s *Service) matchOrCreateCanonical(ctx context.Context, repo store.Canonic
 	provider := InferProvider(normalized)
 	displayName := normalized
 	if s.capabilities != nil {
-		if name := s.capabilities.OfficialName(ctx, provider, normalized); name != "" {
+		var name string
+		if index != nil {
+			name = index.officialName(normalized)
+		} else {
+			name = s.capabilities.OfficialName(ctx, provider, normalized)
+		}
+		if name != "" {
 			displayName = name
 		}
 	}
@@ -922,18 +1135,30 @@ func (s *Service) matchOrCreateCanonical(ctx context.Context, repo store.Canonic
 	if err != nil {
 		return store.CanonicalModel{}, 0, err
 	}
+	if index != nil {
+		index.put(canonical)
+	}
 
 	return canonical, 80, nil
 }
 
 func (s *Service) syncOfficialDisplayName(ctx context.Context, repo store.CanonicalModelRepository, canonical *store.CanonicalModel) {
+	s.syncOfficialDisplayNameWithIndex(ctx, repo, canonical, nil)
+}
+
+func (s *Service) syncOfficialDisplayNameWithIndex(ctx context.Context, repo store.CanonicalModelRepository, canonical *store.CanonicalModel, index *canonicalLookupIndex) {
 	if s.capabilities == nil {
 		return
 	}
 	if canonical.DisplayName != canonical.ModelKey {
 		return
 	}
-	name := s.capabilities.OfficialName(ctx, canonical.Provider, canonical.ModelKey)
+	var name string
+	if index != nil {
+		name = index.officialName(canonical.ModelKey)
+	} else {
+		name = s.capabilities.OfficialName(ctx, canonical.Provider, canonical.ModelKey)
+	}
 	if name == "" || name == canonical.DisplayName {
 		return
 	}
@@ -979,6 +1204,9 @@ func (s *Service) syncOfficialDisplayName(ctx context.Context, repo store.Canoni
 			LastPricingSyncedAt:    updated.LastPricingSyncedAt,
 			CreatedAt:              updated.CreatedAt,
 			UpdatedAt:              updated.UpdatedAt,
+		}
+		if index != nil {
+			index.put(*canonical)
 		}
 	}
 }

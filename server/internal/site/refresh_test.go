@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"xlyra/server/internal/adapter"
 	"xlyra/server/internal/modelcapabilities"
@@ -999,4 +1001,326 @@ func (f *fakeAPIKeySummaryFetcher) SummarizeAPIKey(_ context.Context, site adapt
 	f.seenSite = site
 	f.seenAPIKey = apiKey
 	return f.summary, f.err
+}
+
+func TestAutoDisabledRefreshBackoffProgression(t *testing.T) {
+	t.Parallel()
+
+	wantBackoffs := []time.Duration{
+		30 * time.Minute,
+		1 * time.Hour,
+		2 * time.Hour,
+		4 * time.Hour,
+		8 * time.Hour,
+		16 * time.Hour,
+		24 * time.Hour,
+		24 * time.Hour,
+	}
+	for i, want := range wantBackoffs {
+		if got := autoDisabledRefreshBackoff(i + 1); got != want {
+			t.Fatalf("autoDisabledRefreshBackoff(%d) = %s, want %s", i+1, got, want)
+		}
+	}
+
+	siteID := uuid.New()
+	current := store.Site{ID: siteID, Enabled: true, Meta: store.JSON(`{"keep":"yes"}`)}
+	service := siteServiceWithCallbacks(t, siteGormCallbacks{
+		query: func(tx *gorm.DB) {
+			if dest, ok := tx.Statement.Dest.(*store.Site); ok {
+				*dest = current
+				tx.RowsAffected = 1
+				tx.Statement.RowsAffected = 1
+				return
+			}
+			tx.AddError(gorm.ErrInvalidData)
+		},
+		update: siteCaptureUpdate[store.Site](t, "site", func(site store.Site) {
+			current = site
+		}),
+	})
+
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for i, wantDelay := range wantBackoffs {
+		now := base.Add(time.Duration(i) * time.Minute)
+		updated := service.autoDisableSiteAfterRefreshFailureAt(t.Context(), current, now)
+		if updated.Enabled {
+			t.Fatalf("step %d: expected disabled site", i+1)
+		}
+		meta := siteMetaMap(updated)
+		if !boolFromMeta(meta, siteMetaAutoDisabledByRefresh, false) {
+			t.Fatalf("step %d: missing auto_disabled_by_refresh in meta %#v", i+1, meta)
+		}
+		if meta["keep"] != "yes" {
+			t.Fatalf("step %d: unrelated meta lost: %#v", i+1, meta)
+		}
+		if gotFailures := siteAutoDisabledRefreshFailures(meta); gotFailures != i+1 {
+			t.Fatalf("step %d: failures = %d, want %d", i+1, gotFailures, i+1)
+		}
+		nextRetryAt, ok := siteAutoDisabledNextRetryAt(updated)
+		if !ok {
+			t.Fatalf("step %d: missing auto_disabled_next_retry_at in meta %#v", i+1, meta)
+		}
+		wantNext := now.Add(wantDelay)
+		if !nextRetryAt.Equal(wantNext) {
+			t.Fatalf("step %d: next_retry_at = %s, want %s", i+1, nextRetryAt, wantNext)
+		}
+	}
+}
+
+func TestShouldSkipBulkRefreshHonorsAutoDisabledBackoffWindow(t *testing.T) {
+	t.Parallel()
+
+	service := Service{}
+	now := time.Now().UTC().Truncate(time.Second)
+
+	futureSite := store.Site{
+		Enabled:  false,
+		SiteType: "openai_compatible",
+		Meta: siteJSONMeta(t, map[string]any{
+			siteMetaAutoDisabledByRefresh:       true,
+			siteMetaAutoDisabledRefreshFailures: 2,
+			siteMetaAutoDisabledNextRetryAt:     now.Add(45 * time.Minute).Format(time.RFC3339),
+		}),
+	}
+	skip, reason := service.shouldSkipBulkRefresh(t.Context(), futureSite)
+	if !skip || !strings.Contains(reason, "retry backoff") {
+		t.Fatalf("shouldSkipBulkRefresh(before next_retry_at) = (%v, %q), want backoff skip", skip, reason)
+	}
+
+	dueSite := store.Site{
+		Enabled:  false,
+		SiteType: "openai_compatible",
+		Meta: siteJSONMeta(t, map[string]any{
+			siteMetaAutoDisabledByRefresh:       true,
+			siteMetaAutoDisabledRefreshFailures: 2,
+			siteMetaAutoDisabledNextRetryAt:     now.Add(-1 * time.Minute).Format(time.RFC3339),
+		}),
+	}
+	skip, reason = service.shouldSkipBulkRefresh(t.Context(), dueSite)
+	if skip {
+		t.Fatalf("shouldSkipBulkRefresh(after next_retry_at) = (%v, %q), want retry eligible", skip, reason)
+	}
+
+	exactBoundary := time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC)
+	boundarySite := store.Site{
+		Enabled: false,
+		Meta: siteJSONMeta(t, map[string]any{
+			siteMetaAutoDisabledByRefresh:   true,
+			siteMetaAutoDisabledNextRetryAt: exactBoundary.Format(time.RFC3339),
+		}),
+	}
+	if skip, _ := shouldSkipAutoDisabledBulkRefreshAt(boundarySite, exactBoundary.Add(-time.Second)); !skip {
+		t.Fatal("expected skip immediately before next_retry_at")
+	}
+	if skip, reason := shouldSkipAutoDisabledBulkRefreshAt(boundarySite, exactBoundary); skip {
+		t.Fatalf("expected retry at exact next_retry_at boundary, got skip=%q", reason)
+	}
+
+	malformedSite := store.Site{
+		Enabled:  false,
+		SiteType: "openai_compatible",
+		Meta: siteJSONMeta(t, map[string]any{
+			siteMetaAutoDisabledByRefresh:   true,
+			siteMetaAutoDisabledNextRetryAt: "not-a-timestamp",
+		}),
+	}
+	if skip, reason := service.shouldSkipBulkRefresh(t.Context(), malformedSite); skip {
+		t.Fatalf("expected malformed next_retry_at to fail open, got skip=%q", reason)
+	}
+}
+
+func TestMarkRefreshFailedAdvancesBackoffForAlreadyAutoDisabledSite(t *testing.T) {
+	t.Parallel()
+
+	siteID := uuid.New()
+	item := store.Site{
+		ID:      siteID,
+		Enabled: false,
+		Meta: siteJSONMeta(t, map[string]any{
+			siteMetaAutoDisabledByRefresh:       true,
+			siteMetaAutoDisabledRefreshFailures: 1,
+		}),
+	}
+	var savedSite store.Site
+	service := siteServiceWithCallbacks(t, siteGormCallbacks{
+		query: func(tx *gorm.DB) {
+			switch dest := tx.Statement.Dest.(type) {
+			case *store.Site:
+				*dest = item
+				tx.RowsAffected = 1
+			case *store.SiteState:
+				tx.AddError(gorm.ErrRecordNotFound)
+			default:
+				tx.AddError(gorm.ErrInvalidData)
+			}
+		},
+		create: siteCaptureCreate[store.SiteState](t, "site state", nil),
+		update: siteCaptureUpdate[store.Site](t, "site", func(site store.Site) {
+			savedSite = site
+		}),
+	})
+
+	result, err := service.markRefreshFailed(t.Context(), item, "all 1 enabled api keys failed: upstream returned 401: authentication failed")
+	if err == nil {
+		t.Fatal("expected refresh error")
+	}
+	if result.Site.Enabled || savedSite.Enabled {
+		t.Fatalf("expected already auto-disabled site to stay disabled: result=%v saved=%v", result.Site.Enabled, savedSite.Enabled)
+	}
+	meta := siteMetaMap(savedSite)
+	if got := siteAutoDisabledRefreshFailures(meta); got != 2 {
+		t.Fatalf("failures = %d, want 2", got)
+	}
+	if _, ok := siteAutoDisabledNextRetryAt(savedSite); !ok {
+		t.Fatalf("expected next_retry_at to be set in meta %#v", meta)
+	}
+}
+
+func TestAutoDisabledBackoffResetOnRecoverySetEnabledAndUpdate(t *testing.T) {
+	t.Parallel()
+
+	siteID := uuid.New()
+	initialMeta := siteJSONMeta(t, map[string]any{
+		siteMetaAutoDisabledByRefresh:       true,
+		siteMetaAutoDisabledRefreshFailures: 4,
+		siteMetaAutoDisabledNextRetryAt:     time.Now().UTC().Add(4 * time.Hour).Format(time.RFC3339),
+		"keep":                              "retained",
+	})
+
+	t.Run("restore on refresh success clears backoff fields", func(t *testing.T) {
+		t.Parallel()
+
+		item := store.Site{ID: siteID, Enabled: false, Meta: initialMeta}
+		var saved store.Site
+		service := siteServiceWithCallbacks(t, siteGormCallbacks{
+			query: func(tx *gorm.DB) {
+				if dest, ok := tx.Statement.Dest.(*store.Site); ok {
+					*dest = item
+					tx.RowsAffected = 1
+					return
+				}
+				tx.AddError(gorm.ErrInvalidData)
+			},
+			update: siteCaptureUpdate[store.Site](t, "site", func(site store.Site) {
+				saved = site
+			}),
+		})
+
+		restored := service.restoreAutoDisabledSiteAfterRefreshSuccess(t.Context(), item)
+		if !restored.Enabled || !saved.Enabled {
+			t.Fatalf("expected site to be re-enabled: restored=%v saved=%v", restored.Enabled, saved.Enabled)
+		}
+		meta := siteMetaMap(saved)
+		for _, key := range []string{siteMetaAutoDisabledByRefresh, siteMetaAutoDisabledRefreshFailures, siteMetaAutoDisabledNextRetryAt} {
+			if _, exists := meta[key]; exists {
+				t.Fatalf("expected %s to be cleared on recovery, meta=%#v", key, meta)
+			}
+		}
+		if meta["keep"] != "retained" {
+			t.Fatalf("expected unrelated meta preserved, meta=%#v", meta)
+		}
+	})
+
+	t.Run("manual SetEnabled clears backoff fields", func(t *testing.T) {
+		t.Parallel()
+
+		item := store.Site{ID: siteID, SiteType: "openai", Status: "active", Enabled: false, Meta: initialMeta}
+		var saved store.Site
+		service := siteServiceWithCallbacks(t, siteGormCallbacks{
+			query: func(tx *gorm.DB) {
+				switch dest := tx.Statement.Dest.(type) {
+				case *store.Site:
+					*dest = item
+					tx.RowsAffected = 1
+				case *store.SiteState:
+					tx.AddError(gorm.ErrRecordNotFound)
+				default:
+					tx.AddError(gorm.ErrInvalidData)
+				}
+			},
+			update: siteCaptureUpdate[store.Site](t, "site", func(site store.Site) {
+				saved = site
+			}),
+		})
+
+		updated, err := service.SetEnabled(t.Context(), siteID, true)
+		if err != nil {
+			t.Fatalf("SetEnabled(true) error = %v", err)
+		}
+		if !updated.Enabled || !saved.Enabled {
+			t.Fatalf("expected site enabled: updated=%v saved=%v", updated.Enabled, saved.Enabled)
+		}
+		meta := siteMetaMap(saved)
+		for _, key := range []string{siteMetaAutoDisabledByRefresh, siteMetaAutoDisabledRefreshFailures, siteMetaAutoDisabledNextRetryAt} {
+			if _, exists := meta[key]; exists {
+				t.Fatalf("expected %s to be cleared on SetEnabled, meta=%#v", key, meta)
+			}
+		}
+		if meta["keep"] != "retained" {
+			t.Fatalf("expected unrelated meta preserved, meta=%#v", meta)
+		}
+	})
+
+	t.Run("manual Update clears backoff fields", func(t *testing.T) {
+		t.Parallel()
+
+		for _, enable := range []bool{true, false} {
+			enable := enable
+			item := store.Site{
+				ID:              siteID,
+				Name:            "Test Site",
+				Slug:            "test-site",
+				SiteType:        "openai",
+				BaseURL:         "https://api.example.com",
+				Status:          "active",
+				Enabled:         false,
+				RoutingPriority: 1,
+				Meta:            initialMeta,
+			}
+			var saved store.Site
+			db := siteTransactionPostgresGorm(t)
+			siteReplaceQueryCallback(t, db, func(tx *gorm.DB) {
+				if dest, ok := tx.Statement.Dest.(*store.Site); ok {
+					*dest = item
+					tx.RowsAffected = 1
+					tx.Statement.RowsAffected = 1
+					return
+				}
+				tx.AddError(gorm.ErrInvalidData)
+			})
+			siteReplaceUpdateCallback(t, db, siteCaptureUpdate[store.Site](t, "site", func(site store.Site) {
+				saved = site
+			}))
+			service := NewService(siteStoreWithGorm(t, db), siteTestMasterKey)
+
+			_, _, err := service.Update(t.Context(), UpdateSiteParams{
+				ID:       siteID,
+				Name:     "Test Site",
+				Slug:     "test-site",
+				SiteType: "openai",
+				BaseURL:  "https://api.example.com",
+				Enabled:  enable,
+			})
+			if err != nil {
+				t.Fatalf("Update(enabled=%v) error = %v", enable, err)
+			}
+			meta := siteMetaMap(saved)
+			if _, exists := meta[siteMetaAutoDisabledRefreshFailures]; exists {
+				t.Fatalf("Update(enabled=%v) did not clear failures: %#v", enable, meta)
+			}
+			if _, exists := meta[siteMetaAutoDisabledNextRetryAt]; exists {
+				t.Fatalf("Update(enabled=%v) did not clear next_retry_at: %#v", enable, meta)
+			}
+			_, hasAutoDisabled := meta[siteMetaAutoDisabledByRefresh]
+			if enable && hasAutoDisabled {
+				t.Fatalf("Update(enabled=true) did not clear auto_disabled_by_refresh: %#v", meta)
+			}
+			if !enable && !hasAutoDisabled {
+				t.Fatalf("Update(enabled=false) unexpectedly removed auto_disabled_by_refresh: %#v", meta)
+			}
+			if meta["keep"] != "retained" {
+				t.Fatalf("Update(enabled=%v) lost unrelated meta: %#v", enable, meta)
+			}
+		}
+	})
 }

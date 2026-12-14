@@ -1,11 +1,13 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -20,7 +22,7 @@ const CanonicalPricingSourceCatalog = "catalog"
 
 type CanonicalModel struct {
 	ID                     uuid.UUID `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
-	ModelKey               string
+	ModelKey               string    `gorm:"index:canonical_models_model_key_idx"`
 	DisplayName            string
 	Provider               string
 	Category               string
@@ -219,6 +221,45 @@ func (r CanonicalModelRepository) ListAll(ctx context.Context) ([]CanonicalModel
 	return models, nil
 }
 
+const canonicalModelBatchChunkSize = 500
+
+func (r CanonicalModelRepository) ListByIDs(ctx context.Context, ids []uuid.UUID) ([]CanonicalModel, error) {
+	unique := make([]uuid.UUID, 0, len(ids))
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return nil, nil
+	}
+	result := make([]CanonicalModel, 0, len(unique))
+	for start := 0; start < len(unique); start += canonicalModelBatchChunkSize {
+		end := start + canonicalModelBatchChunkSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		values := make([]any, 0, end-start)
+		for _, id := range unique[start:end] {
+			values = append(values, id)
+		}
+		var chunk []CanonicalModel
+		if err := r.db.WithContext(ctx).Clauses(clause.Where{Exprs: []clause.Expression{
+			clause.IN{Column: clause.Column{Name: "id"}, Values: values},
+		}}).Find(&chunk).Error; err != nil {
+			return nil, fmt.Errorf("list canonical models by ids: %w", err)
+		}
+		result = append(result, chunk...)
+	}
+	return result, nil
+}
+
 func (r CanonicalModelRepository) GetByID(ctx context.Context, id uuid.UUID) (CanonicalModel, error) {
 	var item CanonicalModel
 	if err := r.db.WithContext(ctx).Where(&CanonicalModel{ID: id}).First(&item).Error; err != nil {
@@ -233,6 +274,38 @@ func (r CanonicalModelRepository) GetByKey(ctx context.Context, modelKey string)
 	// would miss those rows and cause Upsert to insert a duplicate. Expressing
 	// LOWER(model_key)=? would need a raw SQL fragment (disallowed by the ORM-only
 	// policy), so scan the (small) table and compare in Go.
+	if item, found, err := r.findByExactKey(ctx, modelKey); err != nil {
+		return CanonicalModel{}, fmt.Errorf("get canonical model by key: %w", err)
+	} else if found {
+		return item, nil
+	}
+	if lower := strings.ToLower(modelKey); lower != modelKey {
+		if item, found, err := r.findByExactKey(ctx, lower); err != nil {
+			return CanonicalModel{}, fmt.Errorf("get canonical model by key: %w", err)
+		} else if found {
+			return item, nil
+		}
+	}
+	return CanonicalModel{}, fmt.Errorf("get canonical model by key: %w", gorm.ErrRecordNotFound)
+}
+
+func (r CanonicalModelRepository) findByExactKey(ctx context.Context, modelKey string) (CanonicalModel, bool, error) {
+	if modelKey == "" {
+		return CanonicalModel{}, false, nil
+	}
+	var models []CanonicalModel
+	if err := r.db.WithContext(ctx).Where(&CanonicalModel{ModelKey: modelKey}).Limit(1).Find(&models).Error; err != nil {
+		return CanonicalModel{}, false, err
+	}
+	for _, item := range models {
+		if strings.EqualFold(item.ModelKey, modelKey) {
+			return item, true, nil
+		}
+	}
+	return CanonicalModel{}, false, nil
+}
+
+func (r CanonicalModelRepository) findByKeyCaseInsensitiveScan(ctx context.Context, modelKey string) (CanonicalModel, error) {
 	var models []CanonicalModel
 	if err := r.db.WithContext(ctx).Find(&models).Error; err != nil {
 		return CanonicalModel{}, fmt.Errorf("get canonical model by key: %w", err)
@@ -243,6 +316,10 @@ func (r CanonicalModelRepository) GetByKey(ctx context.Context, modelKey string)
 		}
 	}
 	return CanonicalModel{}, fmt.Errorf("get canonical model by key: %w", gorm.ErrRecordNotFound)
+}
+
+func normalizeCanonicalModelKey(modelKey string) string {
+	return strings.ToLower(strings.TrimSpace(modelKey))
 }
 
 func (r CanonicalModelRepository) GetAliasWithModel(ctx context.Context, normalizedAlias string) (CanonicalModelAlias, CanonicalModel, error) {
@@ -266,6 +343,7 @@ func (r CanonicalModelRepository) GetByNormalizedAlias(ctx context.Context, norm
 }
 
 func (r CanonicalModelRepository) Upsert(ctx context.Context, params UpsertCanonicalModelParams) (CanonicalModel, error) {
+	params.ModelKey = normalizeCanonicalModelKey(params.ModelKey)
 	if existing, err := r.GetByKey(ctx, params.ModelKey); err == nil {
 		if existing.Status == "archived" {
 			existing.Status = stringDefault(params.Status, "active")
@@ -281,6 +359,7 @@ func (r CanonicalModelRepository) Upsert(ctx context.Context, params UpsertCanon
 }
 
 func (r CanonicalModelRepository) SyncUpsert(ctx context.Context, params UpsertCanonicalModelParams) (CanonicalModel, error) {
+	params.ModelKey = normalizeCanonicalModelKey(params.ModelKey)
 	existing, err := r.GetByKey(ctx, params.ModelKey)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return CanonicalModel{}, err
@@ -290,33 +369,88 @@ func (r CanonicalModelRepository) SyncUpsert(ctx context.Context, params UpsertC
 		return r.Create(ctx, params)
 	}
 
-	existing.ModelKey = params.ModelKey
-	existing.DisplayName = stringDefault(params.DisplayName, existing.DisplayName)
-	existing.Provider = params.Provider
-	existing.Category = params.Category
-	existing.Capabilities = jsonDefault(params.Capabilities, "{}")
-	existing.Status = stringDefault(params.Status, existing.Status)
-	if params.PricingSource == CanonicalPricingSourceCatalog || existing.PricingSource != CanonicalPricingSourceManual {
-		existing.InputPrice = params.InputPrice
-		existing.OutputPrice = params.OutputPrice
-		existing.CacheReadRatio = params.CacheReadRatio
-		existing.CacheWriteRatio = params.CacheWriteRatio
-		existing.CacheWrite1hRatio = params.CacheWrite1hRatio
-		existing.PricingVariants = jsonDefault(params.PricingVariants, "{}")
-		existing.AudioRatio = params.AudioRatio
-		existing.AudioCompletionRatio = params.AudioCompletionRatio
-		existing.PricingSource = stringDefault(params.PricingSource, "none")
-		existing.LastPricingSyncedAt = params.LastPricingSyncedAt
-	}
-	existing.SupportedEndpointTypes = jsonDefault(params.SupportedEndpointTypes, "[]")
-	existing.Modalities = jsonKeepNonEmpty(params.Modalities, existing.Modalities)
-	existing.ContextWindow = params.ContextWindow
-	existing.MaxOutputTokens = params.MaxOutputTokens
+	return r.SyncUpsertExisting(ctx, existing, params)
+}
 
-	if err := r.db.WithContext(ctx).Save(&existing).Error; err != nil {
+func (r CanonicalModelRepository) SyncUpsertExisting(ctx context.Context, existing CanonicalModel, params UpsertCanonicalModelParams) (CanonicalModel, error) {
+	params.ModelKey = normalizeCanonicalModelKey(params.ModelKey)
+	next := existing
+	next.ModelKey = params.ModelKey
+	next.DisplayName = stringDefault(params.DisplayName, existing.DisplayName)
+	next.Provider = params.Provider
+	next.Category = params.Category
+	next.Capabilities = jsonDefault(params.Capabilities, "{}")
+	next.Status = stringDefault(params.Status, existing.Status)
+	if params.PricingSource == CanonicalPricingSourceCatalog || existing.PricingSource != CanonicalPricingSourceManual {
+		next.InputPrice = params.InputPrice
+		next.OutputPrice = params.OutputPrice
+		next.CacheReadRatio = params.CacheReadRatio
+		next.CacheWriteRatio = params.CacheWriteRatio
+		next.CacheWrite1hRatio = params.CacheWrite1hRatio
+		next.PricingVariants = jsonDefault(params.PricingVariants, "{}")
+		next.AudioRatio = params.AudioRatio
+		next.AudioCompletionRatio = params.AudioCompletionRatio
+		next.PricingSource = stringDefault(params.PricingSource, "none")
+		next.LastPricingSyncedAt = params.LastPricingSyncedAt
+	}
+	next.SupportedEndpointTypes = jsonDefault(params.SupportedEndpointTypes, "[]")
+	next.Modalities = jsonKeepNonEmpty(params.Modalities, existing.Modalities)
+	next.ContextWindow = params.ContextWindow
+	next.MaxOutputTokens = params.MaxOutputTokens
+
+	if canonicalModelSyncUnchanged(existing, next) {
+		return existing, nil
+	}
+
+	if err := r.db.WithContext(ctx).Save(&next).Error; err != nil {
 		return CanonicalModel{}, fmt.Errorf("sync upsert canonical model: %w", err)
 	}
-	return existing, nil
+	return next, nil
+}
+
+func canonicalModelSyncUnchanged(existing CanonicalModel, next CanonicalModel) bool {
+	if existing.ModelKey != next.ModelKey ||
+		existing.DisplayName != next.DisplayName ||
+		existing.Provider != next.Provider ||
+		existing.Category != next.Category ||
+		existing.Status != next.Status ||
+		existing.PricingSource != next.PricingSource ||
+		existing.InputPrice != next.InputPrice ||
+		existing.OutputPrice != next.OutputPrice ||
+		existing.CacheReadRatio != next.CacheReadRatio ||
+		existing.CacheWriteRatio != next.CacheWriteRatio ||
+		existing.CacheWrite1hRatio != next.CacheWrite1hRatio ||
+		existing.AudioRatio != next.AudioRatio ||
+		existing.AudioCompletionRatio != next.AudioCompletionRatio ||
+		existing.ContextWindow != next.ContextWindow ||
+		existing.MaxOutputTokens != next.MaxOutputTokens ||
+		existing.LastPricingSyncedAt.Valid != next.LastPricingSyncedAt.Valid {
+		return false
+	}
+	return jsonSemanticEqual(existing.Capabilities, next.Capabilities) &&
+		jsonSemanticEqual(existing.PricingVariants, next.PricingVariants) &&
+		jsonSemanticEqual(existing.SupportedEndpointTypes, next.SupportedEndpointTypes) &&
+		jsonSemanticEqual(existing.Modalities, next.Modalities)
+}
+
+func jsonSemanticEqual(a JSON, b JSON) bool {
+	ta := bytes.TrimSpace(a)
+	tb := bytes.TrimSpace(b)
+	if bytes.Equal(ta, tb) {
+		return true
+	}
+	if len(ta) == 0 || len(tb) == 0 {
+		return false
+	}
+	var va any
+	if err := json.Unmarshal(ta, &va); err != nil {
+		return false
+	}
+	var vb any
+	if err := json.Unmarshal(tb, &vb); err != nil {
+		return false
+	}
+	return reflect.DeepEqual(va, vb)
 }
 
 func (r CanonicalModelRepository) UpdatePricing(ctx context.Context, params UpdateCanonicalModelPricingParams) (CanonicalModel, error) {
@@ -342,9 +476,10 @@ func (r CanonicalModelRepository) UpdatePricing(ctx context.Context, params Upda
 }
 
 func (r CanonicalModelRepository) Create(ctx context.Context, params UpsertCanonicalModelParams) (CanonicalModel, error) {
+	modelKey := normalizeCanonicalModelKey(params.ModelKey)
 	item := CanonicalModel{
-		ModelKey:               params.ModelKey,
-		DisplayName:            stringDefault(params.DisplayName, params.ModelKey),
+		ModelKey:               modelKey,
+		DisplayName:            stringDefault(params.DisplayName, modelKey),
 		Provider:               params.Provider,
 		Category:               params.Category,
 		Capabilities:           jsonDefault(params.Capabilities, "{}"),
@@ -377,7 +512,10 @@ func (r CanonicalModelRepository) Create(ctx context.Context, params UpsertCanon
 		return CanonicalModel{}, fmt.Errorf("create canonical model: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
-		existing, err := r.GetByKey(ctx, params.ModelKey)
+		existing, err := r.GetByKey(ctx, item.ModelKey)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			existing, err = r.findByKeyCaseInsensitiveScan(ctx, item.ModelKey)
+		}
 		if err != nil {
 			return CanonicalModel{}, fmt.Errorf("create canonical model (load existing): %w", err)
 		}
@@ -391,7 +529,7 @@ func (r CanonicalModelRepository) Update(ctx context.Context, params UpdateCanon
 	if err != nil {
 		return CanonicalModel{}, err
 	}
-	item.ModelKey = params.ModelKey
+	item.ModelKey = normalizeCanonicalModelKey(params.ModelKey)
 	item.DisplayName = params.DisplayName
 	item.Provider = params.Provider
 	item.Category = params.Category
@@ -450,6 +588,17 @@ func (r CanonicalModelRepository) UpdateProvider(ctx context.Context, id uuid.UU
 	return item, nil
 }
 
+func (r CanonicalModelRepository) ListAllAliases(ctx context.Context) ([]CanonicalModelAlias, error) {
+	var items []CanonicalModelAlias
+	if err := r.db.WithContext(ctx).Find(&items).Error; err != nil {
+		return nil, fmt.Errorf("list canonical model aliases: %w", err)
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		return items[i].Alias < items[j].Alias
+	})
+	return items, nil
+}
+
 func (r CanonicalModelRepository) ListAliases(ctx context.Context, canonicalID uuid.UUID) ([]CanonicalModelAlias, error) {
 	var items []CanonicalModelAlias
 	if err := r.db.WithContext(ctx).Where(&CanonicalModelAlias{CanonicalModelID: canonicalID}).Find(&items).Error; err != nil {
@@ -462,22 +611,40 @@ func (r CanonicalModelRepository) ListAliases(ctx context.Context, canonicalID u
 }
 
 func (r CanonicalModelRepository) CreateAlias(ctx context.Context, params CreateCanonicalModelAliasParams) (CanonicalModelAlias, error) {
-	if strings.EqualFold(strings.TrimSpace(params.Source), "catalog") {
-		var existing CanonicalModelAlias
-		err := r.db.WithContext(ctx).Where(&CanonicalModelAlias{NormalizedAlias: params.NormalizedAlias}).First(&existing).Error
-		if err == nil && existing.ID != uuid.Nil && strings.EqualFold(strings.TrimSpace(existing.Source), "manual") {
+	var existing CanonicalModelAlias
+	err := r.db.WithContext(ctx).Where(&CanonicalModelAlias{NormalizedAlias: params.NormalizedAlias}).First(&existing).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return CanonicalModelAlias{}, fmt.Errorf("create canonical model alias: %w", err)
+	}
+	if err == nil {
+		if strings.EqualFold(strings.TrimSpace(params.Source), "catalog") && existing.ID != uuid.Nil && strings.EqualFold(strings.TrimSpace(existing.Source), "manual") {
 			return existing, nil
 		}
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		if existing.CanonicalModelID == params.CanonicalModelID &&
+			existing.Alias == params.Alias &&
+			existing.NormalizedAlias == params.NormalizedAlias &&
+			existing.Source == params.Source {
+			return existing, nil
+		}
+		existing.CanonicalModelID = params.CanonicalModelID
+		existing.Alias = params.Alias
+		existing.NormalizedAlias = params.NormalizedAlias
+		existing.Source = params.Source
+		if err := r.db.WithContext(ctx).Save(&existing).Error; err != nil {
 			return CanonicalModelAlias{}, fmt.Errorf("create canonical model alias: %w", err)
 		}
+		return existing, nil
 	}
-	return upsertByKey(ctx, r.db, CanonicalModelAlias{NormalizedAlias: params.NormalizedAlias}, "create canonical model alias", func(item *CanonicalModelAlias) {
-		item.CanonicalModelID = params.CanonicalModelID
-		item.Alias = params.Alias
-		item.NormalizedAlias = params.NormalizedAlias
-		item.Source = params.Source
-	})
+	item := CanonicalModelAlias{
+		CanonicalModelID: params.CanonicalModelID,
+		Alias:            params.Alias,
+		NormalizedAlias:  params.NormalizedAlias,
+		Source:           params.Source,
+	}
+	if err := r.db.WithContext(ctx).Create(&item).Error; err != nil {
+		return CanonicalModelAlias{}, fmt.Errorf("create canonical model alias: %w", err)
+	}
+	return item, nil
 }
 
 func (r CanonicalModelRepository) DeleteAlias(ctx context.Context, canonicalID uuid.UUID, aliasID uuid.UUID) error {
@@ -491,6 +658,9 @@ func (r CanonicalModelRepository) Archive(ctx context.Context, canonicalID uuid.
 	model, err := r.GetByID(ctx, canonicalID)
 	if err != nil {
 		return CanonicalModel{}, err
+	}
+	if model.Status == "archived" {
+		return model, nil
 	}
 	model.Status = "archived"
 	if err := r.db.WithContext(ctx).Save(&model).Error; err != nil {

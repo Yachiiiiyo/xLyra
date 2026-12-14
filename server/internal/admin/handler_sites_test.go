@@ -1,16 +1,23 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
+	"xlyra/server/internal/credential"
+	"xlyra/server/internal/observability"
 	sitepkg "xlyra/server/internal/site"
 	"xlyra/server/internal/store"
 )
@@ -745,4 +752,202 @@ func assertSingleCredential(t *testing.T, credentials []sitepkg.CredentialInput,
 	if !reflect.DeepEqual(credential.Meta, meta) {
 		t.Fatalf("credential meta = %#v, want %#v", credential.Meta, meta)
 	}
+}
+
+func TestListSitesAndListSiteModelsClientCancelAvoids500(t *testing.T) {
+	t.Parallel()
+
+	siteID := uuid.New()
+
+	t.Run("canceled context returns 499 and skips RequestLogger error", func(t *testing.T) {
+		t.Parallel()
+
+		handler := Handler{sites: sitepkg.NewService(adminSiteStoreWithQueryCallback(t, func(tx *gorm.DB) {
+			tx.AddError(context.Canceled)
+		}), adminTestMasterKey)}
+
+		for _, tc := range []struct {
+			name   string
+			target string
+			call   func(http.ResponseWriter, *http.Request)
+		}{
+			{name: "list sites", target: "/api/v1/sites", call: handler.ListSites},
+			{name: "list sites with deleted requests", target: "/api/v1/sites?deleted=with_requests", call: handler.ListSites},
+			{name: "list site models", target: "/api/v1/sites/" + siteID.String() + "/models", call: handler.ListSiteModels},
+			{name: "list all site models", target: "/api/v1/site-models", call: handler.ListAllSiteModels},
+		} {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				var logBuf bytes.Buffer
+				logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+				wrapped := observability.RequestLogger(logger)(http.HandlerFunc(tc.call))
+
+				req := adminRequestWithRouteParam(http.MethodGet, tc.target, "", "siteID", siteID.String())
+				ctx, cancel := context.WithCancel(req.Context())
+				cancel()
+				req = req.WithContext(ctx)
+				rec := httptest.NewRecorder()
+
+				wrapped.ServeHTTP(rec, req)
+
+				if rec.Code != statusClientClosedRequest {
+					t.Fatalf("status = %d, want %d", rec.Code, statusClientClosedRequest)
+				}
+				if logBuf.Len() != 0 {
+					t.Fatalf("expected no error log for client cancel, got %q", logBuf.String())
+				}
+			})
+		}
+	})
+
+	t.Run("non-cancel database errors still return 500", func(t *testing.T) {
+		t.Parallel()
+
+		handler := Handler{sites: sitepkg.NewService(adminSiteStoreWithQueryCallback(t, func(tx *gorm.DB) {
+			tx.AddError(errors.New("db unavailable"))
+		}), adminTestMasterKey)}
+
+		rec := adminPerform(handler.ListSites, adminTestRequest(http.MethodGet, "/api/v1/sites", ""))
+		assertAdminErrorCode(t, rec, http.StatusInternalServerError, "site_list_failed")
+
+		req := adminRequestWithRouteParam(http.MethodGet, "/api/v1/sites/"+siteID.String()+"/models", "", "siteID", siteID.String())
+		rec = adminPerform(handler.ListSiteModels, req)
+		assertAdminErrorCode(t, rec, http.StatusInternalServerError, "site_models_list_failed")
+	})
+}
+
+func TestRefreshSiteAPIKeyHandlesDeadlineExceededWith504(t *testing.T) {
+	t.Parallel()
+
+	siteID := uuid.New()
+	apiKeyID := uuid.New()
+	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4o"}]}`))
+	}))
+	t.Cleanup(upstreamServer.Close)
+
+	encrypted, masked, err := credential.NewService(adminTestMasterKey).Encrypt("sk-refresh-test")
+	if err != nil {
+		t.Fatalf("encrypt fixture secret: %v", err)
+	}
+
+	t.Run("deadline exceeded while loading api key after refresh returns 504", func(t *testing.T) {
+		t.Parallel()
+
+		var credentialCalls int
+		handler := Handler{sites: sitepkg.NewService(adminSiteStoreWithQueryCallback(t, func(tx *gorm.DB) {
+			switch dest := tx.Statement.Dest.(type) {
+			case *store.Site:
+				*dest = store.Site{
+					ID:       siteID,
+					Name:     "Slow Upstream",
+					Slug:     "slow-upstream",
+					SiteType: "openai",
+					BaseURL:  upstreamServer.URL,
+					Status:   "active",
+					Enabled:  true,
+				}
+				tx.RowsAffected = 1
+			case *store.SiteCredential:
+				credentialCalls++
+				if credentialCalls >= 2 {
+					tx.AddError(context.DeadlineExceeded)
+					return
+				}
+				*dest = store.SiteCredential{
+					ID:              apiKeyID,
+					SiteID:          siteID,
+					CredentialType:  "api_key",
+					EncryptedSecret: encrypted,
+					MaskedSecret:    masked,
+					Meta:            store.JSON(`{"enabled":true}`),
+				}
+				tx.RowsAffected = 1
+			case *store.SiteAPIKeyState:
+				tx.AddError(gorm.ErrRecordNotFound)
+			case *store.SiteAPIKeyModel:
+				tx.AddError(gorm.ErrRecordNotFound)
+			case *[]store.SiteAPIKeyModel:
+				*dest = []store.SiteAPIKeyModel{}
+			case *[]store.SiteAPIKeyState:
+				*dest = []store.SiteAPIKeyState{}
+			case *[]store.SiteCredential:
+				*dest = []store.SiteCredential{}
+			case *[]store.SiteModel:
+				*dest = []store.SiteModel{}
+			default:
+				tx.AddError(gorm.ErrRecordNotFound)
+			}
+		}), adminTestMasterKey)}
+
+		req := adminRequestWithRouteParams(
+			http.MethodPost,
+			"/api/v1/sites/"+siteID.String()+"/api-keys/"+apiKeyID.String()+"/refresh",
+			"",
+			map[string]string{"siteID": siteID.String(), "apiKeyID": apiKeyID.String()},
+		)
+		rec := adminPerform(handler.RefreshSiteAPIKey, req)
+
+		assertAdminErrorCode(t, rec, http.StatusGatewayTimeout, "request_timeout")
+	})
+
+	t.Run("deadline exceeded during RefreshSingleAPIKey returns 504", func(t *testing.T) {
+		t.Parallel()
+
+		handler := Handler{sites: sitepkg.NewService(adminSiteStoreWithQueryCallback(t, func(tx *gorm.DB) {
+			switch dest := tx.Statement.Dest.(type) {
+			case *store.Site:
+				*dest = store.Site{
+					ID:       siteID,
+					Name:     "Slow Upstream",
+					Slug:     "slow-upstream",
+					SiteType: "openai",
+					BaseURL:  upstreamServer.URL,
+					Status:   "active",
+					Enabled:  true,
+				}
+				tx.RowsAffected = 1
+			case *store.SiteCredential:
+				tx.AddError(context.DeadlineExceeded)
+			default:
+				tx.AddError(gorm.ErrRecordNotFound)
+			}
+		}), adminTestMasterKey)}
+
+		req := adminRequestWithRouteParams(
+			http.MethodPost,
+			"/api/v1/sites/"+siteID.String()+"/api-keys/"+apiKeyID.String()+"/refresh",
+			"",
+			map[string]string{"siteID": siteID.String(), "apiKeyID": apiKeyID.String()},
+		)
+		rec := adminPerform(handler.RefreshSiteAPIKey, req)
+
+		assertAdminErrorCode(t, rec, http.StatusGatewayTimeout, "request_timeout")
+	})
+
+	t.Run("client cancel returns 499", func(t *testing.T) {
+		t.Parallel()
+
+		handler := Handler{sites: sitepkg.NewService(adminSiteStoreWithQueryCallback(t, func(tx *gorm.DB) {
+			tx.AddError(context.Canceled)
+		}), adminTestMasterKey)}
+
+		req := adminRequestWithRouteParams(
+			http.MethodPost,
+			"/api/v1/sites/"+siteID.String()+"/api-keys/"+apiKeyID.String()+"/refresh",
+			"",
+			map[string]string{"siteID": siteID.String(), "apiKeyID": apiKeyID.String()},
+		)
+		ctx, cancel := context.WithCancel(req.Context())
+		cancel()
+		req = req.WithContext(ctx)
+		rec := adminPerform(handler.RefreshSiteAPIKey, req)
+
+		if rec.Code != statusClientClosedRequest {
+			t.Fatalf("status = %d, want %d", rec.Code, statusClientClosedRequest)
+		}
+	})
 }

@@ -1048,6 +1048,7 @@ func (h Handler) finishStreamSemanticFailure(
 	capture streamCaptureState,
 ) gatewayAttemptResult {
 	failure := capture.semanticFailure
+	responseBody := semanticFailureResponseBody(failure)
 	classificationBody := semanticFailureClassificationBody(failure)
 	result.statusCode = http.StatusBadGateway
 	if failure != nil && failure.Status >= 400 {
@@ -1059,7 +1060,7 @@ func (h Handler) finishStreamSemanticFailure(
 	if failure != nil {
 		result.upstreamErrorCode = failure.Code
 	}
-	result.body = restoreTokensInBufferedResponse(ctx, classificationBody, result.contentType)
+	result.body = restoreTokensInBufferedResponse(ctx, responseBody, result.contentType)
 	result.failureResponse = diagnosticFailureResponse(failure.Body)
 	result = classifyGatewayUpstreamErrorWithTimeZone(candidate, result, classificationBody, time.Now(), h.timeZone)
 	h.markOAuthConnectionUnavailableOnAuthFailure(ctx, candidate, result)

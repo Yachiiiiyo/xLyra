@@ -196,7 +196,9 @@ func (h Handler) noteSiteFailure(ctx context.Context, candidate routeengine.Cand
 	if !opened {
 		return
 	}
-	if _, err := h.router.ActivateCooldown(ctx, siteBreakerCooldownInput(candidate.Site.ID, opening)); err != nil {
+	writeCtx, cancel := detachedRecordingContext(ctx)
+	defer cancel()
+	if _, err := h.router.ActivateCooldown(writeCtx, siteBreakerCooldownInput(candidate.Site.ID, opening)); err != nil {
 		h.logger.WarnContext(ctx, "failed to activate site breaker", "scope", "gateway", "site_id", candidate.Site.ID, "error", err)
 		return
 	}

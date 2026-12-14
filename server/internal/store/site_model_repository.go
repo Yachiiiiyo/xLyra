@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type SiteModel struct {
@@ -48,23 +50,37 @@ func (r SiteModelRepository) Upsert(ctx context.Context, params UpsertSiteModelP
 	db := r.db.WithContext(ctx)
 	var model SiteModel
 	err := db.Where(&SiteModel{SiteID: params.SiteID, UpstreamName: params.UpstreamName}).First(&model).Error
-	if err != nil && err != gorm.ErrRecordNotFound {
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return SiteModel{}, fmt.Errorf("upsert site model: %w", err)
 	}
-	model.SiteID = params.SiteID
-	model.UpstreamName = params.UpstreamName
-	model.DisplayName = params.DisplayName
-	model.Capabilities = jsonDefault(params.Capabilities, "{}")
-	if model.Status != "disabled" {
-		model.Status = params.Status
-	}
-	if err == gorm.ErrRecordNotFound {
+	nextCapabilities := jsonDefault(params.Capabilities, "{}")
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		model.SiteID = params.SiteID
+		model.UpstreamName = params.UpstreamName
+		model.DisplayName = params.DisplayName
+		model.Capabilities = nextCapabilities
 		model.Status = params.Status
 		if err := db.Create(&model).Error; err != nil {
 			return SiteModel{}, fmt.Errorf("upsert site model: %w", err)
 		}
 		return model, nil
 	}
+	nextStatus := model.Status
+	if model.Status != "disabled" {
+		nextStatus = params.Status
+	}
+	if model.SiteID == params.SiteID &&
+		model.UpstreamName == params.UpstreamName &&
+		model.DisplayName == params.DisplayName &&
+		model.Status == nextStatus &&
+		jsonSemanticEqual(model.Capabilities, nextCapabilities) {
+		return model, nil
+	}
+	model.SiteID = params.SiteID
+	model.UpstreamName = params.UpstreamName
+	model.DisplayName = params.DisplayName
+	model.Capabilities = nextCapabilities
+	model.Status = nextStatus
 	if err := db.Save(&model).Error; err != nil {
 		return SiteModel{}, fmt.Errorf("upsert site model: %w", err)
 	}
@@ -82,7 +98,7 @@ func (r SiteModelRepository) MarkUnavailableExcept(ctx context.Context, siteID u
 	}
 	db := r.db.WithContext(ctx)
 	for _, model := range models {
-		if model.Status == "disabled" {
+		if model.Status == "disabled" || model.Status == "unavailable" {
 			continue
 		}
 		if SiteModelManual(model) {
@@ -166,7 +182,13 @@ func (r SiteModelRepository) UpdateCanonical(ctx context.Context, modelID uuid.U
 	if err != nil {
 		return SiteModel{}, err
 	}
-	model.CanonicalID = nullUUIDFromAny(canonicalID)
+	nextCanonicalID := nullUUIDFromAny(canonicalID)
+	if model.CanonicalID == nextCanonicalID &&
+		model.MatchSource == source &&
+		model.MatchConfidence == confidence {
+		return model, nil
+	}
+	model.CanonicalID = nextCanonicalID
 	model.MatchSource = source
 	model.MatchConfidence = confidence
 	model.MatchedAt = nullTimeFromAny(matchedAt)
@@ -183,6 +205,46 @@ func (r SiteModelRepository) ListByCanonical(ctx context.Context, canonicalID uu
 	}
 	sortSiteModels(models)
 	return models, nil
+}
+
+const siteModelBatchChunkSize = 500
+
+func (r SiteModelRepository) ListByCanonicalIDs(ctx context.Context, canonicalIDs []uuid.UUID) ([]SiteModel, error) {
+	unique := make([]uuid.UUID, 0, len(canonicalIDs))
+	seen := make(map[uuid.UUID]struct{}, len(canonicalIDs))
+	for _, id := range canonicalIDs {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return nil, nil
+	}
+	result := make([]SiteModel, 0)
+	for start := 0; start < len(unique); start += siteModelBatchChunkSize {
+		end := start + siteModelBatchChunkSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		values := make([]any, 0, end-start)
+		for _, id := range unique[start:end] {
+			values = append(values, id)
+		}
+		var chunk []SiteModel
+		if err := r.db.WithContext(ctx).Clauses(clause.Where{Exprs: []clause.Expression{
+			clause.IN{Column: clause.Column{Name: "canonical_model_id"}, Values: values},
+		}}).Find(&chunk).Error; err != nil {
+			return nil, fmt.Errorf("list site models by canonical models: %w", err)
+		}
+		result = append(result, chunk...)
+	}
+	sortSiteModels(result)
+	return result, nil
 }
 
 func sortSiteModels(models []SiteModel) {

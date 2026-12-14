@@ -856,34 +856,49 @@ func (r RequestUsageSummaryRepository) incrementSummaryRow(ctx context.Context, 
 	} else if err != gorm.ErrRecordNotFound {
 		return err
 	}
-	if err := r.db.WithContext(ctx).Create(&row).Error; err == nil {
+	result := r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "summary_key"}},
+			DoNothing: true,
+		}).
+		Create(&row)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
 		return nil
 	}
 	return r.incrementExistingSummary(ctx, row)
 }
 
 func (r RequestUsageSummaryRepository) incrementHourlySummaryRow(ctx context.Context, row RequestUsageHourlySummary) error {
+	if err := r.incrementExistingHourlySummary(ctx, row); err == nil {
+		return nil
+	} else if err != gorm.ErrRecordNotFound {
+		return err
+	}
+	result := r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "summary_key"}},
+			DoNothing: true,
+		}).
+		Create(&row)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	return r.incrementExistingHourlySummary(ctx, row)
+}
+
+func (r RequestUsageSummaryRepository) incrementExistingHourlySummary(ctx context.Context, row RequestUsageHourlySummary) error {
 	var existing RequestUsageHourlySummary
 	err := r.db.WithContext(ctx).
 		Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
 		Where(&RequestUsageHourlySummary{SummaryKey: row.SummaryKey}).
 		First(&existing).Error
-	if err == nil {
-		daily := RequestUsageDailySummary(existing)
-		addSummaryValues(&daily, RequestUsageDailySummary(row))
-		updated := RequestUsageHourlySummary(daily)
-		return r.db.WithContext(ctx).Save(&updated).Error
-	}
-	if err != gorm.ErrRecordNotFound {
-		return err
-	}
-	if err := r.db.WithContext(ctx).Create(&row).Error; err == nil {
-		return nil
-	}
-	if err := r.db.WithContext(ctx).
-		Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
-		Where(&RequestUsageHourlySummary{SummaryKey: row.SummaryKey}).
-		First(&existing).Error; err != nil {
+	if err != nil {
 		return err
 	}
 	daily := RequestUsageDailySummary(existing)

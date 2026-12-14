@@ -99,23 +99,25 @@ func (h Handler) cooldownAfterFailure(ctx context.Context, candidate routeengine
 	if result.success {
 		return
 	}
-	h.noteSiteFailure(ctx, candidate, result)
+	writeCtx, cancel := detachedRecordingContext(ctx)
+	defer cancel()
+	h.noteSiteFailure(writeCtx, candidate, result)
 	input, ok := cooldownInputForFailure(candidate, result)
 	if !ok {
 		return
 	}
-	if upstreamNoResponseFailure(result) && !h.upstreamNoResponseCooldownThresholdReached(ctx, candidate) {
+	if upstreamNoResponseFailure(result) && !h.upstreamNoResponseCooldownThresholdReached(writeCtx, candidate) {
 		return
 	}
-	if upstreamStreamFailure(result) && !h.streamFailureCooldownThresholdReached(ctx, candidate) {
+	if upstreamStreamFailure(result) && !h.streamFailureCooldownThresholdReached(writeCtx, candidate) {
 		return
 	}
-	input.Duration = h.escalatedCooldownDuration(ctx, candidate, input, result)
-	if _, err := h.router.ActivateCooldown(ctx, input); err != nil {
+	input.Duration = h.escalatedCooldownDuration(writeCtx, candidate, input, result)
+	if _, err := h.router.ActivateCooldown(writeCtx, input); err != nil {
 		h.logger.WarnContext(ctx, "failed to activate gateway cooldown", "scope", "gateway", "endpoint", result.downstreamPath, "error", err, "site_id", candidate.Site.ID, "site_model_id", candidate.Model.SiteModelID, "error_code", result.errorType)
 		return
 	}
-	h.persistOpenCodeGoUsageLimit(ctx, candidate, result)
+	h.persistOpenCodeGoUsageLimit(writeCtx, candidate, result)
 	h.InvalidateModelsCache()
 }
 
@@ -180,9 +182,11 @@ func (h Handler) clearCooldownAfterRecovery(ctx context.Context, candidate route
 	if !candidate.Cooling {
 		return
 	}
+	writeCtx, cancel := detachedRecordingContext(ctx)
+	defer cancel()
 	if candidate.CoolingReason == store.CooldownReasonUpstreamSiteBreaker {
 		// A request that went through a demoted site proves the site answers again.
-		if err := h.router.ClearCooldown(ctx, candidate.Site.ID, nil, nil, "gateway"); err != nil {
+		if err := h.router.ClearCooldown(writeCtx, candidate.Site.ID, nil, nil, "gateway"); err != nil {
 			h.logger.WarnContext(ctx, "failed to clear site breaker after recovery", "scope", "gateway", "site_id", candidate.Site.ID, "error", err)
 			return
 		}
@@ -190,7 +194,7 @@ func (h Handler) clearCooldownAfterRecovery(ctx context.Context, candidate route
 		return
 	}
 	siteModelID := candidate.Model.SiteModelID
-	if err := h.router.ClearCooldown(ctx, candidate.Site.ID, &siteModelID, nil, "gateway"); err != nil {
+	if err := h.router.ClearCooldown(writeCtx, candidate.Site.ID, &siteModelID, nil, "gateway"); err != nil {
 		h.logger.WarnContext(ctx, "failed to clear gateway cooldown after recovery", "scope", "gateway", "site_id", candidate.Site.ID, "site_model_id", siteModelID, "error", err)
 		return
 	}
@@ -288,7 +292,7 @@ func cooldownInputForFailure(candidate routeengine.Candidate, result gatewayAtte
 		base.SiteModelID = &siteModelID
 		base.Scope = "model"
 		base.Reason = upstreamTransientErrorType
-		base.Duration = transientCooldownBaseDuration
+		base.Duration = transientModelCooldownDuration(result.retryAfterSeconds)
 		return base, true
 	case result.errorType == "upstream_credential_unavailable":
 		base.SiteModelID = &siteModelID
@@ -351,7 +355,7 @@ func cooldownInputForFailure(candidate routeengine.Candidate, result gatewayAtte
 		base.SiteModelID = &siteModelID
 		base.Scope = "model"
 		base.Reason = stringValue(&result.errorType, "upstream_failed")
-		base.Duration = transientCooldownBaseDuration
+		base.Duration = transientModelCooldownDuration(result.retryAfterSeconds)
 		return base, true
 	case result.errorType == "upstream_credential_decrypt_failed" && credentialID != uuid.Nil:
 		base.SiteCredentialID = &credentialID
@@ -384,6 +388,20 @@ func rateLimitedCooldownDuration(retryAfterSeconds int64) time.Duration {
 	}
 	if duration > 2*time.Minute {
 		return 2 * time.Minute
+	}
+	return duration
+}
+
+func transientModelCooldownDuration(retryAfterSeconds int64) time.Duration {
+	if retryAfterSeconds <= 0 {
+		return transientCooldownBaseDuration
+	}
+	duration := time.Duration(retryAfterSeconds) * time.Second
+	if duration < 5*time.Second {
+		return 5 * time.Second
+	}
+	if duration > transientCooldownMaxDuration {
+		return transientCooldownMaxDuration
 	}
 	return duration
 }

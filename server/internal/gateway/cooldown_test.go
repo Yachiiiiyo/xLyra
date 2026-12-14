@@ -372,3 +372,169 @@ func TestClientAbandonStreakNeedsThreeConsecutiveHangUps(t *testing.T) {
 		t.Fatal("quick cancels and cancels after output started are user actions, not latency")
 	}
 }
+
+func TestTransientModelCooldownDurationClampsRetryAfter(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		retryAfter int64
+		want       time.Duration
+	}{
+		{retryAfter: 0, want: transientCooldownBaseDuration},
+		{retryAfter: -5, want: transientCooldownBaseDuration},
+		{retryAfter: 2, want: 5 * time.Second},
+		{retryAfter: 90, want: 90 * time.Second},
+		{retryAfter: 341, want: transientCooldownMaxDuration},
+	} {
+		if got := transientModelCooldownDuration(tc.retryAfter); got != tc.want {
+			t.Fatalf("transientModelCooldownDuration(%d) = %s, want %s", tc.retryAfter, got, tc.want)
+		}
+	}
+
+	candidate := resolverCooldownCandidate("openai")
+	input, ok := cooldownInputForFailure(candidate, gatewayAttemptResult{
+		statusCode:        http.StatusBadGateway,
+		errorType:         "upstream_response_failed",
+		retryAfterSeconds: 90,
+	})
+	if !ok || input.Scope != "model" || input.Duration != 90*time.Second {
+		t.Fatalf("model cooldown input = %#v ok=%v, want 90s model cooldown", input, ok)
+	}
+	if escalatableModelCooldown(input, gatewayAttemptResult{retryAfterSeconds: 90}) {
+		t.Fatal("retry-after model cooldown must not escalate")
+	}
+}
+
+func TestCooldownAfterFailurePersistsCooldownAndSiteBreakerWithCanceledContext(t *testing.T) {
+	t.Parallel()
+
+	var created []store.RouteCooldown
+	var streakQueries int
+	var escalationQueries int
+	db := softMappingGorm(t)
+	if err := db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
+		if tx.Statement.Context != nil && tx.Statement.Context.Err() != nil {
+			_ = tx.AddError(tx.Statement.Context.Err())
+			return
+		}
+		switch dest := tx.Statement.Dest.(type) {
+		case *[]store.RequestLog:
+			streakQueries++
+			*dest = []store.RequestLog{
+				streamFailureRequestLog(),
+				streamFailureRequestLog(),
+				streamFailureRequestLog(),
+			}
+			tx.Statement.RowsAffected = int64(len(*dest))
+		case *int64:
+			escalationQueries++
+			*dest = 0
+			tx.Statement.RowsAffected = 1
+		}
+	}); err != nil {
+		t.Fatalf("replace query callback: %v", err)
+	}
+	if err := db.Callback().Create().Replace("gorm:create", func(tx *gorm.DB) {
+		if tx.Statement.Context != nil && tx.Statement.Context.Err() != nil {
+			_ = tx.AddError(tx.Statement.Context.Err())
+			return
+		}
+		if item, ok := tx.Statement.Dest.(*store.RouteCooldown); ok {
+			created = append(created, *item)
+		}
+		tx.Statement.RowsAffected = 1
+	}); err != nil {
+		t.Fatalf("replace create callback: %v", err)
+	}
+	if err := db.Callback().Update().Replace("gorm:update", func(tx *gorm.DB) {
+		if tx.Statement.Context != nil && tx.Statement.Context.Err() != nil {
+			_ = tx.AddError(tx.Statement.Context.Err())
+			return
+		}
+		tx.Statement.RowsAffected = 1
+	}); err != nil {
+		t.Fatalf("replace update callback: %v", err)
+	}
+
+	st := gatewayStoreWithGorm(t, db)
+	handler := Handler{
+		db:          st,
+		router:      routeengine.NewService(st),
+		logger:      gatewayDiscardLogger(),
+		breaker:     newSiteBreakers(),
+		modelsCache: newModelsCache(),
+	}
+	candidate := resolverCooldownCandidate("openai")
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	result := gatewayAttemptResult{
+		statusCode:      499,
+		errorType:       "upstream_stream_error",
+		responseStarted: true,
+		downstreamPath:  gatewayEndpointResponses,
+	}
+	for i := 0; i < siteBreakerMinSamples; i++ {
+		handler.cooldownAfterFailure(canceledCtx, candidate, result)
+	}
+
+	if streakQueries != siteBreakerMinSamples {
+		t.Fatalf("streakQueries = %d, want %d", streakQueries, siteBreakerMinSamples)
+	}
+	if escalationQueries != siteBreakerMinSamples {
+		t.Fatalf("escalationQueries = %d, want %d", escalationQueries, siteBreakerMinSamples)
+	}
+	modelCooldowns := 0
+	siteBreakerCooldowns := 0
+	for _, item := range created {
+		if item.Scope == "model" && item.Reason == store.CooldownReasonUpstreamStreamUnstable {
+			modelCooldowns++
+		}
+		if item.Scope == "site" && item.Reason == store.CooldownReasonUpstreamSiteBreaker {
+			siteBreakerCooldowns++
+		}
+	}
+	if modelCooldowns != siteBreakerMinSamples {
+		t.Fatalf("modelCooldowns = %d, want %d", modelCooldowns, siteBreakerMinSamples)
+	}
+	if siteBreakerCooldowns != 1 {
+		t.Fatalf("siteBreakerCooldowns = %d, want 1", siteBreakerCooldowns)
+	}
+}
+
+func TestClearCooldownAfterRecoveryClearsWithCanceledContext(t *testing.T) {
+	t.Parallel()
+
+	updates := 0
+	db := gatewayOfflineGorm(t)
+	if err := db.Callback().Update().Replace("gorm:update", func(tx *gorm.DB) {
+		if tx.Statement.Context != nil && tx.Statement.Context.Err() != nil {
+			_ = tx.AddError(tx.Statement.Context.Err())
+			return
+		}
+		updates++
+		tx.Statement.RowsAffected = 1
+	}); err != nil {
+		t.Fatalf("replace update callback: %v", err)
+	}
+	handler := Handler{
+		router:      routeengine.NewService(gatewayStoreWithGorm(t, db)),
+		logger:      gatewayDiscardLogger(),
+		modelsCache: newModelsCache(),
+	}
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	modelCandidate := resolverCooldownCandidate("openai")
+	modelCandidate.Cooling = true
+	handler.clearCooldownAfterRecovery(canceledCtx, modelCandidate)
+
+	breakerCandidate := resolverCooldownCandidate("openai")
+	breakerCandidate.Cooling = true
+	breakerCandidate.CoolingReason = store.CooldownReasonUpstreamSiteBreaker
+	handler.clearCooldownAfterRecovery(canceledCtx, breakerCandidate)
+
+	if updates != 2 {
+		t.Fatalf("updates = %d, want 2 cleared cooldowns under canceled context", updates)
+	}
+}

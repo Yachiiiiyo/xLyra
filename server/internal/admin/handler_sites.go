@@ -23,6 +23,19 @@ import (
 	"xlyra/server/internal/upstream"
 )
 
+func (h Handler) handleSiteRequestContextError(w http.ResponseWriter, r *http.Request, err error) bool {
+	ctxErr := r.Context().Err()
+	if errors.Is(ctxErr, context.Canceled) || errors.Is(err, context.Canceled) {
+		w.WriteHeader(statusClientClosedRequest)
+		return true
+	}
+	if errors.Is(ctxErr, context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		h.writeError(w, r, http.StatusGatewayTimeout, "request_timeout", "request timed out")
+		return true
+	}
+	return false
+}
+
 func (h Handler) ListSites(w http.ResponseWriter, r *http.Request) {
 	if h.sites == nil {
 		h.writeError(w, r, http.StatusServiceUnavailable, "site_service_unavailable", "site service is not available")
@@ -46,6 +59,9 @@ func (h Handler) ListSites(w http.ResponseWriter, r *http.Request) {
 		sites, err = h.sites.List(r.Context())
 	}
 	if err != nil {
+		if h.handleSiteRequestContextError(w, r, err) {
+			return
+		}
 		h.writeError(w, r, http.StatusInternalServerError, "site_list_failed", "failed to list sites")
 		return
 	}
@@ -90,6 +106,10 @@ func (h Handler) ListSites(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		items = append(items, payload)
+	}
+
+	if h.handleSiteRequestContextError(w, r, nil) {
+		return
 	}
 
 	h.writeItems(w, http.StatusOK, items, map[string]any{"count": len(items)})
@@ -522,6 +542,9 @@ func (h Handler) RefreshAllSites(w http.ResponseWriter, r *http.Request) {
 
 	results, err := h.sites.RefreshAllStates(r.Context())
 	if err != nil {
+		if h.handleSiteRequestContextError(w, r, err) {
+			return
+		}
 		h.writeError(w, r, http.StatusInternalServerError, "sites_refresh_failed", "failed to refresh sites")
 		return
 	}
@@ -594,6 +617,9 @@ func (h Handler) ListSiteModels(w http.ResponseWriter, r *http.Request) {
 
 	models, err := h.sites.ListModels(r.Context(), siteID)
 	if err != nil {
+		if h.handleSiteRequestContextError(w, r, err) {
+			return
+		}
 		h.writeError(w, r, http.StatusInternalServerError, "site_models_list_failed", "failed to list site models")
 		return
 	}
@@ -609,6 +635,9 @@ func (h Handler) ListAllSiteModels(w http.ResponseWriter, r *http.Request) {
 
 	modelsBySite, err := h.sites.ListAllModelsBySite(r.Context())
 	if err != nil {
+		if h.handleSiteRequestContextError(w, r, err) {
+			return
+		}
 		h.writeError(w, r, http.StatusInternalServerError, "site_models_list_failed", "failed to list site models")
 		return
 	}
@@ -617,6 +646,9 @@ func (h Handler) ListAllSiteModels(w http.ResponseWriter, r *http.Request) {
 	if enabledOnly {
 		sites, err := h.sites.List(r.Context())
 		if err != nil {
+			if h.handleSiteRequestContextError(w, r, err) {
+				return
+			}
 			h.writeError(w, r, http.StatusInternalServerError, "site_list_failed", "failed to list sites")
 			return
 		}
@@ -649,6 +681,10 @@ func (h Handler) ListAllSiteModels(w http.ResponseWriter, r *http.Request) {
 			"models":  siteModelPayloads(models),
 		})
 	}
+	if h.handleSiteRequestContextError(w, r, nil) {
+		return
+	}
+
 	h.writeItems(w, http.StatusOK, items, map[string]any{"count": len(items)})
 }
 
@@ -883,6 +919,10 @@ func (h Handler) ListSiteAPIKeys(w http.ResponseWriter, r *http.Request) {
 		items = append(items, h.siteAPIKeyPayloadFromState(item, apiKey, statesByCredentialID[apiKey.Credential.ID], models, siteAPIKeyDefaultName(index)))
 	}
 
+	if h.handleSiteRequestContextError(w, r, nil) {
+		return
+	}
+
 	h.writeItems(w, http.StatusOK, items, map[string]any{"count": len(items)})
 }
 
@@ -1067,6 +1107,9 @@ func (h Handler) ListAllSitePricings(w http.ResponseWriter, r *http.Request) {
 
 	sites, err := h.sites.List(r.Context())
 	if err != nil {
+		if h.handleSiteRequestContextError(w, r, err) {
+			return
+		}
 		h.writeError(w, r, http.StatusInternalServerError, "site_list_failed", "failed to list sites")
 		return
 	}
@@ -1170,23 +1213,33 @@ func (h Handler) RefreshSiteAPIKey(w http.ResponseWriter, r *http.Request) {
 
 	item, err := h.sites.Get(r.Context(), siteID)
 	if err != nil {
+		if h.handleSiteRequestContextError(w, r, err) {
+			return
+		}
 		h.writeError(w, r, http.StatusNotFound, "site_not_found", "site was not found")
 		return
 	}
 
 	result, err := h.sites.RefreshSingleAPIKey(r.Context(), siteID, apiKeyID)
 	if err != nil {
+		if h.handleSiteRequestContextError(w, r, err) {
+			return
+		}
 		h.writeError(w, r, http.StatusBadRequest, "site_api_key_refresh_failed", err.Error())
 		return
 	}
 
+	h.invalidateGatewayModelsCache()
+
 	apiKey, err := h.sites.APIKeyByCredentialID(r.Context(), siteID, apiKeyID)
 	if err != nil {
+		if h.handleSiteRequestContextError(w, r, err) {
+			return
+		}
 		h.writeError(w, r, http.StatusInternalServerError, "site_api_key_not_found", err.Error())
 		return
 	}
 
-	h.invalidateGatewayModelsCache()
 	h.writeResource(w, http.StatusOK, "api_key", h.siteAPIKeyPayloadFromState(item, apiKey, result.State, result.Models, h.siteAPIKeyDefaultName(r.Context(), siteID, apiKeyID)))
 }
 

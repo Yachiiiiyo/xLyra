@@ -102,6 +102,22 @@ func (s *SyncService) SyncAll(ctx context.Context) error {
 	total, synced := 0, 0
 	err = s.db.WithinTx(ctx, func(tx store.Tx) error {
 		repo := store.NewCanonicalModelRepository(tx)
+		existingModels, err := repo.ListAll(ctx)
+		if err != nil {
+			return err
+		}
+		existingByKey := make(map[string]store.CanonicalModel, len(existingModels))
+		for _, model := range existingModels {
+			existingByKey[strings.ToLower(model.ModelKey)] = model
+		}
+		existingAliases, err := repo.ListAllAliases(ctx)
+		if err != nil {
+			return err
+		}
+		aliasesByNormKey := make(map[string]store.CanonicalModelAlias, len(existingAliases))
+		for _, alias := range existingAliases {
+			aliasesByNormKey[alias.NormalizedAlias] = alias
+		}
 		keys := map[string]struct{}{}
 		for brand, b := range c.Brands {
 			for id, m := range b.Models {
@@ -117,19 +133,15 @@ func (s *SyncService) SyncAll(ctx context.Context) error {
 					return fmt.Errorf("duplicate catalog model key %q", key)
 				}
 				keys[key] = struct{}{}
-				if err := s.syncCatalogModel(ctx, repo, brand, id, m); err != nil {
+				if err := s.syncCatalogModelWithIndex(ctx, repo, existingByKey, aliasesByNormKey, brand, id, m); err != nil {
 					return fmt.Errorf("sync %s/%s: %w", brand, id, err)
 				}
 				synced++
 			}
 		}
-		models, err := repo.ListAll(ctx)
-		if err != nil {
-			return err
-		}
-		for _, model := range models {
-			if model.PricingSource == store.CanonicalPricingSourceCatalog {
-				if _, ok := keys[model.ModelKey]; !ok {
+		for _, model := range existingModels {
+			if model.PricingSource == store.CanonicalPricingSourceCatalog && model.Status != "archived" {
+				if _, ok := keys[strings.ToLower(model.ModelKey)]; !ok {
 					if _, err := repo.Archive(ctx, model.ID); err != nil {
 						return err
 					}
@@ -173,6 +185,10 @@ func (s *SyncService) fetchGithubCatalog(ctx context.Context) (catalogPayload, e
 	return c, nil
 }
 func (s *SyncService) syncCatalogModel(ctx context.Context, repo store.CanonicalModelRepository, brand, id string, m catalogModel) error {
+	return s.syncCatalogModelWithIndex(ctx, repo, nil, nil, brand, id, m)
+}
+
+func (s *SyncService) syncCatalogModelWithIndex(ctx context.Context, repo store.CanonicalModelRepository, existingByKey map[string]store.CanonicalModel, aliasesByNormKey map[string]store.CanonicalModelAlias, brand, id string, m catalogModel) error {
 	key := CanonicalModelKeyFromUpstream(strings.TrimSpace(m.ModelKey))
 	if key == "" {
 		key = CanonicalModelKeyFromUpstream(strings.TrimSpace(brand + "/" + id))
@@ -203,16 +219,63 @@ func (s *SyncService) syncCatalogModel(ctx context.Context, repo store.Canonical
 	}
 	modalities, _ := json.Marshal(m.Modalities)
 	endpoints, _ := json.Marshal(m.SupportedEndpointTypes)
-	model, err := repo.SyncUpsert(ctx, store.UpsertCanonicalModelParams{ModelKey: key, DisplayName: m.DisplayName, Provider: defaultString(m.Provider, brand), Category: defaultString(m.Category, InferCategory(key)), Capabilities: encoded, Status: defaultString(m.Status, "active"), SupportedEndpointTypes: store.JSON(endpoints), Modalities: store.JSON(modalities), InputPrice: nullFloat(m.InputPrice), OutputPrice: nullFloat(m.OutputPrice), CacheReadRatio: nullFloat(m.CacheReadRatio), CacheWriteRatio: nullFloat(m.CacheWriteRatio), CacheWrite1hRatio: nullFloat(m.CacheWrite1hRatio), ContextWindow: nullInt(m.ContextWindow), MaxOutputTokens: nullInt(m.MaxOutputTokens), PricingVariants: mustJSON(pricingVariants), PricingSource: store.CanonicalPricingSourceCatalog, LastPricingSyncedAt: sql.NullTime{Time: time.Now(), Valid: true}})
+	params := store.UpsertCanonicalModelParams{
+		ModelKey:               key,
+		DisplayName:            m.DisplayName,
+		Provider:               defaultString(m.Provider, brand),
+		Category:               defaultString(m.Category, InferCategory(key)),
+		Capabilities:           encoded,
+		Status:                 defaultString(m.Status, "active"),
+		SupportedEndpointTypes: store.JSON(endpoints),
+		Modalities:             store.JSON(modalities),
+		InputPrice:             nullFloat(m.InputPrice),
+		OutputPrice:            nullFloat(m.OutputPrice),
+		CacheReadRatio:         nullFloat(m.CacheReadRatio),
+		CacheWriteRatio:        nullFloat(m.CacheWriteRatio),
+		CacheWrite1hRatio:      nullFloat(m.CacheWrite1hRatio),
+		ContextWindow:          nullInt(m.ContextWindow),
+		MaxOutputTokens:        nullInt(m.MaxOutputTokens),
+		PricingVariants:        mustJSON(pricingVariants),
+		PricingSource:          store.CanonicalPricingSourceCatalog,
+		LastPricingSyncedAt:    sql.NullTime{Time: time.Now(), Valid: true},
+	}
+	var model store.CanonicalModel
+	if existingByKey != nil {
+		if existing, ok := existingByKey[strings.ToLower(key)]; ok {
+			model, err = repo.SyncUpsertExisting(ctx, existing, params)
+		} else {
+			model, err = repo.Create(ctx, params)
+		}
+		if err == nil {
+			existingByKey[strings.ToLower(model.ModelKey)] = model
+		}
+	} else {
+		model, err = repo.SyncUpsert(ctx, params)
+	}
 	if err != nil {
 		return err
 	}
 	for _, a := range m.Aliases {
 		alias := strings.TrimSpace(a)
 		normalized := NormalizeModelKey(alias)
-		if alias != "" && normalized != "" {
-			_, _ = repo.CreateAlias(ctx, store.CreateCanonicalModelAliasParams{CanonicalModelID: model.ID, Alias: alias, NormalizedAlias: normalized, Source: "catalog"})
+		if alias == "" || normalized == "" {
+			continue
 		}
+		if aliasesByNormKey != nil {
+			if existingAlias, ok := aliasesByNormKey[normalized]; ok {
+				if strings.EqualFold(strings.TrimSpace(existingAlias.Source), "manual") {
+					continue
+				}
+				if existingAlias.CanonicalModelID == model.ID && existingAlias.Alias == alias && existingAlias.Source == "catalog" {
+					continue
+				}
+			}
+			if created, aliasErr := repo.CreateAlias(ctx, store.CreateCanonicalModelAliasParams{CanonicalModelID: model.ID, Alias: alias, NormalizedAlias: normalized, Source: "catalog"}); aliasErr == nil {
+				aliasesByNormKey[normalized] = created
+			}
+			continue
+		}
+		_, _ = repo.CreateAlias(ctx, store.CreateCanonicalModelAliasParams{CanonicalModelID: model.ID, Alias: alias, NormalizedAlias: normalized, Source: "catalog"})
 	}
 	return nil
 }

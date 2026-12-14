@@ -443,6 +443,111 @@ func TestRouteAwareTimeoutExtendsAgentSessionCommands(t *testing.T) {
 	}
 }
 
+func TestRouteAwareTimeoutExtendsSiteRefreshRoutes(t *testing.T) {
+	t.Parallel()
+
+	siteID := "11111111-1111-1111-1111-111111111111"
+	keyID := "22222222-2222-2222-2222-222222222222"
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{method: http.MethodPost, path: "/api/v1/sites/refresh"},
+		{method: http.MethodPost, path: "/api/v1/sites/" + siteID + "/refresh"},
+		{method: http.MethodPost, path: "/api/v1/sites/" + siteID + "/api-keys/" + keyID + "/refresh"},
+		{method: http.MethodPost, path: "/api/v1/sites/" + siteID + "/accounts/refresh"},
+		{method: http.MethodPost, path: "/api/v1/sites/" + siteID + "/accounts/" + keyID + "/refresh"},
+		{method: http.MethodPost, path: "/api/v1/sites/" + siteID + "/sync-models"},
+	} {
+		tc := tc
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			t.Parallel()
+
+			var remaining time.Duration
+			handler := routeAwareTimeout(30 * time.Second)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				deadline, ok := r.Context().Deadline()
+				if !ok {
+					t.Fatal("expected request context deadline")
+				}
+				remaining = time.Until(deadline)
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			rec := httptest.NewRecorder()
+
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("expected status %d, got %d", http.StatusNoContent, rec.Code)
+			}
+			if remaining < 90*time.Second || remaining > siteRefreshRequestTimeout {
+				t.Fatalf("site refresh timeout = %s, want close to %s", remaining, siteRefreshRequestTimeout)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{method: http.MethodGet, path: "/api/v1/sites/refresh"},
+		{method: http.MethodPost, path: "/api/v1/sites"},
+		{method: http.MethodPost, path: "/api/v1/sites/" + siteID + "/validate"},
+	} {
+		tc := tc
+		t.Run("default "+tc.method+" "+tc.path, func(t *testing.T) {
+			t.Parallel()
+
+			var remaining time.Duration
+			handler := routeAwareTimeout(30 * time.Second)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				deadline, ok := r.Context().Deadline()
+				if !ok {
+					t.Fatal("expected request context deadline")
+				}
+				remaining = time.Until(deadline)
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			rec := httptest.NewRecorder()
+
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("expected status %d, got %d", http.StatusNoContent, rec.Code)
+			}
+			if remaining < 20*time.Second || remaining > 30*time.Second {
+				t.Fatalf("non-refresh route timeout = %s, want close to 30s", remaining)
+			}
+		})
+	}
+
+	t.Run("preserves larger configured base timeout", func(t *testing.T) {
+		t.Parallel()
+
+		baseTimeout := 5 * time.Minute
+		var remaining time.Duration
+		handler := routeAwareTimeout(baseTimeout)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			deadline, ok := r.Context().Deadline()
+			if !ok {
+				t.Fatal("expected request context deadline")
+			}
+			remaining = time.Until(deadline)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/sites/"+siteID+"/refresh", nil)
+		rec := httptest.NewRecorder()
+
+		handler.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("expected status %d, got %d", http.StatusNoContent, rec.Code)
+		}
+		if remaining < 4*time.Minute || remaining > baseTimeout {
+			t.Fatalf("site refresh timeout with 5m base = %s, want close to %s", remaining, baseTimeout)
+		}
+	})
+}
+
 func TestResponsesRouteRejectsBodyAboveConfiguredLimit(t *testing.T) {
 	t.Parallel()
 

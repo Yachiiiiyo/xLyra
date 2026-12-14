@@ -304,15 +304,22 @@ func classifyGatewayUpstreamErrorWithTimeZone(candidate routeengine.Candidate, r
 			// status. A transient verdict on a 4xx (408/425, an upstream timeout
 			// wrapped in a 400, or an error_classifier plugin) would otherwise be
 			// retried on the same model without any backoff.
+			retryAfterSeconds := failure.RetryAfterSeconds
+			if retryAfterSeconds <= 0 {
+				retryAfterSeconds = result.retryAfterSeconds
+			}
 			classified = codexUpstreamError{
-				StatusCode:       result.statusCode,
-				ErrorType:        upstreamTransientErrorType,
-				ErrorMessage:     nonEmptyString(failure.Message, result.errorMessage),
-				CooldownReason:   upstreamTransientErrorType,
-				CooldownScope:    "model",
-				CooldownDuration: transientCooldownBaseDuration,
+				StatusCode:        result.statusCode,
+				ErrorType:         upstreamTransientErrorType,
+				ErrorMessage:      nonEmptyString(failure.Message, result.errorMessage),
+				CooldownReason:    upstreamTransientErrorType,
+				CooldownScope:     "model",
+				CooldownDuration:  transientModelCooldownDuration(retryAfterSeconds),
+				RetryAfterSeconds: retryAfterSeconds,
 			}
 			ok = true
+		} else if failure.RetryAfterSeconds > 0 && result.retryAfterSeconds <= 0 {
+			result.retryAfterSeconds = failure.RetryAfterSeconds
 		}
 	}
 	if !ok {

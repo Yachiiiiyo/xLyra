@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"xlyra/server/internal/config"
 )
@@ -827,5 +828,225 @@ func TestNormalizeSummaryTimeZoneLoadsNamedLocation(t *testing.T) {
 	}
 	if got := time.Date(2026, 6, 22, 1, 30, 0, 0, time.UTC).In(timeZone.Location).Format("-07:00"); got != "+08:00" {
 		t.Fatalf("Asia/Shanghai offset = %s, want +08:00", got)
+	}
+}
+
+func assertSummaryKeyOnConflictDoNothing(t *testing.T, tx *gorm.DB) {
+	t.Helper()
+
+	onConflictClause, ok := tx.Statement.Clauses[clause.OnConflict{}.Name()]
+	if !ok {
+		t.Fatalf("expected on-conflict clause on summary create")
+	}
+	onConflict, ok := onConflictClause.Expression.(clause.OnConflict)
+	if !ok {
+		t.Fatalf("on-conflict expression = %T, want clause.OnConflict", onConflictClause.Expression)
+	}
+	if !onConflict.DoNothing {
+		t.Fatalf("expected DoNothing=true on summary create, got %#v", onConflict)
+	}
+	if len(onConflict.Columns) != 1 || onConflict.Columns[0].Name != "summary_key" {
+		t.Fatalf("on-conflict columns = %#v, want [summary_key]", onConflict.Columns)
+	}
+}
+
+func assertSummaryLockForUpdate(t *testing.T, tx *gorm.DB) {
+	t.Helper()
+
+	lockClause, ok := tx.Statement.Clauses[clause.Locking{}.Name()]
+	if !ok {
+		t.Fatalf("expected row locking clause on summary lookup")
+	}
+	locking, ok := lockClause.Expression.(clause.Locking)
+	if !ok || locking.Strength != clause.LockingStrengthUpdate {
+		t.Fatalf("locking expression = %#v, want update lock", lockClause.Expression)
+	}
+}
+
+func TestRequestUsageSummaryIncrementRowConflictDoNothingFallsBackToUpdate(t *testing.T) {
+	t.Parallel()
+
+	db := storeRepositoryOfflineGorm(t)
+	queryCalls := 0
+	createCalls := 0
+	var saved []RequestUsageDailySummary
+
+	storeReplaceQueryCallback(t, db, func(tx *gorm.DB) {
+		queryCalls++
+		assertSummaryLockForUpdate(t, tx)
+		dest, ok := tx.Statement.Dest.(*RequestUsageDailySummary)
+		if !ok {
+			tx.AddError(errors.New("unexpected daily summary query destination"))
+			return
+		}
+		if queryCalls == 1 {
+			tx.AddError(gorm.ErrRecordNotFound)
+			return
+		}
+		*dest = RequestUsageDailySummary{
+			SummaryKey:    "daily-conflict-key",
+			RequestCount:  3,
+			SuccessCount:  3,
+			TotalTokens:   30,
+			EstimatedCost: 0.5,
+		}
+		tx.Statement.RowsAffected = 1
+	})
+	storeReplaceCreateCallback(t, db, func(tx *gorm.DB) {
+		createCalls++
+		assertSummaryKeyOnConflictDoNothing(t, tx)
+		tx.Statement.RowsAffected = 0
+	})
+	storeReplaceUpdateCallback(t, db, func(tx *gorm.DB) {
+		dest, ok := tx.Statement.Dest.(*RequestUsageDailySummary)
+		if !ok {
+			tx.AddError(errors.New("unexpected daily summary update destination"))
+			return
+		}
+		saved = append(saved, *dest)
+		tx.Statement.RowsAffected = 1
+	})
+
+	err := NewRequestUsageSummaryRepository(db).incrementSummaryRow(t.Context(), RequestUsageDailySummary{
+		SummaryKey:    "daily-conflict-key",
+		RequestCount:  1,
+		SuccessCount:  1,
+		TotalTokens:   15,
+		EstimatedCost: 0.25,
+	})
+	if err != nil {
+		t.Fatalf("incrementSummaryRow returned error: %v", err)
+	}
+	if queryCalls != 2 || createCalls != 1 || len(saved) != 1 {
+		t.Fatalf("calls = (query=%d, create=%d, save=%d), want (2, 1, 1)", queryCalls, createCalls, len(saved))
+	}
+	if saved[0].RequestCount != 4 || saved[0].SuccessCount != 4 || saved[0].TotalTokens != 45 || saved[0].EstimatedCost != 0.75 {
+		t.Fatalf("saved daily summary = %#v, want aggregated conflict fallback row", saved[0])
+	}
+
+	errDB := storeRepositoryOfflineGorm(t)
+	errQueryCalls := 0
+	createErr := errors.New("daily insert failed")
+	storeReplaceQueryCallback(t, errDB, func(tx *gorm.DB) {
+		errQueryCalls++
+		tx.AddError(gorm.ErrRecordNotFound)
+	})
+	storeReplaceCreateCallback(t, errDB, func(tx *gorm.DB) {
+		assertSummaryKeyOnConflictDoNothing(t, tx)
+		tx.AddError(createErr)
+	})
+	if err := NewRequestUsageSummaryRepository(errDB).incrementSummaryRow(t.Context(), RequestUsageDailySummary{
+		SummaryKey: "daily-error-key",
+	}); !errors.Is(err, createErr) {
+		t.Fatalf("incrementSummaryRow error = %v, want %v", err, createErr)
+	}
+	if errQueryCalls != 1 {
+		t.Fatalf("errQueryCalls = %d, want 1", errQueryCalls)
+	}
+}
+
+func TestRequestUsageHourlySummaryIncrementRowConflictDoNothingFallsBackToUpdate(t *testing.T) {
+	t.Parallel()
+
+	db := storeRepositoryOfflineGorm(t)
+	queryCalls := 0
+	createCalls := 0
+	var saved []RequestUsageHourlySummary
+
+	storeReplaceQueryCallback(t, db, func(tx *gorm.DB) {
+		queryCalls++
+		assertSummaryLockForUpdate(t, tx)
+		dest, ok := tx.Statement.Dest.(*RequestUsageHourlySummary)
+		if !ok {
+			tx.AddError(errors.New("unexpected hourly summary query destination"))
+			return
+		}
+		if queryCalls == 1 {
+			tx.AddError(gorm.ErrRecordNotFound)
+			return
+		}
+		*dest = RequestUsageHourlySummary{
+			SummaryKey:    "hourly-conflict-key",
+			RequestCount:  2,
+			SuccessCount:  2,
+			TotalTokens:   20,
+			EstimatedCost: 0.4,
+		}
+		tx.Statement.RowsAffected = 1
+	})
+	storeReplaceCreateCallback(t, db, func(tx *gorm.DB) {
+		createCalls++
+		assertSummaryKeyOnConflictDoNothing(t, tx)
+		tx.Statement.RowsAffected = 0
+	})
+	storeReplaceUpdateCallback(t, db, func(tx *gorm.DB) {
+		dest, ok := tx.Statement.Dest.(*RequestUsageHourlySummary)
+		if !ok {
+			tx.AddError(errors.New("unexpected hourly summary update destination"))
+			return
+		}
+		saved = append(saved, *dest)
+		tx.Statement.RowsAffected = 1
+	})
+
+	err := NewRequestUsageSummaryRepository(db).incrementHourlySummaryRow(t.Context(), RequestUsageHourlySummary{
+		SummaryKey:    "hourly-conflict-key",
+		RequestCount:  1,
+		SuccessCount:  1,
+		TotalTokens:   10,
+		EstimatedCost: 0.1,
+	})
+	if err != nil {
+		t.Fatalf("incrementHourlySummaryRow returned error: %v", err)
+	}
+	if queryCalls != 2 || createCalls != 1 || len(saved) != 1 {
+		t.Fatalf("calls = (query=%d, create=%d, save=%d), want (2, 1, 1)", queryCalls, createCalls, len(saved))
+	}
+	if saved[0].RequestCount != 3 || saved[0].SuccessCount != 3 || saved[0].TotalTokens != 30 || saved[0].EstimatedCost != 0.5 {
+		t.Fatalf("saved hourly summary = %#v, want aggregated conflict fallback row", saved[0])
+	}
+
+	insertedDB := storeRepositoryOfflineGorm(t)
+	insertedQueryCalls := 0
+	insertedUpdateCalls := 0
+	storeReplaceQueryCallback(t, insertedDB, func(tx *gorm.DB) {
+		insertedQueryCalls++
+		tx.AddError(gorm.ErrRecordNotFound)
+	})
+	storeReplaceCreateCallback(t, insertedDB, func(tx *gorm.DB) {
+		assertSummaryKeyOnConflictDoNothing(t, tx)
+		tx.Statement.RowsAffected = 1
+	})
+	storeReplaceUpdateCallback(t, insertedDB, func(tx *gorm.DB) {
+		insertedUpdateCalls++
+		tx.Statement.RowsAffected = 1
+	})
+	if err := NewRequestUsageSummaryRepository(insertedDB).incrementHourlySummaryRow(t.Context(), RequestUsageHourlySummary{
+		SummaryKey: "hourly-inserted-key",
+	}); err != nil {
+		t.Fatalf("incrementHourlySummaryRow insert returned error: %v", err)
+	}
+	if insertedQueryCalls != 1 || insertedUpdateCalls != 0 {
+		t.Fatalf("inserted calls = (query=%d, update=%d), want (1, 0)", insertedQueryCalls, insertedUpdateCalls)
+	}
+
+	errDB := storeRepositoryOfflineGorm(t)
+	errQueryCalls := 0
+	createErr := errors.New("hourly insert failed")
+	storeReplaceQueryCallback(t, errDB, func(tx *gorm.DB) {
+		errQueryCalls++
+		tx.AddError(gorm.ErrRecordNotFound)
+	})
+	storeReplaceCreateCallback(t, errDB, func(tx *gorm.DB) {
+		assertSummaryKeyOnConflictDoNothing(t, tx)
+		tx.AddError(createErr)
+	})
+	if err := NewRequestUsageSummaryRepository(errDB).incrementHourlySummaryRow(t.Context(), RequestUsageHourlySummary{
+		SummaryKey: "hourly-error-key",
+	}); !errors.Is(err, createErr) {
+		t.Fatalf("incrementHourlySummaryRow error = %v, want %v", err, createErr)
+	}
+	if errQueryCalls != 1 {
+		t.Fatalf("errQueryCalls = %d, want 1", errQueryCalls)
 	}
 }

@@ -457,12 +457,11 @@ func jsonBodyFromMessage(message string) []byte {
 
 func retryAfterSeconds(headers http.Header, errorPayload map[string]any, root map[string]any, now time.Time) (int64, bool) {
 	if headers != nil {
-		value := strings.TrimSpace(headers.Get("Retry-After"))
-		if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds > 0 {
+		if seconds, ok := parseRetryAfterHeaderValue(headers.Get("Retry-After"), now); ok {
 			return seconds, true
 		}
-		if retryAt, err := http.ParseTime(value); err == nil && retryAt.After(now) {
-			return int64(retryAt.Sub(now).Seconds()), true
+		if seconds, ok := parseRetryAfterMillisecondsValue(headers.Get("Retry-After-Ms")); ok {
+			return seconds, true
 		}
 	}
 	for _, value := range []any{errorPayload["retry_after_seconds"], errorPayload["resets_in_seconds"], root["retry_after_seconds"], root["resets_in_seconds"]} {
@@ -470,7 +469,73 @@ func retryAfterSeconds(headers http.Header, errorPayload map[string]any, root ma
 			return seconds, true
 		}
 	}
+	for _, headerMap := range []map[string]any{nestedMap(errorPayload, "headers"), nestedMap(root, "headers")} {
+		if seconds, ok := retryAfterSecondsFromHeaderMap(headerMap, now); ok {
+			return seconds, true
+		}
+	}
 	return 0, false
+}
+
+func retryAfterSecondsFromHeaderMap(headers map[string]any, now time.Time) (int64, bool) {
+	if len(headers) == 0 {
+		return 0, false
+	}
+	var retryAfterValue any
+	var retryAfterMSValue any
+	for key, value := range headers {
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "retry-after":
+			retryAfterValue = value
+		case "retry-after-ms":
+			retryAfterMSValue = value
+		}
+	}
+	if seconds, ok := parseRetryAfterHeaderValue(retryAfterValue, now); ok {
+		return seconds, true
+	}
+	if seconds, ok := parseRetryAfterMillisecondsValue(retryAfterMSValue); ok {
+		return seconds, true
+	}
+	return 0, false
+}
+
+func parseRetryAfterHeaderValue(value any, now time.Time) (int64, bool) {
+	value = unwrapFirstSliceValue(value)
+	if seconds, ok := int64Value(value); ok && seconds > 0 {
+		return seconds, true
+	}
+	if text, ok := value.(string); ok {
+		text = strings.TrimSpace(text)
+		if retryAt, err := http.ParseTime(text); err == nil && retryAt.After(now) {
+			if seconds := int64(retryAt.Sub(now).Seconds()); seconds > 0 {
+				return seconds, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func parseRetryAfterMillisecondsValue(value any) (int64, bool) {
+	value = unwrapFirstSliceValue(value)
+	if ms, ok := int64Value(value); ok && ms > 0 {
+		return (ms + 999) / 1000, true
+	}
+	return 0, false
+}
+
+func unwrapFirstSliceValue(value any) any {
+	switch typed := value.(type) {
+	case []any:
+		if len(typed) > 0 {
+			return typed[0]
+		}
+	case []string:
+		if len(typed) > 0 {
+			return typed[0]
+		}
+	}
+	return value
 }
 
 func resetAt(errorPayload map[string]any, root map[string]any) time.Time {

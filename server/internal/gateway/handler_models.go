@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -51,6 +52,10 @@ func (h Handler) Models(w http.ResponseWriter, r *http.Request) {
 				}, limitErr)
 				return
 			}
+			if errors.Is(r.Context().Err(), context.Canceled) {
+				w.WriteHeader(499)
+				return
+			}
 			h.writeGatewayError(w, r, http.StatusInternalServerError, "rate_limit_unavailable", "failed to check rate limit")
 			return
 		}
@@ -66,6 +71,10 @@ func (h Handler) Models(w http.ResponseWriter, r *http.Request) {
 
 	payload, err := h.modelsPayloadForAPIKey(r.Context(), apiKey)
 	if err != nil {
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			w.WriteHeader(499)
+			return
+		}
 		h.writeGatewayError(w, r, http.StatusInternalServerError, "gateway_models_failed", "failed to list gateway models")
 		return
 	}

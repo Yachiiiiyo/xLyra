@@ -81,7 +81,7 @@ func semanticFailureDetails(value any) (string, string) {
 	}
 }
 
-func semanticFailureClassificationBody(failure *upstreamSemanticFailure) []byte {
+func semanticFailureResponseBody(failure *upstreamSemanticFailure) []byte {
 	if failure == nil {
 		return nil
 	}
@@ -92,4 +92,72 @@ func semanticFailureClassificationBody(failure *upstreamSemanticFailure) []byte 
 		},
 	})
 	return body
+}
+
+func semanticFailureClassificationBody(failure *upstreamSemanticFailure) []byte {
+	if failure == nil {
+		return nil
+	}
+	errorPayload := map[string]any{
+		"code":    failure.Code,
+		"message": failure.Message,
+	}
+	extracted, root := semanticFailureErrorPayload(failure.Body)
+	if extracted != nil {
+		for _, key := range []string{
+			"type",
+			"scope",
+			"reason",
+			"headers",
+			"retry_after_seconds",
+			"resets_in_seconds",
+			"reset_at",
+			"resets_at",
+		} {
+			if value, ok := extracted[key]; ok && value != nil {
+				errorPayload[key] = value
+			}
+		}
+	}
+	if _, ok := errorPayload["headers"]; !ok && root != nil {
+		if headers, ok := root["headers"]; ok && headers != nil {
+			errorPayload["headers"] = headers
+		}
+	}
+	body, _ := json.Marshal(map[string]any{
+		"error": errorPayload,
+	})
+	return body
+}
+
+func semanticFailureErrorPayload(body []byte) (map[string]any, map[string]any) {
+	if len(body) == 0 {
+		return nil, nil
+	}
+	var root map[string]any
+	if err := json.Unmarshal(body, &root); err != nil || root == nil {
+		return nil, nil
+	}
+	errorValue := root["error"]
+	if errorValue == nil {
+		if response, ok := root["response"].(map[string]any); ok {
+			errorValue = response["error"]
+		}
+	}
+	return unwrapSemanticErrorMap(errorValue), root
+}
+
+func unwrapSemanticErrorMap(value any) map[string]any {
+	switch typed := value.(type) {
+	case map[string]any:
+		return typed
+	case string:
+		var nested map[string]any
+		if json.Unmarshal([]byte(typed), &nested) == nil {
+			return unwrapSemanticErrorMap(nested)
+		}
+		return nil
+	default:
+		return nil
+	}
 }

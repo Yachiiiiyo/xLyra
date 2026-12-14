@@ -24,6 +24,9 @@ func (s capabilitySource) Lookup(ctx context.Context, input modelcapabilities.In
 	}
 	rawNormalized := NormalizeModelKey(input.ModelID)
 	key := CanonicalModelKeyFromUpstream(input.ModelID)
+	if rawNormalized == "" && key == "" {
+		return nil, false, nil
+	}
 	repo := store.NewCanonicalModelRepository(s.db.DB())
 	var (
 		model store.CanonicalModel

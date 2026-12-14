@@ -7,9 +7,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"xlyra/server/internal/config"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/schema"
@@ -160,6 +162,85 @@ func TestOAuthConnectionEmailIdentityDuplicateIndexErrorRejectsNilError(t *testi
 
 	if oauthConnectionEmailIdentityDuplicateIndexError(nil) {
 		t.Fatal("nil duplicate index error should be false")
+	}
+}
+
+func TestEnsureCanonicalModelKeysLowercaseNormalizesMixedCaseOnceOffline(t *testing.T) {
+	t.Parallel()
+
+	mixedID := uuid.New()
+	lowerID := uuid.New()
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+
+	db := storeTransactionGorm(t, "canonical_lowercase")
+	markerFound := false
+	modelScanCalls := 0
+	updatedKeys := map[uuid.UUID]string{}
+	createdMarker := ""
+
+	storeReplaceQueryCallback(t, db, func(tx *gorm.DB) {
+		switch dest := tx.Statement.Dest.(type) {
+		case *schemaUpgradeMarker:
+			if !markerFound {
+				tx.AddError(gorm.ErrRecordNotFound)
+				return
+			}
+			*dest = schemaUpgradeMarker{Name: canonicalModelsLowercaseKeyMarker, CompletedAt: now}
+			tx.Statement.RowsAffected = 1
+		case *[]CanonicalModel:
+			modelScanCalls++
+			*dest = []CanonicalModel{
+				{ID: mixedID, ModelKey: " GPT-4o "},
+				{ID: lowerID, ModelKey: "gpt-5"},
+			}
+			tx.Statement.RowsAffected = 2
+		default:
+			tx.AddError(errors.New("unexpected lowercase migration query destination"))
+		}
+	})
+	storeReplaceUpdateCallback(t, db, func(tx *gorm.DB) {
+		values, ok := tx.Statement.Dest.(map[string]any)
+		if !ok {
+			tx.AddError(errors.New("unexpected lowercase migration update destination"))
+			return
+		}
+		where, ok := tx.Statement.Clauses["WHERE"].Expression.(clause.Where)
+		if !ok {
+			tx.AddError(errors.New("missing where clause"))
+			return
+		}
+		for _, expr := range where.Exprs {
+			if eq, ok := expr.(clause.Eq); ok {
+				if id, ok := eq.Value.(uuid.UUID); ok {
+					updatedKeys[id], _ = values["model_key"].(string)
+				}
+			}
+		}
+		tx.Statement.RowsAffected = 1
+	})
+	storeReplaceCreateCallback(t, db, func(tx *gorm.DB) {
+		marker, ok := tx.Statement.Dest.(*schemaUpgradeMarker)
+		if !ok {
+			tx.AddError(errors.New("unexpected marker create destination"))
+			return
+		}
+		createdMarker = marker.Name
+		markerFound = true
+		tx.Statement.RowsAffected = 1
+	})
+
+	if err := ensureCanonicalModelKeysLowercase(context.Background(), db, now); err != nil {
+		t.Fatalf("first ensureCanonicalModelKeysLowercase returned error: %v", err)
+	}
+	if modelScanCalls != 1 || len(updatedKeys) != 1 || updatedKeys[mixedID] != "gpt-4o" || createdMarker != canonicalModelsLowercaseKeyMarker {
+		t.Fatalf("scans=%d updates=%#v marker=%q", modelScanCalls, updatedKeys, createdMarker)
+	}
+
+	if err := ensureCanonicalModelKeysLowercase(context.Background(), db, now); err != nil {
+		t.Fatalf("second ensureCanonicalModelKeysLowercase returned error: %v", err)
+	}
+	if modelScanCalls != 1 {
+		t.Fatalf("second run should skip model scan once marker exists, got %d scans", modelScanCalls)
 	}
 }
 

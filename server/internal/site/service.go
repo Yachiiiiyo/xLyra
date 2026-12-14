@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,18 +38,20 @@ const (
 )
 
 type Service struct {
-	db              *store.Store
-	credentials     credential.Service
-	adapters        adapter.Registry
-	modelCaps       *modelcapabilities.Service
-	oauth           *oauthsvc.Service
-	httpClients     *httpclient.Manager
-	confFile        *config.ConfigFile
-	timeZone        config.TimeZone
-	siteLocks       *siteRefreshLocks
-	jsPlugins       *jsplugin.Registry
-	accountRuntimes pluginAccountRuntimeSlot
-	pluginLogins    *pluginLoginResults
+	db                *store.Store
+	credentials       credential.Service
+	adapters          adapter.Registry
+	modelCaps         *modelcapabilities.Service
+	oauth             *oauthsvc.Service
+	httpClients       *httpclient.Manager
+	confFile          *config.ConfigFile
+	timeZone          config.TimeZone
+	siteLocks         *siteRefreshLocks
+	jsPlugins         *jsplugin.Registry
+	accountRuntimes   pluginAccountRuntimeSlot
+	pluginLogins      *pluginLoginResults
+	onSyncJobMu       sync.RWMutex
+	onSyncJobEnqueued func()
 }
 
 type CreateSiteParams struct {
@@ -174,6 +177,27 @@ func (s *Service) activeJSRegistry() *jsplugin.Registry {
 		return nil
 	}
 	return s.jsPlugins
+}
+
+func (s *Service) SetOnSyncJobEnqueued(fn func()) {
+	if s == nil {
+		return
+	}
+	s.onSyncJobMu.Lock()
+	s.onSyncJobEnqueued = fn
+	s.onSyncJobMu.Unlock()
+}
+
+func (s *Service) notifySyncJobEnqueued() {
+	if s == nil {
+		return
+	}
+	s.onSyncJobMu.RLock()
+	fn := s.onSyncJobEnqueued
+	s.onSyncJobMu.RUnlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func (s *Service) List(ctx context.Context) ([]store.Site, error) {
@@ -637,6 +661,9 @@ func (s *Service) Create(ctx context.Context, params CreateSiteParams) (store.Si
 	if err != nil {
 		return store.Site{}, nil, err
 	}
+	if params.QueueSync {
+		s.notifySyncJobEnqueued()
+	}
 
 	return created, savedCredential, nil
 }
@@ -699,6 +726,7 @@ func (s *Service) Update(ctx context.Context, params UpdateSiteParams) (store.Si
 		}
 		meta = mergeStringMeta(meta, "proxy_id", params.ProxyID)
 		meta = mergeRequestHeadersMeta(meta, params.RequestHeaders, params.RequestHeadersSet)
+		meta = clearAutoDisabledMetaBytes(meta, params.Enabled)
 
 		site, err := siteRepo.Update(ctx, store.UpdateSiteParams{
 			ID:              params.ID,
@@ -857,7 +885,7 @@ func (s *Service) SetEnabled(ctx context.Context, siteID uuid.UUID, enabled bool
 		}
 	}
 	meta := siteMetaMap(item)
-	delete(meta, siteMetaAutoDisabledByRefresh)
+	clearAutoDisabledRefreshMeta(meta)
 	return repo.SetEnabledAndMeta(ctx, siteID, enabled, store.JSON(jsonBytes(meta)))
 }
 
@@ -1064,6 +1092,9 @@ func (s *Service) CreateAPIKey(ctx context.Context, siteID uuid.UUID, input Crea
 	})
 	if err != nil {
 		return APIKeyCredential{}, err
+	}
+	if input.QueueSync {
+		s.notifySyncJobEnqueued()
 	}
 
 	return s.apiKeyCredentialFromStore(created)
@@ -2204,6 +2235,7 @@ func (s *Service) SetAPIKeySecret(ctx context.Context, siteID uuid.UUID, credent
 	if err != nil {
 		return APIKeyCredential{}, err
 	}
+	s.notifySyncJobEnqueued()
 
 	return s.apiKeyCredentialFromStore(updated)
 }
