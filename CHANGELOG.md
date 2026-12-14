@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.20.3](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.2...v1.20.3) (2026-12-14)
+
+本版本聚焦 OpenAI Responses API 流式请求的容灾与排查体验优化，修复流式过载错误识别与首输出前空容器事件过早开闸的问题，同时升级 Go 运行时与基础依赖以修复多项安全漏洞。
+
+### Bug Fixes
+
+* 🐛 流式过载错误识别与请求详情可观测性优化：兼容解析 Responses API `response.failed` 中嵌套的 `response.error`，将 `server_is_overloaded`、`overloaded_error`、`service_unavailable`、`capacity_exceeded` 等上游过载错误归类为瞬态故障；管理端请求日志及故障切换链路新增透出 `upstream_error_code` 与流式错误详情（避免被流封装字段遮蔽并自动格式化合法 JSON），请求详情页准确展示上游失败原因、上游错误码与报错载荷并同步补齐中/英/日三语文案（[#19](https://github.com/Yachiiiiyo/xLyra/pull/19)，@zkl2333）
+* 🐛 补全 Responses 流式首输出前空容器事件缓冲并记录首次开闸事件：对推理模型与内置工具在正式输出前下发的空 `reasoning` 项、空思考摘要容器、内置工具 `in_progress` 准备态及空增量事件延后开闸（同时保留未知高级事件与工具执行态即时放行），确保首包前遇到上游 `response.failed` 时仍可正常故障切换；在请求日志中新增 `pre_output_commit_event` 字段记录首次触发开闸的事件类型以便排查（[#20](https://github.com/Yachiiiiyo/xLyra/pull/20)，@zkl2333）
+* 🐛 升级 Go 至 `1.26.12` 及 `golang.org/x/net`（`v0.64.0`）等基础依赖，修复 `GO-2026-7052`、`GO-2026-7051`、`GO-2026-7049`、`GO-2026-7039`、`GO-2026-7037` 安全漏洞，同步更新 `Dockerfile`、文档及 Linux 沙箱依赖适配
+
 ## [1.20.2](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.1...v1.20.2) (2026-12-04)
 
 
