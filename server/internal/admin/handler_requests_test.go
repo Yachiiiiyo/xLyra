@@ -320,6 +320,7 @@ func TestRequestLogPayloadProjectsFailoverDiagnostics(t *testing.T) {
 		"stream_end_reason":           "upstream_stream_read_failed",
 		"pre_output_events_buffered":  1,
 		"pre_output_failure_deferred": false,
+		"pre_output_commit_event":     "response.output_text.delta",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -340,10 +341,18 @@ func TestRequestLogPayloadProjectsFailoverDiagnostics(t *testing.T) {
 		"stream_end_reason":           "upstream_stream_read_failed",
 		"pre_output_events_buffered":  int64(1),
 		"pre_output_failure_deferred": false,
+		"pre_output_commit_event":     "response.output_text.delta",
 	} {
 		if got := payload[key]; got != want {
 			t.Fatalf("%s = %#v, want %#v", key, got, want)
 		}
+	}
+
+	emptyPayload := requestLogPayload(store.RequestLogDetail{
+		RequestLog: store.RequestLog{ID: uuid.New(), RequestID: "req_diagnostic_empty", Metadata: store.JSON(`{}`)},
+	}, false)
+	if got := emptyPayload["pre_output_commit_event"]; got != nil {
+		t.Fatalf("empty pre_output_commit_event = %#v, want nil", got)
 	}
 }
 

@@ -191,6 +191,7 @@ func attemptMetadata(
 		"stream_received_done":                result.streamReceivedDone,
 		"pre_output_events_buffered":          zeroIntToNil(result.preOutputEventsBuffered),
 		"pre_output_failure_deferred":         result.preOutputFailureDeferred,
+		"pre_output_commit_event":             emptyToNil(result.preOutputCommitEventType),
 		"upstream_error_code":                 emptyToNil(result.upstreamErrorCode),
 		"stream_error_detail":                 emptyToNil(truncatedStreamErrorDetail(result.streamErrorDetail)),
 		"stream_end_reason":                   emptyToNil(result.streamEndReason),

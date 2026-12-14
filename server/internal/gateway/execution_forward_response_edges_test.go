@@ -45,6 +45,7 @@ func TestLogGatewayCredentialDecisionIncludesFailoverFields(t *testing.T) {
 		credentialMasked:         "sk-...abcd",
 		preOutputEventsBuffered:  1,
 		preOutputFailureDeferred: true,
+		preOutputCommitEventType: "",
 	}, credentialFailoverDecision{
 		NextCredentialAvailable: true,
 		ShouldTryNextCredential: true,
@@ -65,6 +66,7 @@ func TestLogGatewayCredentialDecisionIncludesFailoverFields(t *testing.T) {
 		`"response_started":false`,
 		`"stream_end_reason":"upstream_stream_error"`,
 		`"pre_output_events_buffered":1`,
+		`"pre_output_commit_event":""`,
 		`"pre_output_failure_deferred":true`,
 		`"should_try_next_credential":true`,
 		`"failover_action":"try_next_credential"`,
@@ -78,6 +80,82 @@ func TestLogGatewayCredentialDecisionIncludesFailoverFields(t *testing.T) {
 	}
 	if strings.Contains(line, "credential_masked") || strings.Contains(line, "sk-...abcd") {
 		t.Fatalf("failover log must not include credential material: %s", line)
+	}
+}
+
+func TestPreOutputCommitEventTypePersistsToLogAndAttemptMetadata(t *testing.T) {
+	t.Parallel()
+
+	result := Handler{logger: gatewayDiscardLogger()}.handleStreamResponse(
+		context.Background(),
+		httptest.NewRecorder(),
+		"req-commit-event",
+		uuid.New(),
+		uuid.New(),
+		routeengine.Candidate{Site: routeengine.CandidateSite{Name: "primary"}},
+		&testGatewayProtocol{
+			streamCapture: streamCaptureState{
+				streamCompleted:          true,
+				sawDone:                  true,
+				endReason:                "done",
+				preOutputEventsBuffered:  3,
+				preOutputCommitEventType: "response.output_text.delta",
+			},
+			streamStarted: true,
+		},
+		&http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader("")),
+		},
+		gatewayAttemptResult{attempt: 1, downstreamPath: gatewayEndpointResponses, stream: true},
+		time.Now(),
+	)
+
+	if result.preOutputCommitEventType != "response.output_text.delta" {
+		t.Fatalf("result.preOutputCommitEventType = %q, want response.output_text.delta", result.preOutputCommitEventType)
+	}
+
+	var output bytes.Buffer
+	Handler{logger: slog.New(slog.NewJSONHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))}.logGatewayCredentialDecision(
+		context.Background(),
+		"req-commit-event",
+		routeengine.Candidate{
+			Site:  routeengine.CandidateSite{ID: uuid.New(), Name: "primary", SiteType: "openai"},
+			Model: routeengine.CandidateModel{UpstreamName: "gpt-5.4"},
+		},
+		gatewayRequest{DownstreamPath: gatewayEndpointResponses, Stream: true},
+		result,
+		credentialFailoverDecision{Action: "stop"},
+	)
+	if !strings.Contains(output.String(), `"pre_output_commit_event":"response.output_text.delta"`) {
+		t.Fatalf("structured log missing pre_output_commit_event: %s", output.String())
+	}
+
+	meta := attemptMetadata(
+		context.Background(),
+		"req-commit-event:1",
+		"req-commit-event",
+		uuid.Nil,
+		uuid.Nil,
+		routeengine.Candidate{},
+		result,
+	)
+	if got := meta["pre_output_commit_event"]; got != "response.output_text.delta" {
+		t.Fatalf("attemptMetadata pre_output_commit_event = %#v, want response.output_text.delta", got)
+	}
+
+	emptyMeta := attemptMetadata(
+		context.Background(),
+		"req-commit-empty:1",
+		"req-commit-empty",
+		uuid.Nil,
+		uuid.Nil,
+		routeengine.Candidate{},
+		gatewayAttemptResult{},
+	)
+	if got := emptyMeta["pre_output_commit_event"]; got != nil {
+		t.Fatalf("empty attemptMetadata pre_output_commit_event = %#v, want nil", got)
 	}
 }
 

@@ -302,6 +302,7 @@ func requestLogPayload(item store.RequestLogDetail, includeMetadata bool) map[st
 		"stream_failure_scope":        metadata["stream_failure_scope"],
 		"pre_output_events_buffered":  requestMetadataInt64(metadata, "pre_output_events_buffered"),
 		"pre_output_failure_deferred": requestMetadataBool(metadata, "pre_output_failure_deferred"),
+		"pre_output_commit_event":     metadataString(metadata, "pre_output_commit_event"),
 		"protocol_conversion":         metadata["protocol_conversion"],
 		"stage":                       metadataString(metadata, "stage"),
 		"requested_model":             metadataString(metadata, "requested_model"),

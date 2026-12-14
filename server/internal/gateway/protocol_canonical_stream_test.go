@@ -445,9 +445,60 @@ func TestResponsesStreamPreOutputDispositionForLine(t *testing.T) {
 		{name: "ping", line: "data: {\"type\":\"ping\"}\n", want: responsesPreOutputDefer},
 		{name: "empty message item", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"message\",\"content\":[]}}\n", want: responsesPreOutputDefer},
 		{name: "empty content part", line: "data: {\"type\":\"response.content_part.added\",\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\n", want: responsesPreOutputDefer},
+		{name: "empty reasoning summary part added", line: "data: {\"type\":\"response.reasoning_summary_part.added\",\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n", want: responsesPreOutputDefer},
+		{name: "reasoning summary part added with text", line: "data: {\"type\":\"response.reasoning_summary_part.added\",\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"step 1\"}}\n", want: responsesPreOutputCommit},
+		{name: "empty reasoning summary part done", line: "data: {\"type\":\"response.reasoning_summary_part.done\",\"summary_index\":0,\"content_part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n", want: responsesPreOutputDefer},
+		{name: "reasoning summary part done with text", line: "data: {\"type\":\"response.reasoning_summary_part.done\",\"summary_index\":0,\"content_part\":{\"type\":\"summary_text\",\"text\":\"done step\"}}\n", want: responsesPreOutputCommit},
+		{name: "empty reasoning text content part", line: "data: {\"type\":\"response.content_part.added\",\"part\":{\"type\":\"reasoning_text\",\"text\":\"\",\"part_index\":0}}\n", want: responsesPreOutputDefer},
+		{name: "empty input text content part", line: "data: {\"type\":\"response.content_part.added\",\"part\":{\"type\":\"input_text\",\"text\":\"\",\"obfuscation\":\"abc\"}}\n", want: responsesPreOutputDefer},
+		{name: "empty reasoning item with effort and phase", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"status\":\"in_progress\",\"summary\":[],\"content\":[],\"encrypted_content\":null,\"effort\":\"high\",\"phase\":\"commentary\"}}\n", want: responsesPreOutputDefer},
+		{name: "reasoning item with empty summary part", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"\"}],\"content\":[]}}\n", want: responsesPreOutputDefer},
+		{name: "reasoning item with summary text", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"thought\"}]}}\n", want: responsesPreOutputCommit},
+		{name: "reasoning item with content text", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"content\":[{\"type\":\"reasoning_text\",\"text\":\"thought\"}]}}\n", want: responsesPreOutputCommit},
+		{name: "reasoning item with encrypted content", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"encrypted_content\":\"gAAAAAB\"}}\n", want: responsesPreOutputCommit},
+		{name: "reasoning item with reasoning_content", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"reasoning_content\":\"plan\"}}\n", want: responsesPreOutputCommit},
+		{name: "reasoning item with thinking", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"thinking\":\"plan\"}}\n", want: responsesPreOutputCommit},
+		{name: "reasoning item with thinking signature", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"thinking_signature\":\"sig_1\"}}\n", want: responsesPreOutputCommit},
 		{name: "function item without arguments", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"name\":\"lookup\",\"arguments\":\"\"}}\n", want: responsesPreOutputDefer},
 		{name: "empty image item", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"ig_1\",\"type\":\"image_generation_call\",\"status\":\"in_progress\"}}\n", want: responsesPreOutputDefer},
+		{name: "empty code interpreter item with structural metadata", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"ci_1\",\"type\":\"code_interpreter_call\",\"status\":\"in_progress\",\"container_id\":\"cntr_1\",\"response_id\":\"resp_1\",\"created_at\":1710000000,\"obfuscation\":\"x\"}}\n", want: responsesPreOutputDefer},
+		{name: "empty mcp item with server label", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"mcp_1\",\"type\":\"mcp_call\",\"status\":\"in_progress\",\"server_label\":\"github\",\"name\":\"search\"}}\n", want: responsesPreOutputDefer},
 		{name: "image item with result", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"ig_1\",\"type\":\"image_generation_call\",\"status\":\"completed\",\"result\":\"aW1hZ2U=\"}}\n", want: responsesPreOutputCommit},
+		{name: "web search in progress", line: "data: {\"type\":\"response.web_search_call.in_progress\",\"item_id\":\"ws_1\"}\n", want: responsesPreOutputDefer},
+		{name: "web search searching", line: "data: {\"type\":\"response.web_search_call.searching\",\"item_id\":\"ws_1\"}\n", want: responsesPreOutputCommit},
+		{name: "file search in progress", line: "data: {\"type\":\"response.file_search_call.in_progress\",\"item_id\":\"fs_1\"}\n", want: responsesPreOutputDefer},
+		{name: "file search searching", line: "data: {\"type\":\"response.file_search_call.searching\",\"item_id\":\"fs_1\"}\n", want: responsesPreOutputCommit},
+		{name: "code interpreter in progress", line: "data: {\"type\":\"response.code_interpreter_call.in_progress\",\"item_id\":\"ci_1\"}\n", want: responsesPreOutputDefer},
+		{name: "code interpreter interpreting", line: "data: {\"type\":\"response.code_interpreter_call.interpreting\",\"item_id\":\"ci_1\"}\n", want: responsesPreOutputCommit},
+		{name: "mcp list tools in progress", line: "data: {\"type\":\"response.mcp_list_tools.in_progress\",\"item_id\":\"mcp_1\"}\n", want: responsesPreOutputDefer},
+		{name: "empty reasoning summary text done", line: "data: {\"type\":\"response.reasoning_summary_text.done\",\"text\":\"\"}\n", want: responsesPreOutputDefer},
+		{name: "reasoning summary text done with text", line: "data: {\"type\":\"response.reasoning_summary_text.done\",\"text\":\"summary\"}\n", want: responsesPreOutputCommit},
+		{name: "empty reasoning text done", line: "data: {\"type\":\"response.reasoning_text.done\",\"text\":\"\"}\n", want: responsesPreOutputDefer},
+		{name: "reasoning text done with text", line: "data: {\"type\":\"response.reasoning_text.done\",\"text\":\"thought\"}\n", want: responsesPreOutputCommit},
+		{name: "empty reasoning done", line: "data: {\"type\":\"response.reasoning.done\"}\n", want: responsesPreOutputDefer},
+		{name: "reasoning done with thinking", line: "data: {\"type\":\"response.reasoning.done\",\"thinking\":\"step\"}\n", want: responsesPreOutputCommit},
+		{name: "empty reasoning summary done", line: "data: {\"type\":\"response.reasoning_summary.done\",\"text\":\"\"}\n", want: responsesPreOutputDefer},
+		{name: "reasoning summary done with text", line: "data: {\"type\":\"response.reasoning_summary.done\",\"text\":\"done\"}\n", want: responsesPreOutputCommit},
+		{name: "empty custom tool call input delta", line: "data: {\"type\":\"response.custom_tool_call_input.delta\",\"delta\":\"\"}\n", want: responsesPreOutputDefer},
+		{name: "custom tool call input delta", line: "data: {\"type\":\"response.custom_tool_call_input.delta\",\"delta\":\"ls\"}\n", want: responsesPreOutputCommit},
+		{name: "empty custom tool call input done", line: "data: {\"type\":\"response.custom_tool_call_input.done\",\"input\":\"\"}\n", want: responsesPreOutputDefer},
+		{name: "custom tool call input done", line: "data: {\"type\":\"response.custom_tool_call_input.done\",\"input\":\"ls -la\"}\n", want: responsesPreOutputCommit},
+		{name: "empty code interpreter code delta", line: "data: {\"type\":\"response.code_interpreter_call_code.delta\",\"delta\":\"\"}\n", want: responsesPreOutputDefer},
+		{name: "code interpreter code delta", line: "data: {\"type\":\"response.code_interpreter_call_code.delta\",\"delta\":\"print(1)\"}\n", want: responsesPreOutputCommit},
+		{name: "empty code interpreter code done", line: "data: {\"type\":\"response.code_interpreter_call_code.done\",\"code\":\"\"}\n", want: responsesPreOutputDefer},
+		{name: "code interpreter code done", line: "data: {\"type\":\"response.code_interpreter_call_code.done\",\"code\":\"print(1)\"}\n", want: responsesPreOutputCommit},
+		{name: "empty mcp call arguments delta", line: "data: {\"type\":\"response.mcp_call_arguments.delta\",\"delta\":\"\"}\n", want: responsesPreOutputDefer},
+		{name: "mcp call arguments delta", line: "data: {\"type\":\"response.mcp_call_arguments.delta\",\"delta\":\"{\\\"q\\\":\\\"a\\\"}\"}\n", want: responsesPreOutputCommit},
+		{name: "empty mcp call arguments done", line: "data: {\"type\":\"response.mcp_call_arguments.done\",\"arguments\":\"\"}\n", want: responsesPreOutputDefer},
+		{name: "mcp call arguments done", line: "data: {\"type\":\"response.mcp_call_arguments.done\",\"arguments\":\"{\\\"q\\\":\\\"a\\\"}\"}\n", want: responsesPreOutputCommit},
+		{name: "empty audio delta", line: "data: {\"type\":\"response.audio.delta\",\"delta\":\"\"}\n", want: responsesPreOutputDefer},
+		{name: "audio delta", line: "data: {\"type\":\"response.audio.delta\",\"delta\":\"UklGRg==\"}\n", want: responsesPreOutputCommit},
+		{name: "empty audio done", line: "data: {\"type\":\"response.audio.done\"}\n", want: responsesPreOutputDefer},
+		{name: "empty audio transcript delta", line: "data: {\"type\":\"response.audio.transcript.delta\",\"delta\":\"\"}\n", want: responsesPreOutputDefer},
+		{name: "audio transcript delta", line: "data: {\"type\":\"response.audio.transcript.delta\",\"delta\":\"hello\"}\n", want: responsesPreOutputCommit},
+		{name: "empty audio transcript done", line: "data: {\"type\":\"response.audio.transcript.done\",\"transcript\":\"\"}\n", want: responsesPreOutputDefer},
+		{name: "audio transcript done", line: "data: {\"type\":\"response.audio.transcript.done\",\"transcript\":\"hello world\"}\n", want: responsesPreOutputCommit},
+		{name: "content part with partial_image", line: "data: {\"type\":\"response.content_part.added\",\"part\":{\"type\":\"output_text\",\"partial_image\":\"aW1n\"}}\n", want: responsesPreOutputCommit},
 		{name: "empty text delta", line: "data: {\"type\":\"response.output_text.delta\",\"delta\":\"\"}\n", want: responsesPreOutputDefer},
 		{name: "message item with text", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\"}]}}\n", want: responsesPreOutputCommit},
 		{name: "function item with arguments", line: "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"arguments\":\"{}\"}}\n", want: responsesPreOutputCommit},
@@ -467,6 +518,100 @@ func TestResponsesStreamPreOutputDispositionForLine(t *testing.T) {
 			got, _ := responsesStreamPreOutputDispositionForLine([]byte(test.line))
 			if got != test.want {
 				t.Fatalf("disposition = %d, want %d", got, test.want)
+			}
+		})
+	}
+}
+
+func TestResponsesStreamPreOutputCommitEventType(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		line string
+		want string
+	}{
+		{name: "non data line", line: "event: response.created\n", want: ""},
+		{name: "empty data line", line: "data:   \n", want: ""},
+		{name: "done sentinel", line: "data: [DONE]\n", want: "[DONE]"},
+		{name: "typed json normalized", line: "data: {\"type\":\" Response.Output_Text.Delta \",\"delta\":\"hi\"}\n", want: "response.output_text.delta"},
+		{name: "unknown advanced event", line: "data: {\"type\":\"response.approval_request.created\",\"approval_id\":\"a1\"}\n", want: "response.approval_request.created"},
+		{name: "overlong event type truncated", line: "data: {\"type\":\"" + strings.Repeat("a", 200) + "\"}\n", want: strings.Repeat("a", responsesPreOutputCommitEventMaxLength)},
+		{name: "json without type", line: "data: {\"foo\":\"bar\"}\n", want: "unknown_json"},
+		{name: "malformed data", line: "data: {invalid\n", want: "malformed_data"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			if got := responsesStreamPreOutputCommitEventType([]byte(test.line)); got != test.want {
+				t.Fatalf("commit event type = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestProxyResponsesStreamPassthroughDefersEmptyReasoningContainersBeforeFailure(t *testing.T) {
+	t.Parallel()
+
+	rec, capture, started, err := proxyResponsesStreamPassthroughTest(t,
+		gatewaySSEEvent("response.created", `{"type":"response.created","response":{"id":"resp_reasoning_overload"}}`)+
+			gatewaySSEEvent("response.in_progress", `{"type":"response.in_progress","response":{"id":"resp_reasoning_overload","status":"in_progress"}}`)+
+			gatewaySSEEvent("response.output_item.added", `{"type":"response.output_item.added","output_index":0,"item":{"id":"rs_1","type":"reasoning","status":"in_progress","summary":[],"content":[],"encrypted_content":null,"effort":"high"}}`)+
+			gatewaySSEEvent("response.reasoning_summary_part.added", `{"type":"response.reasoning_summary_part.added","item_id":"rs_1","output_index":0,"summary_index":0,"part":{"type":"summary_text","text":""}}`)+
+			gatewaySSEEvent("response.failed", `{"type":"response.failed","response":{"id":"resp_reasoning_overload","status":"failed","error":{"code":"server_is_overloaded","message":"try again later"}}}`),
+	)
+	if err != nil {
+		t.Fatalf("proxyResponsesStreamPassthrough returned error: %v", err)
+	}
+	if started || !capture.preOutputFailureDeferred || capture.preOutputCommitEventType != "" || capture.endReason != "upstream_stream_error" || capture.semanticFailure == nil {
+		t.Fatalf("expected deferred reasoning failure without commit, started=%v capture=%+v", started, capture)
+	}
+	if capture.preOutputEventsBuffered != 4 {
+		t.Fatalf("buffered pre-output events = %d, want 4", capture.preOutputEventsBuffered)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("empty reasoning containers leaked downstream: %q", rec.Body.String())
+	}
+}
+
+func TestProxyResponsesStreamPassthroughRecordsPreOutputCommitEventType(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		commitEvent    string
+		wantCommitType string
+	}{
+		{
+			name:           "output text delta",
+			commitEvent:    gatewaySSEEvent("response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_1","delta":"hello"}`),
+			wantCommitType: "response.output_text.delta",
+		},
+		{
+			name:           "unknown advanced event",
+			commitEvent:    gatewaySSEEvent("response.approval_request.created", `{"type":"response.approval_request.created","approval_id":"approval_1"}`),
+			wantCommitType: "response.approval_request.created",
+		},
+	}
+
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			_, capture, started, err := proxyResponsesStreamPassthroughTest(t,
+				gatewaySSEEvent("response.created", `{"type":"response.created","response":{"id":"resp_commit"}}`)+
+					test.commitEvent+
+					gatewaySSEEvent("response.completed", `{"type":"response.completed","response":{"id":"resp_commit","output":[]}}`),
+			)
+			if err != nil {
+				t.Fatalf("proxyResponsesStreamPassthrough returned error: %v", err)
+			}
+			if !started || !capture.streamCompleted {
+				t.Fatalf("expected started completed stream, started=%v capture=%+v", started, capture)
+			}
+			if capture.preOutputCommitEventType != test.wantCommitType {
+				t.Fatalf("preOutputCommitEventType = %q, want %q", capture.preOutputCommitEventType, test.wantCommitType)
 			}
 		})
 	}
@@ -709,6 +854,116 @@ func TestProxyCanonicalStreamResponsesDefersEmptyFunctionCallBeforeFailure(t *te
 			}
 		})
 	}
+}
+
+func TestProxyCanonicalStreamResponsesDefersEmptyReasoningContainersBeforeFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, target := range []canonicalProtocol{
+		canonicalProtocolOpenAIChat,
+		canonicalProtocolAnthropicMessages,
+	} {
+		target := target
+		t.Run(string(target), func(t *testing.T) {
+			t.Parallel()
+
+			rec, capture, started, err := proxyCanonicalStreamTest(t,
+				gatewaySSEEvent("response.created", `{"type":"response.created","response":{"id":"resp_reasoning_overload","model":"gpt-5.6-terra"}}`)+
+					gatewaySSEEvent("response.in_progress", `{"type":"response.in_progress","response":{"id":"resp_reasoning_overload","status":"in_progress"}}`)+
+					gatewaySSEEvent("response.output_item.added", `{"type":"response.output_item.added","output_index":0,"item":{"id":"rs_1","type":"reasoning","status":"in_progress","summary":[],"content":[],"encrypted_content":null,"effort":"high"}}`)+
+					gatewaySSEEvent("response.reasoning_summary_part.added", `{"type":"response.reasoning_summary_part.added","item_id":"rs_1","output_index":0,"summary_index":0,"part":{"type":"summary_text","text":""}}`)+
+					gatewaySSEEvent("response.failed", `{"type":"response.failed","response":{"id":"resp_reasoning_overload","status":"failed","error":{"code":"server_is_overloaded","message":"try again later"}}}`),
+				canonicalProtocolOpenAIResponses, target, canonicalStreamOptions{})
+			if err != nil {
+				t.Fatalf("proxyCanonicalStream returned error: %v", err)
+			}
+			if started || !capture.preOutputFailureDeferred || capture.preOutputCommitEventType != "" || capture.endReason != "upstream_stream_error" || capture.semanticFailure == nil {
+				t.Fatalf("expected deferred reasoning failure without commit, target=%s started=%v capture=%+v", target, started, capture)
+			}
+			if rec.Body.Len() != 0 {
+				t.Fatalf("empty reasoning containers leaked converted response for %s: %q", target, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestProxyCanonicalStreamResponsesRecordsPreOutputCommitEventType(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		commitEvent    string
+		wantCommitType string
+	}{
+		{
+			name:           "output text delta",
+			commitEvent:    gatewaySSEEvent("response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_1","delta":"hello"}`),
+			wantCommitType: "response.output_text.delta",
+		},
+		{
+			name:           "unknown advanced event",
+			commitEvent:    gatewaySSEEvent("response.approval_request.created", `{"type":"response.approval_request.created","approval_id":"approval_1"}`),
+			wantCommitType: "response.approval_request.created",
+		},
+	}
+
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			_, capture, started, err := proxyCanonicalStreamTest(t,
+				gatewaySSEEvent("response.created", `{"type":"response.created","response":{"id":"resp_commit","created_at":1710000000,"model":"gpt-5.4"}}`)+
+					test.commitEvent+
+					gatewaySSEEvent("response.completed", `{"type":"response.completed","response":{"id":"resp_commit","created_at":1710000000,"model":"gpt-5.4"}}`),
+				canonicalProtocolOpenAIResponses, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
+			if err != nil {
+				t.Fatalf("proxyCanonicalStream returned error: %v", err)
+			}
+			if !started || !capture.streamCompleted {
+				t.Fatalf("expected started completed stream, started=%v capture=%+v", started, capture)
+			}
+			if capture.preOutputCommitEventType != test.wantCommitType {
+				t.Fatalf("preOutputCommitEventType = %q, want %q", capture.preOutputCommitEventType, test.wantCommitType)
+			}
+		})
+	}
+
+	t.Run("ignores non-emitting unknown event before actual header write", func(t *testing.T) {
+		t.Parallel()
+		_, capture, started, err := proxyCanonicalStreamTest(t,
+			gatewaySSEEvent("response.in_progress", `{"type":"response.in_progress","response":{"id":"resp_noop"}}`)+
+				gatewaySSEEvent("vendor_heartbeat", `{"type":"vendor_heartbeat","seq":1}`)+
+				gatewaySSEEvent("response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_1","delta":"hello"}`)+
+				gatewaySSEEvent("response.completed", `{"type":"response.completed","response":{"id":"resp_noop","created_at":1710000000,"model":"gpt-5.4"}}`),
+			canonicalProtocolOpenAIResponses, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
+		if err != nil {
+			t.Fatalf("proxyCanonicalStream returned error: %v", err)
+		}
+		if !started || !capture.streamCompleted {
+			t.Fatalf("expected started completed stream, started=%v capture=%+v", started, capture)
+		}
+		if capture.preOutputCommitEventType != "response.output_text.delta" {
+			t.Fatalf("preOutputCommitEventType = %q, want response.output_text.delta", capture.preOutputCommitEventType)
+		}
+	})
+
+	t.Run("keeps failure deferred when non-emitting unknown event precedes response.failed", func(t *testing.T) {
+		t.Parallel()
+		rec, capture, started, err := proxyCanonicalStreamTest(t,
+			gatewaySSEEvent("response.in_progress", `{"type":"response.in_progress","response":{"id":"resp_noop_fail"}}`)+
+				gatewaySSEEvent("vendor_heartbeat", `{"type":"vendor_heartbeat","seq":1}`)+
+				gatewaySSEEvent("response.failed", `{"type":"response.failed","response":{"id":"resp_noop_fail","status":"failed","error":{"code":"server_is_overloaded","message":"try again later"}}}`),
+			canonicalProtocolOpenAIResponses, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
+		if err != nil {
+			t.Fatalf("proxyCanonicalStream returned error: %v", err)
+		}
+		if started || !capture.preOutputFailureDeferred || capture.preOutputCommitEventType != "" {
+			t.Fatalf("expected deferred failure without commit event, started=%v capture=%+v", started, capture)
+		}
+		if rec.Body.Len() != 0 {
+			t.Fatalf("unexpected body written downstream: %q", rec.Body.String())
+		}
+	})
 }
 
 func TestProxyCanonicalStreamGoogleGeminiToolCallToResponses(t *testing.T) {

@@ -69,6 +69,7 @@ type gatewayAttemptResult struct {
 	responseStarted            bool
 	preOutputEventsBuffered    int
 	preOutputFailureDeferred   bool
+	preOutputCommitEventType   string
 	downstreamPath             string
 	upstreamPath               string
 	upstreamProtocol           string
@@ -940,6 +941,7 @@ func (h Handler) handleStreamResponse(
 	result.streamEndReason = capture.endReason
 	result.preOutputEventsBuffered = capture.preOutputEventsBuffered
 	result.preOutputFailureDeferred = capture.preOutputFailureDeferred
+	result.preOutputCommitEventType = capture.preOutputCommitEventType
 	result.streamErrorDetail = capture.errorDetail
 	if failure, ok := semanticFailureFromJSON([]byte(capture.errorDetail)); ok {
 		result.upstreamErrorCode = failure.Code
@@ -1095,6 +1097,7 @@ func (h Handler) logGatewayCredentialDecision(ctx context.Context, requestID str
 		"stream_completed", result.streamCompleted,
 		"received_done_event", result.streamReceivedDone,
 		"pre_output_events_buffered", result.preOutputEventsBuffered,
+		"pre_output_commit_event", result.preOutputCommitEventType,
 		"pre_output_failure_deferred", result.preOutputFailureDeferred,
 		"next_credential_available", decision.NextCredentialAvailable,
 		"should_try_next_credential", decision.ShouldTryNextCredential,

@@ -256,9 +256,11 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 				options.UpstreamLineInspect(line, &capture)
 			}
 			preOutputDisposition := responsesPreOutputCommit
+			preOutputCommitEvent := ""
 			if deferResponsesPreOutput && !headersWritten {
-				disposition, failure := responsesStreamPreOutputDispositionForLine(line)
+				disposition, commitEvent, failure := responsesStreamPreOutputInspectLine(line)
 				preOutputDisposition = disposition
+				preOutputCommitEvent = commitEvent
 				if disposition == responsesPreOutputFail {
 					inspectResponsesStreamLine(line, &capture)
 					if capture.endReason == "" {
@@ -266,6 +268,7 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 						capture.errorDetail = truncatedStreamErrorDetail(string(failure.Body))
 					}
 					capture.preOutputFailureDeferred = true
+					capture.preOutputCommitEventType = ""
 					capture.semanticFailure = failure
 					return capture, false, nil
 				}
@@ -276,8 +279,18 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 					capture.webSearchRequests++
 				}
 			}
+			recordCommitIfHeadersWritten := func() {
+				if deferResponsesPreOutput && headersWritten && !responsesPreOutputCommitted {
+					responsesPreOutputCommitted = true
+					if capture.preOutputCommitEventType == "" {
+						capture.preOutputCommitEventType = preOutputCommitEvent
+					}
+				}
+			}
 			if decodeErr != nil {
-				if flushErr := flushPreOutput(); flushErr != nil {
+				flushErr := flushPreOutput()
+				recordCommitIfHeadersWritten()
+				if flushErr != nil {
 					return capture, headersWritten, flushErr
 				}
 				// Once content is in flight, a single malformed or truncated line
@@ -296,12 +309,15 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 				}
 			} else {
 				if deferResponsesPreOutput && !headersWritten && !responsesPreOutputCommitted && preOutputDisposition == responsesPreOutputCommit {
-					responsesPreOutputCommitted = true
-					if flushErr := flushPreOutput(); flushErr != nil {
+					flushErr := flushPreOutput()
+					recordCommitIfHeadersWritten()
+					if flushErr != nil {
 						return capture, headersWritten, flushErr
 					}
 				}
-				if encodeErr := encodeEvents(events); encodeErr != nil {
+				encodeErr := encodeEvents(events)
+				recordCommitIfHeadersWritten()
+				if encodeErr != nil {
 					return capture, headersWritten, encodeErr
 				}
 			}

@@ -26,6 +26,7 @@ type streamCaptureState struct {
 	annotations              []any
 	preOutputEventsBuffered  int
 	preOutputFailureDeferred bool
+	preOutputCommitEventType string
 	webSearchRequests        int
 	sseRepairs               []string
 }

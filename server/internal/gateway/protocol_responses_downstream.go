@@ -12,13 +12,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 var synthesizedResponseCounter uint64
 
 const (
-	responsesPreOutputMaxBytes = 16 << 20
-	responsesPreOutputMaxLine  = 32 << 20
+	responsesPreOutputMaxBytes             = 16 << 20
+	responsesPreOutputMaxLine              = 32 << 20
+	responsesPreOutputCommitEventMaxLength = 128
 )
 
 var errResponsesPreOutputTooLarge = errors.New("responses pre-output stream exceeded the buffering limit")
@@ -136,7 +138,7 @@ func proxyResponsesStreamPassthrough(ctx context.Context, w http.ResponseWriter,
 				line = normalizedLine
 			}
 			if !headersWritten {
-				disposition, failure := responsesStreamPreOutputDispositionForLine(line)
+				disposition, commitEvent, failure := responsesStreamPreOutputInspectLine(line)
 				switch disposition {
 				case responsesPreOutputFail:
 					inspectResponsesStreamLine(line, &capture)
@@ -148,6 +150,9 @@ func proxyResponsesStreamPassthrough(ctx context.Context, w http.ResponseWriter,
 					capture.semanticFailure = failure
 					return capture, false, nil
 				case responsesPreOutputCommit:
+					if capture.preOutputCommitEventType == "" {
+						capture.preOutputCommitEventType = commitEvent
+					}
 					if commitErr := commitPreOutput(); commitErr != nil {
 						capture.endReason = "downstream_stream_write_failed"
 						return capture, headersWritten, commitErr
@@ -219,52 +224,95 @@ func readResponsesPreOutputLine(reader *bufio.Reader) ([]byte, error) {
 }
 
 func responsesStreamPreOutputDispositionForLine(line []byte) (responsesPreOutputDisposition, *upstreamSemanticFailure) {
+	disposition, _, failure := responsesStreamPreOutputInspectLine(line)
+	return disposition, failure
+}
+
+func responsesStreamPreOutputCommitEventType(line []byte) string {
+	_, eventType, _ := responsesStreamPreOutputInspectLine(line)
+	return eventType
+}
+
+func responsesStreamPreOutputInspectLine(line []byte) (responsesPreOutputDisposition, string, *upstreamSemanticFailure) {
 	data, done, ok := sseDataFromLine(line)
 	if !ok {
-		return responsesPreOutputDefer, nil
+		return responsesPreOutputDefer, "", nil
 	}
 	if done {
-		return responsesPreOutputCommit, nil
+		return responsesPreOutputCommit, "[DONE]", nil
 	}
 	if strings.TrimSpace(data) == "" {
-		return responsesPreOutputDefer, nil
-	}
-	if failure, failed := semanticFailureFromJSON([]byte(data)); failed {
-		return responsesPreOutputFail, failure
+		return responsesPreOutputDefer, "", nil
 	}
 	var event map[string]any
 	if err := json.Unmarshal([]byte(data), &event); err != nil {
-		return responsesPreOutputCommit, nil
+		if json.Valid([]byte(data)) {
+			return responsesPreOutputCommit, "unknown_json", nil
+		}
+		return responsesPreOutputCommit, "malformed_data", nil
 	}
 	eventType := strings.ToLower(strings.TrimSpace(anyString(event["type"])))
+	commitType := truncatePreOutputCommitEventType(eventType)
+	if commitType == "" {
+		commitType = "unknown_json"
+	}
+	if failure, failed := semanticFailureFromObject(event, []byte(data)); failed {
+		return responsesPreOutputFail, commitType, failure
+	}
 	switch eventType {
 	case "response.created", "response.in_progress", "response.queued", "keepalive", "ping":
-		return responsesPreOutputDefer, nil
+		return responsesPreOutputDefer, commitType, nil
 	case "response.completed", "response.incomplete":
-		return responsesPreOutputCommit, nil
+		return responsesPreOutputCommit, commitType, nil
 	case "response.output_item.added", "response.output_item.done":
 		if responsesOutputItemStartsBusiness(event["item"]) {
-			return responsesPreOutputCommit, nil
+			return responsesPreOutputCommit, commitType, nil
 		}
-		return responsesPreOutputDefer, nil
-	case "response.content_part.added", "response.content_part.done":
+		return responsesPreOutputDefer, commitType, nil
+	case "response.content_part.added", "response.content_part.done",
+		"response.reasoning_summary_part.added", "response.reasoning_summary_part.done":
 		if responsesContentPartStartsBusiness(event["part"]) || responsesContentPartStartsBusiness(event["content_part"]) {
-			return responsesPreOutputCommit, nil
+			return responsesPreOutputCommit, commitType, nil
 		}
-		return responsesPreOutputDefer, nil
-	case "response.image_generation_call.in_progress", "response.image_generation_call.generating", "response.mcp_call.in_progress", "response.tool_call.started":
-		return responsesPreOutputDefer, nil
+		return responsesPreOutputDefer, commitType, nil
+	case "response.image_generation_call.in_progress", "response.image_generation_call.generating",
+		"response.web_search_call.in_progress",
+		"response.file_search_call.in_progress",
+		"response.code_interpreter_call.in_progress",
+		"response.mcp_call.in_progress", "response.mcp_list_tools.in_progress",
+		"response.tool_call.started":
+		return responsesPreOutputDefer, commitType, nil
 	case "response.output_text.delta", "response.output_text.done", "response.refusal.delta", "response.refusal.done",
-		"response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.reasoning_delta", "response.reasoning_summary.delta",
-		"response.reasoning.encrypted_content.delta", "response.reasoning.encrypted_content.done", "response.function_call_arguments.delta",
-		"response.function_call_arguments.done", "response.output_text.annotation.added":
+		"response.reasoning_summary_text.delta", "response.reasoning_summary_text.done",
+		"response.reasoning_text.delta", "response.reasoning_text.done",
+		"response.reasoning_delta", "response.reasoning.done",
+		"response.reasoning_summary.delta", "response.reasoning_summary.done",
+		"response.reasoning.encrypted_content.delta", "response.reasoning.encrypted_content.done",
+		"response.function_call_arguments.delta", "response.function_call_arguments.done",
+		"response.custom_tool_call_input.delta", "response.custom_tool_call_input.done",
+		"response.code_interpreter_call_code.delta", "response.code_interpreter_call_code.done",
+		"response.mcp_call_arguments.delta", "response.mcp_call_arguments.done",
+		"response.audio.delta", "response.audio.done",
+		"response.audio.transcript.delta", "response.audio.transcript.done",
+		"response.output_text.annotation.added":
 		if responsesEventHasBusinessOutput(event) {
-			return responsesPreOutputCommit, nil
+			return responsesPreOutputCommit, commitType, nil
 		}
-		return responsesPreOutputDefer, nil
+		return responsesPreOutputDefer, commitType, nil
 	default:
-		return responsesPreOutputCommit, nil
+		return responsesPreOutputCommit, commitType, nil
 	}
+}
+
+func truncatePreOutputCommitEventType(value string) string {
+	if len(value) <= responsesPreOutputCommitEventMaxLength {
+		return value
+	}
+	end := responsesPreOutputCommitEventMaxLength
+	for end > 0 && !utf8.RuneStart(value[end]) {
+		end--
+	}
+	return value[:end]
 }
 
 func responsesOutputItemStartsBusiness(value any) bool {
@@ -274,6 +322,20 @@ func responsesOutputItemStartsBusiness(value any) bool {
 	}
 	switch strings.ToLower(strings.TrimSpace(anyString(object["type"]))) {
 	case "", "message":
+		content, _ := object["content"].([]any)
+		for _, item := range content {
+			if responsesContentPartStartsBusiness(item) {
+				return true
+			}
+		}
+		return responsesEventHasBusinessOutput(object)
+	case "reasoning":
+		summary, _ := object["summary"].([]any)
+		for _, item := range summary {
+			if responsesContentPartStartsBusiness(item) {
+				return true
+			}
+		}
 		content, _ := object["content"].([]any)
 		for _, item := range content {
 			if responsesContentPartStartsBusiness(item) {
@@ -299,7 +361,7 @@ func responsesContentPartStartsBusiness(value any) bool {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(anyString(object["type"]))) {
-	case "", "output_text", "refusal", "text":
+	case "", "output_text", "refusal", "text", "summary_text", "reasoning_text", "input_text":
 		return responsesEventHasBusinessOutput(object)
 	default:
 		return responsesObjectHasNonStructuralPayload(object)
@@ -309,7 +371,8 @@ func responsesContentPartStartsBusiness(value any) bool {
 func responsesObjectHasNonStructuralPayload(object map[string]any) bool {
 	for key, value := range object {
 		switch strings.ToLower(strings.TrimSpace(key)) {
-		case "type", "id", "status", "role", "call_id", "name", "index", "output_index", "content_index", "item_id", "sequence_number":
+		case "type", "id", "status", "role", "call_id", "name", "index", "output_index", "content_index", "item_id", "sequence_number",
+			"summary_index", "part_index", "response_id", "container_id", "server_label", "effort", "phase", "created_at", "obfuscation":
 			continue
 		}
 		if responsesBusinessValuePresent(value) {
@@ -320,7 +383,11 @@ func responsesObjectHasNonStructuralPayload(object map[string]any) bool {
 }
 
 func responsesEventHasBusinessOutput(object map[string]any) bool {
-	for _, key := range []string{"text", "refusal", "delta", "arguments", "result", "partial_image_b64", "stdout", "input", "output", "annotation", "patch", "command", "query", "encrypted_content"} {
+	for _, key := range []string{
+		"text", "refusal", "delta", "arguments", "result", "partial_image_b64", "partial_image",
+		"stdout", "input", "output", "annotation", "patch", "command", "query",
+		"encrypted_content", "code", "transcript", "reasoning_content", "thinking", "thinking_signature",
+	} {
 		if responsesBusinessValuePresent(object[key]) {
 			return true
 		}
