@@ -143,6 +143,7 @@ export type RequestLogItem = {
   request_id: string
   parent_request_id?: string | null
   scope?: string | null
+  stage?: string | null
   is_test?: boolean | null
   requested_model?: string | null
   upstream_response_model?: string | null

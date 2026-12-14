@@ -240,6 +240,21 @@ func TestClassifyResponseTreatsUpstreamOverloadAsTransientNotLimited(t *testing.
 			status: http.StatusOK,
 			body:   `{"type":"response.failed","response":{"error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"The server is`,
 		},
+		{
+			name:   "truncated payload with server_overloaded",
+			status: http.StatusOK,
+			body:   `{"error":{"code":"server_overloaded","message":"busy`,
+		},
+		{
+			name:   "truncated payload with engine_overloaded",
+			status: http.StatusOK,
+			body:   `{"error":{"code":"engine_overloaded","message":"busy`,
+		},
+		{
+			name:   "truncated payload with temporarily_unavailable",
+			status: http.StatusOK,
+			body:   `{"error":{"code":"temporarily_unavailable","message":"retry`,
+		},
 	} {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
@@ -263,5 +278,11 @@ func TestClassifyResponseTreatsUpstreamOverloadAsTransientNotLimited(t *testing.
 
 	if got := ClassifyMessage("stream failed: server_is_overloaded"); got.Class != FailureTransient || got.Limited() {
 		t.Fatalf("ClassifyMessage(server_is_overloaded) = %#v, want transient", got)
+	}
+	if got := ClassifyMessage("stream failed: engine_overloaded"); got.Class != FailureTransient || got.Limited() {
+		t.Fatalf("ClassifyMessage(engine_overloaded) = %#v, want transient", got)
+	}
+	if got := ClassifyResponse(http.StatusTooManyRequests, nil, []byte(`{"error":{"code":"server_is_overloaded","message":"overloaded"}}`)); got.Class != FailureLimited || !got.Limited() {
+		t.Fatalf("ClassifyResponse(429, server_is_overloaded) = %#v, want limited", got)
 	}
 }

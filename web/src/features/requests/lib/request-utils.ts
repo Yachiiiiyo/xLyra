@@ -218,6 +218,12 @@ export function requestFailoverFailureReason(
   channel: Pick<RequestFailoverChannel, 'errorType' | 'statusCode'> & { upstreamErrorCode?: string | null },
   t: TFunction,
 ): string {
+  const statusCode = channel.statusCode
+  if (statusCode === 401) return t('detail.failoverFailureAuth')
+  if (statusCode === 403) return t('detail.failoverFailurePermission')
+  if (statusCode === 404) return t('detail.failoverFailureModel')
+  if (statusCode === 429) return t('detail.failoverFailureRateLimited')
+
   const upstreamErrorCode = (channel.upstreamErrorCode ?? '').toLowerCase()
   if (
     upstreamErrorCode.includes('overload')
@@ -230,21 +236,27 @@ export function requestFailoverFailureReason(
     return t('detail.failoverFailureRateLimited')
   }
 
-  const statusCode = channel.statusCode
-  if (statusCode === 401) return t('detail.failoverFailureAuth')
-  if (statusCode === 403) return t('detail.failoverFailurePermission')
-  if (statusCode === 404) return t('detail.failoverFailureModel')
-  if (statusCode === 429) return t('detail.failoverFailureRateLimited')
-
   const errorType = (channel.errorType ?? '').toLowerCase()
   if (errorType.includes('timeout')) return t('detail.failoverFailureTimeout')
   if (errorType.includes('limited') || errorType.includes('rate_limit')) return t('detail.failoverFailureRateLimited')
   if (errorType.includes('credential') || errorType.includes('oauth')) return t('detail.failoverFailureCredential')
   if (errorType.includes('overload') || errorType.includes('capacity')) return t('detail.failoverFailureOverloaded')
   if (errorType.includes('transport') || errorType.includes('connection')) return t('detail.failoverFailureConnection')
-  if (errorType.includes('stream')) return t('detail.failoverFailureStream')
+  if (/(?:^|_)stream(?:_|$)/.test(errorType)) return t('detail.failoverFailureStream')
   if (statusCode != null && statusCode >= 500) return t('detail.failoverFailureUpstream')
   return t('detail.failoverFailureUnknown')
+}
+
+export function requestIsUpstreamFailure(detail: RequestLogDetail | RequestLogItem): boolean {
+  if (detail.success) return false
+  if (nonEmptyString(detail.stage)) return false
+  if (metadataString(detail, ['failure_scope']) === 'gateway') return false
+  const upstreamStatus = positiveInteger(detail.upstream_status_code)
+  const hasUpstreamStatus = upstreamStatus != null && upstreamStatus >= 100 && upstreamStatus <= 599
+  const hasSite = Boolean(nonEmptyString(detail.site?.id) || nonEmptyString(detail.site?.name))
+  const hasAttempt = positiveInteger(detail.attempt) != null
+  const hasUpstreamCode = Boolean(nonEmptyString(detail.upstream_error_code))
+  return hasUpstreamStatus || hasSite || hasAttempt || hasUpstreamCode
 }
 
 function requestFailoverChannel(value?: RequestLogFailoverChannel | null): RequestFailoverChannel | null {
@@ -277,7 +289,9 @@ function requestCredentialNameValue(credential?: RequestLogCredential | null) {
   return nonEmptyString(credential?.name)
 }
 
-function requestFailoverStatusCode(channel: RequestLogFailoverChannel): number | null {
+export function requestFailoverStatusCode(
+  channel: Pick<RequestLogFailoverChannel, 'status_code' | 'upstream_status_code'>,
+): number | null {
   const upstream = positiveInteger(channel.upstream_status_code)
   if (upstream != null && upstream >= 100 && upstream <= 599) return upstream
   const status = positiveInteger(channel.status_code)

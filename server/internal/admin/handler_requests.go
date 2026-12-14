@@ -299,7 +299,6 @@ func requestLogPayload(item store.RequestLogDetail, includeMetadata bool) map[st
 		"stream_received_done":        requestMetadataBool(metadata, "stream_received_done"),
 		"stream_incomplete":           requestMetadataBool(metadata, "stream_incomplete"),
 		"stream_end_reason":           metadataString(metadata, "stream_end_reason"),
-		"stream_error_detail":         metadataString(metadata, "stream_error_detail"),
 		"stream_failure_scope":        metadata["stream_failure_scope"],
 		"pre_output_events_buffered":  requestMetadataInt64(metadata, "pre_output_events_buffered"),
 		"pre_output_failure_deferred": requestMetadataBool(metadata, "pre_output_failure_deferred"),
@@ -358,6 +357,7 @@ func requestLogPayload(item store.RequestLogDetail, includeMetadata bool) map[st
 		payload["failure_response"] = requestLogFailureResponse(metadata)
 	}
 	if includeMetadata {
+		payload["stream_error_detail"] = metadataString(metadata, "stream_error_detail")
 		payload["metadata"] = requestLogMetadataForResponse(metadata)
 	}
 
@@ -483,6 +483,9 @@ func requestLogCredentialAttemptsPayload(attempts []store.RequestLogDetail) []ma
 
 func requestLogFailureResponse(metadata map[string]any) any {
 	if value := nonEmptyMetadataValue(metadata["upstream_response"]); value != nil {
+		if detail, ok := streamEnvelopeErrorDetail(value, metadata); ok {
+			return parseFailureResponseDetail(detail)
+		}
 		return value
 	}
 	if value := nonEmptyMetadataValue(metadata["error_response"]); value != nil {
@@ -493,6 +496,21 @@ func requestLogFailureResponse(metadata map[string]any) any {
 		return nil
 	}
 	return parseFailureResponseDetail(detail)
+}
+
+func streamEnvelopeErrorDetail(value any, metadata map[string]any) (string, bool) {
+	envelope, ok := value.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	if _, hasCompleted := envelope["stream_completed"].(bool); !hasCompleted {
+		return "", false
+	}
+	if detail, ok := metadataString(envelope, "stream_error_detail").(string); ok {
+		return detail, true
+	}
+	detail, ok := metadataString(metadata, "stream_error_detail").(string)
+	return detail, ok
 }
 
 func nonEmptyMetadataValue(value any) any {

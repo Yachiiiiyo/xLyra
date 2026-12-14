@@ -575,12 +575,19 @@ func TestRequestLogPayloadProjectsUpstreamErrorCodeAndStreamErrorFallback(t *tes
 		"upstream_status_code": http.StatusOK,
 		"upstream_error_code":  "server_is_overloaded",
 		"stream_error_detail":  streamDetail,
+		"upstream_response": map[string]any{
+			"stream_completed":    false,
+			"stream_incomplete":   false,
+			"stream_end_reason":   "upstream_stream_error",
+			"stream_error_detail": streamDetail,
+			"usage":               map[string]any{"prompt_tokens": 0},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	payload := requestLogPayload(store.RequestLogDetail{
+	item := store.RequestLogDetail{
 		RequestLog: store.RequestLog{
 			ID:         uuid.New(),
 			RequestID:  "req_stream_overloaded",
@@ -589,17 +596,27 @@ func TestRequestLogPayloadProjectsUpstreamErrorCodeAndStreamErrorFallback(t *tes
 			ErrorType:  sql.NullString{String: "upstream_stream_error", Valid: true},
 			Metadata:   metadata,
 		},
-	}, false)
+	}
 
-	if payload["upstream_error_code"] != "server_is_overloaded" {
-		t.Fatalf("upstream_error_code = %#v, want server_is_overloaded", payload["upstream_error_code"])
+	listPayload := requestLogPayload(item, false)
+	if listPayload["upstream_error_code"] != "server_is_overloaded" {
+		t.Fatalf("list upstream_error_code = %#v, want server_is_overloaded", listPayload["upstream_error_code"])
 	}
-	if payload["stream_error_detail"] != streamDetail {
-		t.Fatalf("stream_error_detail = %#v, want %q", payload["stream_error_detail"], streamDetail)
+	if _, exists := listPayload["stream_error_detail"]; exists {
+		t.Fatalf("list payload must not duplicate stream_error_detail: %#v", listPayload["stream_error_detail"])
 	}
-	failureResp, ok := payload["failure_response"].(map[string]any)
-	if !ok || failureResp["type"] != "response.failed" {
-		t.Fatalf("failure_response = %#v, want parsed JSON object", payload["failure_response"])
+	listFailureResp, ok := listPayload["failure_response"].(map[string]any)
+	if !ok || listFailureResp["type"] != "response.failed" {
+		t.Fatalf("list failure_response = %#v, want parsed response.failed object", listPayload["failure_response"])
+	}
+
+	detailPayload := requestLogPayload(item, true)
+	if detailPayload["stream_error_detail"] != streamDetail {
+		t.Fatalf("detail stream_error_detail = %#v, want %q", detailPayload["stream_error_detail"], streamDetail)
+	}
+	detailFailureResp, ok := detailPayload["failure_response"].(map[string]any)
+	if !ok || detailFailureResp["type"] != "response.failed" {
+		t.Fatalf("detail failure_response = %#v, want parsed response.failed object", detailPayload["failure_response"])
 	}
 }
 
@@ -622,6 +639,47 @@ func TestRequestLogPayloadFailureResponsePrecedenceAndPlainStreamFallback(t *tes
 		resp, _ := payload["failure_response"].(map[string]any)
 		if resp["source"] != "upstream" {
 			t.Fatalf("failure_response = %#v, want upstream_response", payload["failure_response"])
+		}
+	})
+
+	t.Run("stream metadata envelope without stream_error_detail stays intact", func(t *testing.T) {
+		t.Parallel()
+		metadata, err := json.Marshal(map[string]any{
+			"upstream_response": map[string]any{
+				"stream_completed":  false,
+				"stream_end_reason": "upstream_stream_eof",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload := requestLogPayload(store.RequestLogDetail{
+			RequestLog: store.RequestLog{ID: uuid.New(), RequestID: "req_stream_eof", Success: false, Metadata: metadata},
+		}, false)
+		resp, _ := payload["failure_response"].(map[string]any)
+		if resp["stream_end_reason"] != "upstream_stream_eof" {
+			t.Fatalf("failure_response = %#v, want stream metadata envelope", payload["failure_response"])
+		}
+	})
+
+	t.Run("stream metadata envelope with truncated stream_error_detail falls back as string", func(t *testing.T) {
+		t.Parallel()
+		truncated := `{"type":"response.failed","response":{"error":{"code":"server_is_overloaded"`
+		metadata, err := json.Marshal(map[string]any{
+			"upstream_response": map[string]any{
+				"stream_completed":    false,
+				"stream_end_reason":   "upstream_stream_error",
+				"stream_error_detail": truncated,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload := requestLogPayload(store.RequestLogDetail{
+			RequestLog: store.RequestLog{ID: uuid.New(), RequestID: "req_stream_truncated", Success: false, Metadata: metadata},
+		}, false)
+		if payload["failure_response"] != truncated {
+			t.Fatalf("failure_response = %#v, want truncated stream_error_detail string", payload["failure_response"])
 		}
 	})
 

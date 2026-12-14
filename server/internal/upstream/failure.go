@@ -384,15 +384,15 @@ func transientMessage(value string) bool {
 		"unexpected eof",
 		"tls handshake timeout",
 		"server_is_overloaded",
+		"server_overloaded",
 		"overloaded_error",
-		"service_unavailable_error",
 		"service_unavailable",
 		"model_overloaded",
+		"engine_overloaded",
 		"capacity_exceeded",
+		"temporarily_unavailable",
 		"server is overloaded",
-		"server is currently overloaded",
 		"currently overloaded",
-		"service temporarily unavailable",
 		"temporarily unavailable",
 	} {
 		if strings.Contains(value, token) {

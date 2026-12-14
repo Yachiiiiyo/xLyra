@@ -25,6 +25,7 @@ import {
   requestCostFormula,
   requestDisplayPath,
   requestFailoverFailureReason,
+  requestFailoverStatusCode,
   requestFailoverTrace,
   type RequestFailoverChannel,
   type RequestFailoverCredentialAttempt,
@@ -33,6 +34,7 @@ import {
   requestGroupRatio,
   requestHasBillingDetails,
   requestIsFastBilling,
+  requestIsUpstreamFailure,
   requestMappedModel,
   requestModelName,
 } from '@/features/requests/lib/request-utils'
@@ -88,12 +90,12 @@ export function RequestDetailContent({ item }: { item: RequestLogItem }) {
   const failoverTrace = requestFailoverTrace(detail)
   const errorType = detail.error_type?.trim() || null
   const upstreamErrorCode = detail.upstream_error_code?.trim() || null
-  const failureReason = !detail.success && (errorType || upstreamErrorCode)
+  const failureReason = requestIsUpstreamFailure(detail) && (errorType || upstreamErrorCode)
     ? requestFailoverFailureReason(
         {
           errorType,
           upstreamErrorCode,
-          statusCode: detail.upstream_status_code ?? detail.status_code ?? null,
+          statusCode: requestFailoverStatusCode(detail),
         },
         t,
       )

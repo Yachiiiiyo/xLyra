@@ -397,7 +397,7 @@ func routeTraceAttemptPayload(item store.RequestLogDetail) map[string]any {
 		"created_at": timeString(item.CreatedAt),
 	}
 	if !item.Success {
-		payload["failure_response"] = valueOrFallback(metadata["upstream_response"], metadata["error_response"])
+		payload["failure_response"] = requestLogFailureResponse(metadata)
 	}
 	return payload
 }
