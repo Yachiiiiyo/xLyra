@@ -509,6 +509,9 @@ func (s *Service) MatchSiteModels(ctx context.Context, siteID uuid.UUID) ([]stor
 
 	needsAutoMatch := false
 	for _, model := range models {
+		if model.Status == "unavailable" {
+			continue
+		}
 		if !(model.MatchSource == "manual" && model.CanonicalID.Valid) {
 			needsAutoMatch = true
 			break
@@ -534,6 +537,10 @@ func (s *Service) MatchSiteModels(ctx context.Context, siteID uuid.UUID) ([]stor
 	}
 	matches := make([]modelMatch, 0, len(models))
 	for _, model := range models {
+		if model.Status == "unavailable" {
+			matches = append(matches, modelMatch{model: model})
+			continue
+		}
 		if model.MatchSource == "manual" && model.CanonicalID.Valid {
 			matches = append(matches, modelMatch{model: model, canonical: store.CanonicalModel{ID: model.CanonicalID.UUID}})
 			continue
@@ -553,6 +560,10 @@ func (s *Service) MatchSiteModels(ctx context.Context, siteID uuid.UUID) ([]stor
 		canonicalRepo := store.NewCanonicalModelRepository(tx)
 		canonicalIDs := make([]uuid.UUID, 0, len(matches))
 		for _, match := range matches {
+			if match.model.Status == "unavailable" {
+				matched = append(matched, match.model)
+				continue
+			}
 			canonicalIDs = append(canonicalIDs, match.canonical.ID)
 			if match.model.MatchSource == "manual" && match.model.CanonicalID.Valid {
 				matched = append(matched, match.model)
@@ -664,7 +675,7 @@ func ReconcileCanonicalCategories(ctx context.Context, db store.Tx, canonicalIDs
 		if err != nil {
 			return err
 		}
-		if canonical.Status != "active" {
+		if canonical.Status != "active" || canonical.PricingSource == store.CanonicalPricingSourceCatalog {
 			return nil
 		}
 		siteModels, err := siteModelRepo.ListByCanonical(ctx, canonicalID)
@@ -689,24 +700,32 @@ func ReconcileCanonicalCategories(ctx context.Context, db store.Tx, canonicalIDs
 	for _, canonical := range canonicals {
 		canonicalByID[canonical.ID] = canonical
 	}
-	siteModels, err := siteModelRepo.ListByCanonicalIDs(ctx, uniqueIDs)
-	if err != nil {
-		return err
-	}
-	modelsByCanonicalID := make(map[uuid.UUID][]store.SiteModel, len(uniqueIDs))
-	for _, siteModel := range siteModels {
-		if siteModel.CanonicalID.Valid {
-			modelsByCanonicalID[siteModel.CanonicalID.UUID] = append(modelsByCanonicalID[siteModel.CanonicalID.UUID], siteModel)
-		}
-	}
+	reconcileIDs := make([]uuid.UUID, 0, len(uniqueIDs))
 	for _, canonicalID := range uniqueIDs {
 		canonical, ok := canonicalByID[canonicalID]
 		if !ok {
 			return fmt.Errorf("get canonical model: %w", gorm.ErrRecordNotFound)
 		}
-		if canonical.Status != "active" {
+		if canonical.Status != "active" || canonical.PricingSource == store.CanonicalPricingSourceCatalog {
 			continue
 		}
+		reconcileIDs = append(reconcileIDs, canonicalID)
+	}
+	if len(reconcileIDs) == 0 {
+		return nil
+	}
+	siteModels, err := siteModelRepo.ListByCanonicalIDs(ctx, reconcileIDs)
+	if err != nil {
+		return err
+	}
+	modelsByCanonicalID := make(map[uuid.UUID][]store.SiteModel, len(reconcileIDs))
+	for _, siteModel := range siteModels {
+		if siteModel.CanonicalID.Valid {
+			modelsByCanonicalID[siteModel.CanonicalID.UUID] = append(modelsByCanonicalID[siteModel.CanonicalID.UUID], siteModel)
+		}
+	}
+	for _, canonicalID := range reconcileIDs {
+		canonical := canonicalByID[canonicalID]
 		category := categoryFromSiteModelProtocols(canonical.ModelKey, modelsByCanonicalID[canonicalID])
 		if canonical.Category == category {
 			continue
@@ -1075,6 +1094,9 @@ func (s *Service) matchOrCreateCanonicalWithIndex(ctx context.Context, repo stor
 
 	if keyFound {
 		if keyModel.Status == "archived" {
+			if model.Status == "unavailable" {
+				return keyModel, 100, nil
+			}
 			restored, err := repo.Restore(ctx, keyModel.ID)
 			if err != nil {
 				return store.CanonicalModel{}, 0, err
@@ -1090,6 +1112,9 @@ func (s *Service) matchOrCreateCanonicalWithIndex(ctx context.Context, repo stor
 
 	if aliasFound {
 		if aliasModel.Status == "archived" {
+			if model.Status == "unavailable" {
+				return aliasModel, 95, nil
+			}
 			restored, err := repo.Restore(ctx, aliasModel.ID)
 			if err != nil {
 				return store.CanonicalModel{}, 0, err

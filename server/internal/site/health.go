@@ -20,6 +20,7 @@ import (
 const siteHealthRecentLimit = 20
 const siteHealthCooldownDuration = 15 * time.Minute
 const siteHealthDataRetention = 24 * time.Hour
+const siteHealthPersistTimeout = 5 * time.Second
 
 type HealthResult struct {
 	Site       store.Site
@@ -63,8 +64,10 @@ func (s *Service) CheckSiteHealth(ctx context.Context, siteID uuid.UUID, source 
 	// caller's context is done, so the write uses a context that can reach
 	// the database. Account rows are left untouched.
 	persistCtx := ctx
-	if ctx.Err() != nil && check.errorType == "timeout" {
-		persistCtx = context.WithoutCancel(ctx)
+	if !errors.Is(ctx.Err(), context.Canceled) || check.errorType == "timeout" {
+		var cancelPersist context.CancelFunc
+		persistCtx, cancelPersist = context.WithTimeout(context.WithoutCancel(ctx), siteHealthPersistTimeout)
+		defer cancelPersist()
 	}
 	now := time.Now()
 	latencyMS := int64(check.latency / time.Millisecond)

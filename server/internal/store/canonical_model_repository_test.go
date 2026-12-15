@@ -329,3 +329,106 @@ func TestCanonicalModelRepositoryListByIDsBatchesWithInClauseOffline(t *testing.
 		t.Fatalf("ListByIDs got=%d queries=%d inValues=%d, want 2/1/2", len(got), queryCalls, len(capturedValues))
 	}
 }
+
+func TestCanonicalModelRepositoryArchiveUnusedAutoCreatedFiltersAndChunksOffline(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	t.Run("skips site and site model queries when no auto-created candidates exist", func(t *testing.T) {
+		t.Parallel()
+
+		db := storeRepositoryOfflineGorm(t)
+		siteQueries := 0
+		siteModelQueries := 0
+		storeReplaceQueryCallback(t, db, func(tx *gorm.DB) {
+			switch dest := tx.Statement.Dest.(type) {
+			case *[]CanonicalModel:
+				*dest = []CanonicalModel{
+					{ID: uuid.New(), ModelKey: "catalog-model", Status: "active", Capabilities: JSON(`{}`)},
+				}
+				tx.Statement.RowsAffected = 1
+			case *[]Site:
+				siteQueries++
+			case *[]SiteModel:
+				siteModelQueries++
+			}
+		})
+
+		archived, err := NewCanonicalModelRepository(db).ArchiveUnusedAutoCreated(ctx)
+		if err != nil {
+			t.Fatalf("ArchiveUnusedAutoCreated returned error: %v", err)
+		}
+		if archived != 0 || siteQueries != 0 || siteModelQueries != 0 {
+			t.Fatalf("archived=%d siteQueries=%d siteModelQueries=%d, want 0/0/0", archived, siteQueries, siteModelQueries)
+		}
+	})
+
+	t.Run("selects narrow columns and scopes site models by candidate ids", func(t *testing.T) {
+		t.Parallel()
+
+		siteID := uuid.New()
+		usedID := uuid.New()
+		unusedID := uuid.New()
+
+		db := storeRepositoryOfflineGorm(t)
+		var siteSelectCols []string
+		var siteModelSelectCols []string
+		var siteModelInValues []any
+		var archivedIDs []uuid.UUID
+
+		storeReplaceQueryCallback(t, db, func(tx *gorm.DB) {
+			switch dest := tx.Statement.Dest.(type) {
+			case *[]CanonicalModel:
+				*dest = []CanonicalModel{
+					{ID: usedID, ModelKey: "used-auto", Status: "active", Capabilities: JSON(`{"auto_created":true,"source":"catalog_match"}`)},
+					{ID: unusedID, ModelKey: "unused-auto", Status: "active", Capabilities: JSON(`{"auto_created":true,"source":"catalog_match"}`)},
+				}
+				tx.Statement.RowsAffected = 2
+			case *[]Site:
+				if sel, ok := tx.Statement.Clauses[clause.Select{}.Name()].Expression.(clause.Select); ok {
+					for _, col := range sel.Columns {
+						siteSelectCols = append(siteSelectCols, col.Name)
+					}
+				}
+				*dest = []Site{{ID: siteID, Status: "active"}}
+				tx.Statement.RowsAffected = 1
+			case *[]SiteModel:
+				if sel, ok := tx.Statement.Clauses[clause.Select{}.Name()].Expression.(clause.Select); ok {
+					for _, col := range sel.Columns {
+						siteModelSelectCols = append(siteModelSelectCols, col.Name)
+					}
+				}
+				if where, ok := tx.Statement.Clauses["WHERE"].Expression.(clause.Where); ok {
+					for _, expr := range where.Exprs {
+						if inExpr, ok := expr.(clause.IN); ok {
+							siteModelInValues = append(siteModelInValues, inExpr.Values...)
+						}
+					}
+				}
+				*dest = []SiteModel{
+					{SiteID: siteID, CanonicalID: uuid.NullUUID{UUID: usedID, Valid: true}, Status: "active"},
+					{SiteID: siteID, CanonicalID: uuid.NullUUID{UUID: unusedID, Valid: true}, Status: "unavailable"},
+				}
+				tx.Statement.RowsAffected = 2
+			}
+		})
+		storeReplaceUpdateCallback(t, db, func(tx *gorm.DB) {
+			if item, ok := tx.Statement.Dest.(*CanonicalModel); ok {
+				archivedIDs = append(archivedIDs, item.ID)
+			}
+			tx.Statement.RowsAffected = 1
+		})
+
+		archived, err := NewCanonicalModelRepository(db).ArchiveUnusedAutoCreated(ctx)
+		if err != nil {
+			t.Fatalf("ArchiveUnusedAutoCreated returned error: %v", err)
+		}
+		if archived != 1 || len(archivedIDs) != 1 || archivedIDs[0] != unusedID {
+			t.Fatalf("archived=%d ids=%v, want 1 and [%s]", archived, archivedIDs, unusedID)
+		}
+		if len(siteSelectCols) != 2 || len(siteModelSelectCols) != 3 || len(siteModelInValues) != 2 {
+			t.Fatalf("clauses siteCols=%v siteModelCols=%v inValues=%d", siteSelectCols, siteModelSelectCols, len(siteModelInValues))
+		}
+	})
+}

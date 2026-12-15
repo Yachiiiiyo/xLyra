@@ -1000,6 +1000,12 @@ func (h Handler) handleStreamResponse(
 			result.errorMessage = proxyErr.Error()
 		} else if streamSucceeded(capture) {
 			result.success = true
+		} else if capture.endReason == "upstream_stream_error" || capture.endReason == "tool_call_arguments_invalid_json" {
+			if !responseStarted && capture.endReason == "upstream_stream_error" {
+				result.statusCode = http.StatusBadGateway
+			}
+			result.errorType = streamErrorTypeFromEndReason(capture.endReason)
+			result.errorMessage = streamErrorMessageFromEndReason(capture.endReason)
 		} else {
 			if responseStarted {
 				result.statusCode = 499

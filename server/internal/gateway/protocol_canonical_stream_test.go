@@ -442,6 +442,15 @@ func TestResponsesStreamPreOutputDispositionForLine(t *testing.T) {
 		{name: "in progress", line: "data: {\"type\":\"response.in_progress\"}\n", want: responsesPreOutputDefer},
 		{name: "queued", line: "data: {\"type\":\"response.queued\"}\n", want: responsesPreOutputDefer},
 		{name: "metadata", line: "data: {\"type\":\"response.metadata\",\"response\":{\"id\":\"resp_1\"}}\n", want: responsesPreOutputDefer},
+		{name: "vendor timing", line: "data: {\"type\":\"vendor.timing\",\"ttft_ms\":12}\n", want: responsesPreOutputDefer},
+		{name: "proxy heartbeat", line: "data: {\"type\":\"proxy.heartbeat\",\"seq\":1}\n", want: responsesPreOutputDefer},
+		{name: "vendor keepalive", line: "data: {\"type\":\"vendor.keepalive\"}\n", want: responsesPreOutputDefer},
+		{name: "vendor ping", line: "data: {\"type\":\"vendor.ping\"}\n", want: responsesPreOutputDefer},
+		{name: "vendor metadata", line: "data: {\"type\":\"vendor.metadata\",\"trace\":\"t1\"}\n", want: responsesPreOutputDefer},
+		{name: "bare timing", line: "data: {\"type\":\"timing\",\"ms\":5}\n", want: responsesPreOutputDefer},
+		{name: "bare heartbeat", line: "data: {\"type\":\"heartbeat\"}\n", want: responsesPreOutputDefer},
+		{name: "bare metadata", line: "data: {\"type\":\"metadata\",\"region\":\"us\"}\n", want: responsesPreOutputDefer},
+		{name: "telemetry with business delta commits", line: "data: {\"type\":\"vendor.timing\",\"delta\":\"hello\"}\n", want: responsesPreOutputCommit},
 		{name: "keepalive", line: "data: {\"type\":\"keepalive\"}\n", want: responsesPreOutputDefer},
 		{name: "ping", line: "data: {\"type\":\"ping\"}\n", want: responsesPreOutputDefer},
 		{name: "empty message item", line: "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"message\",\"content\":[]}}\n", want: responsesPreOutputDefer},
@@ -720,6 +729,29 @@ func TestProxyResponsesStreamPassthroughCommitsAfterBufferedMetadata(t *testing.
 		t.Fatalf("buffered pre-output events = %d, want 3", capture.preOutputEventsBuffered)
 	}
 	assertGatewayBodyContainsAll(t, rec.Body.String(), "response.created", "response.in_progress", "response.metadata", "response.output_text.delta", "hello")
+}
+
+func TestProxyResponsesStreamPassthroughDefersTelemetryBeforeFailure(t *testing.T) {
+	t.Parallel()
+
+	rec, capture, started, err := proxyResponsesStreamPassthroughTest(t,
+		gatewaySSEEvent("vendor.timing", `{"type":"vendor.timing","stage":"dispatch","ms":18}`)+
+			gatewaySSEEvent("response.created", `{"type":"response.created","response":{"id":"resp_telemetry_fail"}}`)+
+			gatewaySSEEvent("response.in_progress", `{"type":"response.in_progress","response":{"id":"resp_telemetry_fail","status":"in_progress"}}`)+
+			gatewaySSEEvent("response.failed", `{"type":"response.failed","response":{"id":"resp_telemetry_fail","status":"failed","error":{"type":"server_error","code":"upstream_error","message":"upstream overloaded"}}}`),
+	)
+	if err != nil {
+		t.Fatalf("proxyResponsesStreamPassthrough returned error: %v", err)
+	}
+	if started || !capture.preOutputFailureDeferred || capture.preOutputCommitEventType != "" || capture.endReason != "upstream_stream_error" || capture.semanticFailure == nil {
+		t.Fatalf("expected deferred telemetry failure without commit, started=%v capture=%+v", started, capture)
+	}
+	if capture.preOutputEventsBuffered != 3 {
+		t.Fatalf("buffered pre-output events = %d, want 3", capture.preOutputEventsBuffered)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("pre-output telemetry failure leaked downstream: %q", rec.Body.String())
+	}
 }
 
 func TestProxyResponsesStreamPassthroughDefersOverloadAfterEmptyOutputItem(t *testing.T) {

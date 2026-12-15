@@ -233,7 +233,9 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 	reader := bufio.NewReader(resp.Body)
 	for {
 		if err := ctx.Err(); err != nil {
-			capture.endReason = "downstream_client_cancelled"
+			if capture.endReason == "" {
+				capture.endReason = "downstream_client_cancelled"
+			}
 			if flushErr := flushPreOutput(); flushErr != nil {
 				return capture, headersWritten, flushErr
 			}

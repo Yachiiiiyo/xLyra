@@ -702,3 +702,130 @@ func TestReconcileCategoriesSkipsUnchangedCanonicalModels(t *testing.T) {
 		t.Fatalf("getByIDCalls=%d updatedIDs=%v, want 1 and [%s]", canonicalGetByIDCalls, updatedIDs, canonDiff)
 	}
 }
+
+func TestMatchSiteModelsSkipsUnavailableModelsAndDoesNotRestoreArchived(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	siteID := uuid.New()
+	activeCanonID := uuid.New()
+	archivedCanonID := uuid.New()
+	activeSiteModelID := uuid.New()
+	unavailableSiteModelID := uuid.New()
+
+	db := catalogTransactionPostgresGorm(t)
+	canonicalUpdates := 0
+	siteModelUpdates := 0
+
+	models := []store.CanonicalModel{
+		{ID: activeCanonID, ModelKey: "gpt-5", DisplayName: "GPT-5", Provider: "openai", Category: "chat", Status: "active"},
+		{ID: archivedCanonID, ModelKey: "retired-custom", DisplayName: "retired-custom", Provider: "unknown", Category: "chat", Status: "archived", Capabilities: store.JSON(`{"auto_created":true,"source":"catalog_match"}`)},
+	}
+	siteModels := []store.SiteModel{
+		{ID: activeSiteModelID, SiteID: siteID, CanonicalID: uuid.NullUUID{UUID: activeCanonID, Valid: true}, UpstreamName: "gpt-5", Status: "active", MatchSource: "auto", MatchConfidence: 100},
+		{ID: unavailableSiteModelID, SiteID: siteID, CanonicalID: uuid.NullUUID{UUID: archivedCanonID, Valid: true}, UpstreamName: "retired-custom", Status: "unavailable", MatchSource: "auto", MatchConfidence: 100},
+	}
+
+	replaceCatalogQueryCallback(t, db, func(tx *gorm.DB) {
+		switch dest := tx.Statement.Dest.(type) {
+		case *[]store.CanonicalModel:
+			*dest = append([]store.CanonicalModel(nil), models...)
+			tx.Statement.RowsAffected = int64(len(*dest))
+		case *store.CanonicalModel:
+			id, _ := extractUUIDClause(tx, "id")
+			for _, m := range models {
+				if m.ID == id {
+					*dest = m
+					tx.Statement.RowsAffected = 1
+					return
+				}
+			}
+			tx.AddError(gorm.ErrRecordNotFound)
+		case *[]store.CanonicalModelAlias:
+			*dest = nil
+			tx.Statement.RowsAffected = 0
+		case *[]store.SiteModel:
+			*dest = append([]store.SiteModel(nil), siteModels...)
+			tx.Statement.RowsAffected = int64(len(*dest))
+		case *[]store.Site:
+			*dest = []store.Site{{ID: siteID, Status: "active", Enabled: true}}
+			tx.Statement.RowsAffected = 1
+		}
+	})
+	replaceCatalogUpdateCallback(t, db, func(tx *gorm.DB) {
+		switch tx.Statement.Dest.(type) {
+		case *store.CanonicalModel:
+			canonicalUpdates++
+		case *store.SiteModel:
+			siteModelUpdates++
+		}
+		tx.Statement.RowsAffected = 1
+	})
+
+	svc := NewService(catalogStoreWithGorm(t, db))
+	matched, err := svc.MatchSiteModels(ctx, siteID)
+	if err != nil {
+		t.Fatalf("MatchSiteModels returned error: %v", err)
+	}
+	if len(matched) != 2 {
+		t.Fatalf("matched count = %d, want 2", len(matched))
+	}
+	if canonicalUpdates != 0 || siteModelUpdates != 0 {
+		t.Fatalf("writes canonical=%d siteModels=%d, want 0/0", canonicalUpdates, siteModelUpdates)
+	}
+}
+
+func TestReconcileCanonicalCategoriesSkipsCatalogPricingSource(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	catalogA := uuid.New()
+	catalogB := uuid.New()
+
+	db := catalogPostgresGorm(t)
+	siteModelQueries := 0
+	canonicalUpdates := 0
+	canonicals := []store.CanonicalModel{
+		{ID: catalogA, ModelKey: "catalog-model-a", Category: "chat", Status: "active", PricingSource: store.CanonicalPricingSourceCatalog},
+		{ID: catalogB, ModelKey: "catalog-model-b", Category: "chat", Status: "active", PricingSource: store.CanonicalPricingSourceCatalog},
+	}
+
+	replaceCatalogQueryCallback(t, db, func(tx *gorm.DB) {
+		switch dest := tx.Statement.Dest.(type) {
+		case *[]store.CanonicalModel:
+			*dest = append([]store.CanonicalModel(nil), canonicals...)
+			tx.Statement.RowsAffected = int64(len(*dest))
+		case *store.CanonicalModel:
+			id, _ := extractUUIDClause(tx, "id")
+			for _, m := range canonicals {
+				if m.ID == id {
+					*dest = m
+					tx.Statement.RowsAffected = 1
+					return
+				}
+			}
+			tx.AddError(gorm.ErrRecordNotFound)
+		case *[]store.SiteModel:
+			siteModelQueries++
+			*dest = []store.SiteModel{
+				{ID: uuid.New(), CanonicalID: uuid.NullUUID{UUID: catalogA, Valid: true}, Capabilities: store.JSON(`{"supported_endpoint_types":["openai-image"]}`)},
+				{ID: uuid.New(), CanonicalID: uuid.NullUUID{UUID: catalogB, Valid: true}, Capabilities: store.JSON(`{"supported_endpoint_types":["openai-image"]}`)},
+			}
+			tx.Statement.RowsAffected = 2
+		}
+	})
+	replaceCatalogUpdateCallback(t, db, func(tx *gorm.DB) {
+		canonicalUpdates++
+		tx.Statement.RowsAffected = 1
+	})
+
+	if err := ReconcileCanonicalCategories(ctx, db, catalogA); err != nil {
+		t.Fatalf("single ReconcileCanonicalCategories returned error: %v", err)
+	}
+	if err := ReconcileCanonicalCategories(ctx, db, catalogA, catalogB); err != nil {
+		t.Fatalf("batch ReconcileCanonicalCategories returned error: %v", err)
+	}
+	if siteModelQueries != 0 || canonicalUpdates != 0 {
+		t.Fatalf("siteModelQueries=%d canonicalUpdates=%d, want 0/0", siteModelQueries, canonicalUpdates)
+	}
+}

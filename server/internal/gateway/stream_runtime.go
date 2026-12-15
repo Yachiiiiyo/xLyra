@@ -97,7 +97,9 @@ func proxyUpstreamStreamSanitized(
 
 	for {
 		if err := ctx.Err(); err != nil {
-			capture.endReason = "downstream_client_cancelled"
+			if capture.endReason == "" {
+				capture.endReason = "downstream_client_cancelled"
+			}
 			if headersWritten {
 				return capture, true, err
 			}
@@ -112,7 +114,9 @@ func proxyUpstreamStreamSanitized(
 				writeHeaders()
 			}
 			if writeErr := writeChunk(line); writeErr != nil {
-				capture.endReason = "downstream_stream_write_failed"
+				if capture.endReason == "" {
+					capture.endReason = "downstream_stream_write_failed"
+				}
 				return capture, headersWritten, writeErr
 			}
 			if inspectLine != nil {
@@ -125,7 +129,9 @@ func proxyUpstreamStreamSanitized(
 		}
 		if client != nil {
 			if finishErr := client.Finish(); finishErr != nil {
-				capture.endReason = "downstream_stream_write_failed"
+				if capture.endReason == "" {
+					capture.endReason = "downstream_stream_write_failed"
+				}
 				return capture, headersWritten, finishErr
 			}
 		}

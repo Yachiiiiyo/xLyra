@@ -118,7 +118,9 @@ func proxyResponsesStreamPassthrough(ctx context.Context, w http.ResponseWriter,
 	}
 	for {
 		if err := ctx.Err(); err != nil {
-			capture.endReason = "downstream_client_cancelled"
+			if capture.endReason == "" {
+				capture.endReason = "downstream_client_cancelled"
+			}
 			return capture, headersWritten, err
 		}
 		var line []byte
@@ -165,7 +167,9 @@ func proxyResponsesStreamPassthrough(ctx context.Context, w http.ResponseWriter,
 				}
 			}
 			if writeErr := writeLine(line); writeErr != nil {
-				capture.endReason = "downstream_stream_write_failed"
+				if capture.endReason == "" {
+					capture.endReason = "downstream_stream_write_failed"
+				}
 				return capture, headersWritten, writeErr
 			}
 			inspectResponsesStreamLine(line, &capture)
@@ -175,7 +179,9 @@ func proxyResponsesStreamPassthrough(ctx context.Context, w http.ResponseWriter,
 		}
 		if err == io.EOF {
 			if finishErr := finishClient(); finishErr != nil {
-				capture.endReason = "downstream_stream_write_failed"
+				if capture.endReason == "" {
+					capture.endReason = "downstream_stream_write_failed"
+				}
 				return capture, headersWritten, finishErr
 			}
 			if capture.streamCompleted {
@@ -193,7 +199,9 @@ func proxyResponsesStreamPassthrough(ctx context.Context, w http.ResponseWriter,
 			return capture, headersWritten, nil
 		}
 		if finishErr := finishClient(); finishErr != nil {
-			capture.endReason = "downstream_stream_write_failed"
+			if capture.endReason == "" {
+				capture.endReason = "downstream_stream_write_failed"
+			}
 			return capture, headersWritten, finishErr
 		}
 		if capture.endReason == "" && (capture.streamCompleted || capture.sawDone) {
@@ -300,8 +308,23 @@ func responsesStreamPreOutputInspectLine(line []byte) (responsesPreOutputDisposi
 		}
 		return responsesPreOutputDefer, commitType, nil
 	default:
+		if isResponsesPreOutputTelemetryEvent(eventType) && !responsesEventHasBusinessOutput(event) {
+			return responsesPreOutputDefer, commitType, nil
+		}
 		return responsesPreOutputCommit, commitType, nil
 	}
+}
+
+func isResponsesPreOutputTelemetryEvent(eventType string) bool {
+	switch eventType {
+	case "timing", "heartbeat", "metadata":
+		return true
+	}
+	return strings.HasSuffix(eventType, ".timing") ||
+		strings.HasSuffix(eventType, ".heartbeat") ||
+		strings.HasSuffix(eventType, ".keepalive") ||
+		strings.HasSuffix(eventType, ".ping") ||
+		strings.HasSuffix(eventType, ".metadata")
 }
 
 func truncatePreOutputCommitEventType(value string) string {

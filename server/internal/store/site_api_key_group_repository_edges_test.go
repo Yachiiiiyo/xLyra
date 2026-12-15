@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -59,6 +60,82 @@ func TestSiteAPIKeyModelUpsertCreatesDefaultsOffline(t *testing.T) {
 	}
 }
 
+func TestSiteAPIKeyModelUpsertSkipsSaveWhenUnchangedOffline(t *testing.T) {
+	t.Parallel()
+
+	siteID := uuid.New()
+	credentialID := uuid.New()
+	siteModelID := uuid.New()
+	initialTime := time.Date(2026, 6, 23, 8, 0, 0, 0, time.UTC)
+	existing := SiteAPIKeyModel{
+		ID:                uuid.New(),
+		SiteID:            siteID,
+		SiteCredentialID:  credentialID,
+		SiteModelID:       uuid.NullUUID{UUID: siteModelID, Valid: true},
+		UpstreamModelName: "gpt-test",
+		DisplayName:       "GPT Test",
+		Available:         true,
+		Enabled:           true,
+		Raw:               JSON(`{"a":1,"b":2}`),
+		LastSeenAt:        sql.NullTime{Time: initialTime, Valid: true},
+		LastSyncedAt:      sql.NullTime{Time: initialTime, Valid: true},
+	}
+
+	db := storeRepositoryOfflineGorm(t)
+	storeReplaceQueryCallback(t, db, func(tx *gorm.DB) {
+		dest, ok := tx.Statement.Dest.(*SiteAPIKeyModel)
+		if !ok {
+			tx.AddError(errors.New("unexpected site api key model destination"))
+			return
+		}
+		*dest = existing
+		tx.Statement.RowsAffected = 1
+	})
+	saveCalls := 0
+	storeReplaceUpdateCallback(t, db, func(tx *gorm.DB) {
+		saveCalls++
+		tx.Statement.RowsAffected = 1
+	})
+
+	repo := NewSiteAPIKeyModelRepository(db)
+	later := initialTime.Add(15 * time.Minute)
+	if _, err := repo.Upsert(context.Background(), UpsertSiteAPIKeyModelParams{
+		SiteID:            siteID,
+		SiteCredentialID:  credentialID,
+		SiteModelID:       siteModelID,
+		UpstreamModelName: "gpt-test",
+		DisplayName:       "GPT Test",
+		Available:         true,
+		Enabled:           true,
+		Raw:               JSON(`{"b":2,"a":1}`),
+		LastSeenAt:        later,
+		LastSyncedAt:      later,
+	}); err != nil {
+		t.Fatalf("unchanged Upsert returned error: %v", err)
+	}
+	if saveCalls != 0 {
+		t.Fatalf("saveCalls after unchanged upsert = %d, want 0", saveCalls)
+	}
+
+	if _, err := repo.Upsert(context.Background(), UpsertSiteAPIKeyModelParams{
+		SiteID:            siteID,
+		SiteCredentialID:  credentialID,
+		SiteModelID:       siteModelID,
+		UpstreamModelName: "gpt-test",
+		DisplayName:       "GPT Test Updated",
+		Available:         true,
+		Enabled:           true,
+		Raw:               JSON(`{"b":2,"a":1}`),
+		LastSeenAt:        later,
+		LastSyncedAt:      later,
+	}); err != nil {
+		t.Fatalf("changed Upsert returned error: %v", err)
+	}
+	if saveCalls != 1 {
+		t.Fatalf("saveCalls after changed upsert = %d, want 1", saveCalls)
+	}
+}
+
 func TestSiteAPIKeyModelMarkUnavailableExceptSavesOnlyStaleOffline(t *testing.T) {
 	t.Parallel()
 
@@ -74,6 +151,7 @@ func TestSiteAPIKeyModelMarkUnavailableExceptSavesOnlyStaleOffline(t *testing.T)
 		*items = []SiteAPIKeyModel{
 			{ID: uuid.New(), SiteID: siteID, SiteCredentialID: credentialID, UpstreamModelName: "keep", Available: true, Enabled: true},
 			{ID: uuid.New(), SiteID: siteID, SiteCredentialID: credentialID, UpstreamModelName: "stale", Available: true, Enabled: true},
+			{ID: uuid.New(), SiteID: siteID, SiteCredentialID: credentialID, UpstreamModelName: "already-unavailable", Available: false, Enabled: true},
 		}
 		tx.Statement.RowsAffected = int64(len(*items))
 	})

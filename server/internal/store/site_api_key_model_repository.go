@@ -177,20 +177,37 @@ func (r SiteAPIKeyModelRepository) Upsert(ctx context.Context, params UpsertSite
 	if err != nil && err != gorm.ErrRecordNotFound {
 		return SiteAPIKeyModel{}, fmt.Errorf("upsert site api key model: %w", err)
 	}
+	nextSiteModelID := model.SiteModelID
+	if binding := nullUUIDFromAny(params.SiteModelID); binding.Valid || err == gorm.ErrRecordNotFound {
+		nextSiteModelID = binding
+	}
+	nextRaw := mergeSiteAPIKeyModelRaw(model.Raw, jsonDefault(params.Raw, "{}"))
+	nextLastSeenAt := nullTimeFromAny(params.LastSeenAt)
+	nextLastSyncedAt := nullTimeFromAny(params.LastSyncedAt)
+	if err == nil &&
+		model.SiteID == params.SiteID &&
+		model.SiteCredentialID == params.SiteCredentialID &&
+		model.SiteModelID == nextSiteModelID &&
+		model.UpstreamModelName == params.UpstreamModelName &&
+		model.DisplayName == params.DisplayName &&
+		model.Available == params.Available &&
+		model.LastSeenAt.Valid == nextLastSeenAt.Valid &&
+		model.LastSyncedAt.Valid == nextLastSyncedAt.Valid &&
+		jsonSemanticEqual(model.Raw, nextRaw) {
+		return model, nil
+	}
 	model.SiteID = params.SiteID
 	model.SiteCredentialID = params.SiteCredentialID
-	if binding := nullUUIDFromAny(params.SiteModelID); binding.Valid || err == gorm.ErrRecordNotFound {
-		model.SiteModelID = binding
-	}
+	model.SiteModelID = nextSiteModelID
 	model.UpstreamModelName = params.UpstreamModelName
 	model.DisplayName = params.DisplayName
 	model.Available = params.Available
 	if err == gorm.ErrRecordNotFound {
 		model.Enabled = params.Enabled
 	}
-	model.Raw = mergeSiteAPIKeyModelRaw(model.Raw, jsonDefault(params.Raw, "{}"))
-	model.LastSeenAt = nullTimeFromAny(params.LastSeenAt)
-	model.LastSyncedAt = nullTimeFromAny(params.LastSyncedAt)
+	model.Raw = nextRaw
+	model.LastSeenAt = nextLastSeenAt
+	model.LastSyncedAt = nextLastSyncedAt
 	if err == gorm.ErrRecordNotFound {
 		if err := db.Create(&model).Error; err != nil {
 			return SiteAPIKeyModel{}, fmt.Errorf("upsert site api key model: %w", err)
@@ -279,6 +296,9 @@ func (r SiteAPIKeyModelRepository) MarkUnavailableExcept(ctx context.Context, si
 	now := time.Now()
 	db := r.db.WithContext(ctx)
 	for _, model := range models {
+		if !model.Available {
+			continue
+		}
 		if _, ok := seen[model.UpstreamModelName]; ok || model.Manual() {
 			continue
 		}
@@ -300,6 +320,12 @@ func (r SiteAPIKeyModelRepository) BindSiteModel(ctx context.Context, siteID uui
 	if err := r.db.WithContext(ctx).
 		Model(&SiteAPIKeyModel{}).
 		Where(&SiteAPIKeyModel{SiteID: siteID, UpstreamModelName: upstreamModelName}).
+		Clauses(clause.Where{Exprs: []clause.Expression{
+			clause.Or(
+				clause.Eq{Column: clause.Column{Name: "site_model_id"}, Value: nil},
+				clause.Neq{Column: clause.Column{Name: "site_model_id"}, Value: siteModelID},
+			),
+		}}).
 		Updates(map[string]any{"site_model_id": siteModelID}).Error; err != nil {
 		return fmt.Errorf("bind api key models to site model: %w", err)
 	}

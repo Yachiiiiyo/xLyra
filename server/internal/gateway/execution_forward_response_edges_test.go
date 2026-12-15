@@ -602,6 +602,188 @@ func TestHandleStreamResponseDownstreamCancelAfterHeadersUses499(t *testing.T) {
 	}
 }
 
+func TestHandleStreamResponsePreservesUpstreamStreamErrorOnClientCancel(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		endReason      string
+		started        bool
+		wantSuccess    bool
+		wantStatusCode int
+		wantErrorType  string
+	}{
+		{
+			name:           "upstream error after headers stays upstream_stream_error",
+			endReason:      "upstream_stream_error",
+			started:        true,
+			wantSuccess:    false,
+			wantStatusCode: http.StatusOK,
+			wantErrorType:  "upstream_stream_error",
+		},
+		{
+			name:           "upstream error before headers uses 502",
+			endReason:      "upstream_stream_error",
+			started:        false,
+			wantSuccess:    false,
+			wantStatusCode: http.StatusBadGateway,
+			wantErrorType:  "upstream_stream_error",
+		},
+		{
+			name:           "invalid tool call arguments stays tool_call_arguments_invalid_json",
+			endReason:      "tool_call_arguments_invalid_json",
+			started:        true,
+			wantSuccess:    false,
+			wantStatusCode: http.StatusOK,
+			wantErrorType:  "tool_call_arguments_invalid_json",
+		},
+		{
+			name:           "response incomplete after headers stays succeeded",
+			endReason:      "response_incomplete",
+			started:        true,
+			wantSuccess:    true,
+			wantStatusCode: http.StatusOK,
+			wantErrorType:  "",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			result := Handler{logger: gatewayDiscardLogger()}.handleStreamResponse(
+				context.Background(),
+				httptest.NewRecorder(),
+				"req-forward",
+				uuid.New(),
+				uuid.New(),
+				routeengine.Candidate{Site: routeengine.CandidateSite{Name: "site-a"}},
+				&testGatewayProtocol{
+					streamCapture: streamCaptureState{endReason: test.endReason, firstByteLatency: 9},
+					streamStarted: test.started,
+					streamErr:     context.Canceled,
+				},
+				&http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader("")),
+				},
+				gatewayAttemptResult{attempt: 1, downstreamPath: gatewayEndpointResponses, stream: true},
+				time.Now(),
+			)
+
+			if result.success != test.wantSuccess || result.statusCode != test.wantStatusCode || result.errorType != test.wantErrorType {
+				t.Fatalf("result = success:%v status:%d type:%q, want %v/%d/%q", result.success, result.statusCode, result.errorType, test.wantSuccess, test.wantStatusCode, test.wantErrorType)
+			}
+		})
+	}
+}
+
+type cancelAfterFailureWriter struct {
+	*httptest.ResponseRecorder
+	cancel     context.CancelFunc
+	failNext   bool
+	seenFailed bool
+}
+
+func (w *cancelAfterFailureWriter) Write(p []byte) (int, error) {
+	if w.seenFailed && w.failNext {
+		return 0, errors.New("broken pipe")
+	}
+	n, err := w.ResponseRecorder.Write(p)
+	if strings.Contains(string(p), `"type":"response.failed"`) {
+		w.seenFailed = true
+		if w.cancel != nil {
+			w.cancel()
+		}
+	}
+	return n, err
+}
+
+func TestProxyResponsesStreamPassthroughPreservesUpstreamStreamErrorOnCancel(t *testing.T) {
+	t.Parallel()
+
+	streamBody := gatewaySSEEvent("response.created", `{"type":"response.created","response":{"id":"resp_cancel"}}`) +
+		gatewaySSEEvent("response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_1","delta":"hi"}`) +
+		gatewaySSEEvent("response.failed", `{"type":"response.failed","response":{"id":"resp_cancel","status":"failed","error":{"code":"server_error","message":"upstream broke"}}}`)
+
+	t.Run("context canceled right after response.failed", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		writer := &cancelAfterFailureWriter{
+			ResponseRecorder: httptest.NewRecorder(),
+			cancel:           cancel,
+		}
+		capture, started, err := proxyResponsesStreamPassthrough(ctx, writer, gatewayStreamTestResponse(streamBody), time.Now())
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if !started || capture.endReason != "upstream_stream_error" {
+			t.Fatalf("started=%v endReason=%q, want true/upstream_stream_error", started, capture.endReason)
+		}
+	})
+
+	t.Run("trailing write fails right after response.failed", func(t *testing.T) {
+		t.Parallel()
+
+		writer := &cancelAfterFailureWriter{
+			ResponseRecorder: httptest.NewRecorder(),
+			failNext:         true,
+		}
+		trailingBody := streamBody + "data: [DONE]\n\n"
+		capture, started, err := proxyResponsesStreamPassthrough(context.Background(), writer, gatewayStreamTestResponse(trailingBody), time.Now())
+		if err == nil {
+			t.Fatal("err = nil, want write error")
+		}
+		if !started || capture.endReason != "upstream_stream_error" {
+			t.Fatalf("started=%v endReason=%q, want true/upstream_stream_error", started, capture.endReason)
+		}
+	})
+}
+
+type readErrAfterDataBody struct {
+	data []byte
+	read bool
+	err  error
+}
+
+func (r *readErrAfterDataBody) Read(p []byte) (int, error) {
+	if !r.read {
+		r.read = true
+		return copy(p, r.data), nil
+	}
+	return 0, r.err
+}
+
+func (r *readErrAfterDataBody) Close() error {
+	return nil
+}
+
+func TestProxyProviderAnthropicStreamPreservesDoneOnPostStopReadError(t *testing.T) {
+	t.Parallel()
+
+	body := &readErrAfterDataBody{
+		data: []byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"),
+		err:  context.Canceled,
+	}
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       body,
+	}
+
+	capture, started, err := proxyProviderAnthropicMessagesStream(context.Background(), httptest.NewRecorder(), resp, time.Now())
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if !started || !capture.streamCompleted || capture.endReason != "done" {
+		t.Fatalf("started=%v completed=%v endReason=%q, want true/true/done", started, capture.streamCompleted, capture.endReason)
+	}
+}
+
 func TestHandleStreamResponseWebSocketStateFailureUses413AndUsage(t *testing.T) {
 	t.Parallel()
 

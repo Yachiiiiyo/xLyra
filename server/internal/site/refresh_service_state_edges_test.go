@@ -230,6 +230,163 @@ func TestSiteHealthSuccessAndUnknownState(t *testing.T) {
 	}
 }
 
+type contextHookDetectModule struct {
+	siteTypes []string
+	detectFn  func(context.Context, string) (adapter.DetectResult, error)
+}
+
+func (m contextHookDetectModule) SiteTypes() []string {
+	return m.siteTypes
+}
+
+func (m contextHookDetectModule) DefaultBaseURL() string {
+	return "https://example.com"
+}
+
+func (m contextHookDetectModule) Detect(ctx context.Context, baseURL string) (adapter.DetectResult, error) {
+	return m.detectFn(ctx, baseURL)
+}
+
+func TestCheckSiteHealthPersistsAfterProbeDeadlineExceeded(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		cancelMode     string
+		detectSuccess  bool
+		wantErr        error
+		wantSnapCreate int
+	}{
+		{
+			name:           "probe fails at deadline still persists snapshot",
+			cancelMode:     "deadline",
+			detectSuccess:  false,
+			wantErr:        nil,
+			wantSnapCreate: 1,
+		},
+		{
+			name:           "probe succeeds right at deadline still persists snapshot",
+			cancelMode:     "deadline",
+			detectSuccess:  true,
+			wantErr:        nil,
+			wantSnapCreate: 1,
+		},
+		{
+			name:           "explicit cancellation skips bogus failure snapshot",
+			cancelMode:     "cancel",
+			detectSuccess:  false,
+			wantErr:        context.Canceled,
+			wantSnapCreate: 0,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			siteID := uuid.New()
+			snapshotID := uuid.New()
+			createdSnapshots := 0
+			var persistedSnapshot store.HealthSnapshot
+
+			service := siteServiceWithCallbacks(t, siteGormCallbacks{
+				query: func(tx *gorm.DB) {
+					if err := tx.Statement.Context.Err(); err != nil {
+						tx.AddError(err)
+						return
+					}
+					switch dest := tx.Statement.Dest.(type) {
+					case *store.Site:
+						*dest = store.Site{ID: siteID, Name: "site-a", SiteType: "health-deadline-test", BaseURL: "https://example.com", Status: "active", Enabled: true}
+						tx.RowsAffected = 1
+					case *store.SiteHealthState:
+						tx.AddError(gorm.ErrRecordNotFound)
+					case *[]store.HealthSnapshot:
+						*dest = []store.HealthSnapshot{persistedSnapshot}
+						tx.RowsAffected = 1
+					case *[]store.RouteCooldown:
+						*dest = nil
+						tx.RowsAffected = 0
+					default:
+						tx.AddError(gorm.ErrInvalidData)
+					}
+				},
+				create: func(tx *gorm.DB) {
+					if err := tx.Statement.Context.Err(); err != nil {
+						tx.AddError(err)
+						return
+					}
+					switch dest := tx.Statement.Dest.(type) {
+					case *store.HealthSnapshot:
+						dest.ID = snapshotID
+						persistedSnapshot = *dest
+						createdSnapshots++
+						tx.RowsAffected = 1
+					case *store.SiteHealthState:
+						dest.SiteID = siteID
+						tx.RowsAffected = 1
+					case *store.RouteCooldown:
+						tx.RowsAffected = 1
+					default:
+						tx.AddError(gorm.ErrInvalidData)
+					}
+				},
+				update: func(tx *gorm.DB) {
+					if err := tx.Statement.Context.Err(); err != nil {
+						tx.AddError(err)
+						return
+					}
+					tx.RowsAffected = 1
+				},
+			})
+
+			ctx := context.Background()
+			var triggerCancel context.CancelFunc
+			if test.cancelMode == "deadline" {
+				ctx, triggerCancel = context.WithTimeout(ctx, 25*time.Millisecond)
+			} else {
+				ctx, triggerCancel = context.WithCancel(ctx)
+			}
+			defer triggerCancel()
+
+			registry := adapter.NewRegistry()
+			registry.Register(contextHookDetectModule{
+				siteTypes: []string{"health-deadline-test"},
+				detectFn: func(probeCtx context.Context, _ string) (adapter.DetectResult, error) {
+					if test.cancelMode == "cancel" {
+						triggerCancel()
+						<-probeCtx.Done()
+						return adapter.DetectResult{}, probeCtx.Err()
+					}
+					<-probeCtx.Done()
+					if test.detectSuccess {
+						return adapter.DetectResult{SiteType: "health-deadline-test", Matched: true, Confidence: 1}, nil
+					}
+					return adapter.DetectResult{}, probeCtx.Err()
+				},
+			})
+			service.adapters = registry
+
+			res, err := service.CheckSiteHealth(ctx, siteID, "scheduler")
+			if test.wantErr != nil {
+				if !errors.Is(err, test.wantErr) {
+					t.Fatalf("CheckSiteHealth error = %v, want %v", err, test.wantErr)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("CheckSiteHealth error = %v, want nil", err)
+				}
+				if res.Snapshot.Success != test.detectSuccess {
+					t.Fatalf("Snapshot.Success = %v, want %v", res.Snapshot.Success, test.detectSuccess)
+				}
+			}
+			if createdSnapshots != test.wantSnapCreate {
+				t.Fatalf("createdSnapshots = %d, want %d", createdSnapshots, test.wantSnapCreate)
+			}
+		})
+	}
+}
+
 func TestCleanupExpiredHealthDataNilStoreGuard(t *testing.T) {
 	t.Parallel()
 

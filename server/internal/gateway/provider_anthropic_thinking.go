@@ -452,7 +452,9 @@ func proxyProviderAnthropicMessagesStream(ctx context.Context, w http.ResponseWr
 
 	for {
 		if err := ctx.Err(); err != nil {
-			capture.endReason = "downstream_client_cancelled"
+			if capture.endReason == "" {
+				capture.endReason = "downstream_client_cancelled"
+			}
 			return capture, headersWritten, err
 		}
 
@@ -464,7 +466,9 @@ func proxyProviderAnthropicMessagesStream(ctx context.Context, w http.ResponseWr
 				writeHeaders()
 			}
 			if writeErr := client.Write(line); writeErr != nil {
-				capture.endReason = "downstream_stream_write_failed"
+				if capture.endReason == "" {
+					capture.endReason = "downstream_stream_write_failed"
+				}
 				return capture, headersWritten, writeErr
 			}
 			inspector.inspect(line, &capture)
@@ -475,7 +479,9 @@ func proxyProviderAnthropicMessagesStream(ctx context.Context, w http.ResponseWr
 		}
 		if err == io.EOF {
 			if finishErr := client.Finish(); finishErr != nil {
-				capture.endReason = "downstream_stream_write_failed"
+				if capture.endReason == "" {
+					capture.endReason = "downstream_stream_write_failed"
+				}
 				return capture, headersWritten, finishErr
 			}
 			if capture.streamCompleted {
@@ -483,17 +489,23 @@ func proxyProviderAnthropicMessagesStream(ctx context.Context, w http.ResponseWr
 			}
 			if headersWritten {
 				inspector.flush()
-				capture.endReason = "upstream_stream_eof"
-			} else {
+				if capture.endReason == "" {
+					capture.endReason = "upstream_stream_eof"
+				}
+			} else if capture.endReason == "" {
 				capture.endReason = "upstream_stream_empty"
 			}
 			return capture, headersWritten, nil
 		}
 		if finishErr := client.Finish(); finishErr != nil {
-			capture.endReason = "downstream_stream_write_failed"
+			if capture.endReason == "" {
+				capture.endReason = "downstream_stream_write_failed"
+			}
 			return capture, headersWritten, finishErr
 		}
-		capture.endReason = "upstream_stream_read_failed"
+		if capture.endReason == "" {
+			capture.endReason = "upstream_stream_read_failed"
+		}
 		return capture, headersWritten, err
 	}
 }

@@ -106,4 +106,24 @@ func TestSiteAPIKeyModelBindSiteModelUpdatesOnlySiteModelID(t *testing.T) {
 			t.Fatal("BindSiteModel update is missing a WHERE clause (would touch all rows)")
 		}
 	}
+	whereClause, ok := updateStatement.Clauses["WHERE"].Expression.(clause.Where)
+	if !ok {
+		t.Fatalf("BindSiteModel WHERE clause = %#v, want clause.Where", updateStatement.Clauses["WHERE"].Expression)
+	}
+	foundIdempotencyGuard := false
+	for _, expr := range whereClause.Exprs {
+		orExpr, ok := expr.(clause.OrConditions)
+		if !ok || len(orExpr.Exprs) != 2 {
+			continue
+		}
+		eqNil, okEq := orExpr.Exprs[0].(clause.Eq)
+		neqTarget, okNeq := orExpr.Exprs[1].(clause.Neq)
+		if okEq && okNeq && eqNil.Value == nil && neqTarget.Value == siteModelID {
+			foundIdempotencyGuard = true
+			break
+		}
+	}
+	if !foundIdempotencyGuard {
+		t.Fatalf("BindSiteModel WHERE clause missing site_model_id IS NULL OR <> guard: %#v", whereClause.Exprs)
+	}
 }

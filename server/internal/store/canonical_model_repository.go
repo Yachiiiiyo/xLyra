@@ -767,15 +767,28 @@ func (r CanonicalModelRepository) RoutableSiteModelCount(ctx context.Context, ca
 
 func (r CanonicalModelRepository) ArchiveUnusedAutoCreated(ctx context.Context) (int64, error) {
 	var models []CanonicalModel
-	if err := r.db.WithContext(ctx).Find(&models).Error; err != nil {
+	if err := r.db.WithContext(ctx).Clauses(clause.Where{Exprs: []clause.Expression{
+		clause.Neq{Column: clause.Column{Name: "status"}, Value: "archived"},
+	}}).Find(&models).Error; err != nil {
 		return 0, fmt.Errorf("archive unused auto-created canonical models: %w", err)
 	}
-	var siteModels []SiteModel
-	if err := r.db.WithContext(ctx).Find(&siteModels).Error; err != nil {
-		return 0, fmt.Errorf("archive unused auto-created canonical models: %w", err)
+	candidates := make([]CanonicalModel, 0, len(models))
+	for _, model := range models {
+		if model.Status == "archived" || !canonicalModelAutoCreated(model) {
+			continue
+		}
+		candidates = append(candidates, model)
+	}
+	if len(candidates) == 0 {
+		return 0, nil
 	}
 	var sites []Site
-	if err := r.db.WithContext(ctx).Find(&sites).Error; err != nil {
+	if err := r.db.WithContext(ctx).Clauses(
+		clause.Select{Columns: []clause.Column{{Name: "id"}, {Name: "status"}}},
+		clause.Where{Exprs: []clause.Expression{
+			clause.Neq{Column: clause.Column{Name: "status"}, Value: SiteStatusDeleted},
+		}},
+	).Find(&sites).Error; err != nil {
 		return 0, fmt.Errorf("archive unused auto-created canonical models: %w", err)
 	}
 	activeSites := map[uuid.UUID]struct{}{}
@@ -783,33 +796,48 @@ func (r CanonicalModelRepository) ArchiveUnusedAutoCreated(ctx context.Context) 
 		activeSites[site.ID] = struct{}{}
 	}
 	used := map[uuid.UUID]struct{}{}
-	for _, siteModel := range siteModels {
-		if siteModel.Status == "unavailable" {
-			continue
+	for start := 0; start < len(candidates); start += canonicalModelBatchChunkSize {
+		end := start + canonicalModelBatchChunkSize
+		if end > len(candidates) {
+			end = len(candidates)
 		}
-		if _, ok := activeSites[siteModel.SiteID]; !ok {
-			continue
+		values := make([]any, 0, end-start)
+		for _, candidate := range candidates[start:end] {
+			values = append(values, candidate.ID)
 		}
-		if siteModel.CanonicalID.Valid {
-			used[siteModel.CanonicalID.UUID] = struct{}{}
+		var siteModels []SiteModel
+		if err := r.db.WithContext(ctx).Clauses(
+			clause.Select{Columns: []clause.Column{{Name: "site_id"}, {Name: "canonical_model_id"}, {Name: "status"}}},
+			clause.Where{Exprs: []clause.Expression{
+				clause.IN{Column: clause.Column{Name: "canonical_model_id"}, Values: values},
+				clause.Neq{Column: clause.Column{Name: "status"}, Value: "unavailable"},
+			}},
+		).Find(&siteModels).Error; err != nil {
+			return 0, fmt.Errorf("archive unused auto-created canonical models: %w", err)
+		}
+		for _, siteModel := range siteModels {
+			if siteModel.Status == "unavailable" {
+				continue
+			}
+			if _, ok := activeSites[siteModel.SiteID]; !ok {
+				continue
+			}
+			if siteModel.CanonicalID.Valid {
+				used[siteModel.CanonicalID.UUID] = struct{}{}
+			}
 		}
 	}
 	var archived int64
-	for _, model := range models {
-		if model.Status == "archived" {
-			continue
-		}
+	for _, model := range candidates {
 		if _, ok := used[model.ID]; ok {
 			continue
 		}
-		if canonicalModelAutoCreated(model) {
-			model.Status = "archived"
-			result := r.db.WithContext(ctx).Save(&model)
-			if result.Error != nil {
-				return archived, fmt.Errorf("archive unused auto-created canonical models: %w", result.Error)
-			}
-			archived += result.RowsAffected
+		model.Status = "archived"
+		result := r.db.WithContext(ctx).Save(&model)
+		if result.Error != nil {
+			return archived, fmt.Errorf("archive unused auto-created canonical models: %w", result.Error)
 		}
+		archived += result.RowsAffected
 	}
 	return archived, nil
 }

@@ -172,7 +172,9 @@ func proxyCodexResponsesImageStream(
 	reader := bufio.NewReader(resp.Body)
 	for {
 		if err := ctx.Err(); err != nil {
-			capture.endReason = "downstream_client_cancelled"
+			if capture.endReason == "" {
+				capture.endReason = "downstream_client_cancelled"
+			}
 			return capture, headersWritten, err
 		}
 
@@ -219,7 +221,9 @@ func proxyCodexResponsesImageStream(
 			}
 			return capture, headersWritten, nil
 		}
-		capture.endReason = "upstream_stream_read_failed"
+		if capture.endReason == "" {
+			capture.endReason = "upstream_stream_read_failed"
+		}
 		return capture, headersWritten, err
 	}
 }
