@@ -417,8 +417,10 @@ func probePiEnviron(ctx context.Context, e *checkEnv) []string {
 	// 否则跳过该对照,仍强制验证下面 ExecUID 的跨身份读取必定失败。
 	if fi, err := os.Stat(envFile); err == nil {
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid == e.a.PiUID {
-			if r := runProbe(ctx, e.a.PiCredential(), "/bin/cat "+q(envFile)); r.code != 0 || !strings.Contains(r.out, probeMarker) {
-				return []string{"对照失败,属主 PiUID 读不到自己探测进程的 environ"}
+			if r, ok := waitProbeContains(ctx, deadline, 20*time.Millisecond, func() probeResult {
+				return runProbe(ctx, e.a.PiCredential(), "/bin/cat "+q(envFile))
+			}, probeMarker); !ok {
+				return []string{fmt.Sprintf("对照失败,属主 PiUID 读不到自己探测进程的 environ(exit=%d%s)", r.code, errSuffix(r))}
 			}
 		}
 	}
@@ -426,6 +428,24 @@ func probePiEnviron(ctx context.Context, e *checkEnv) []string {
 		return []string{"ExecUID 读到了 Pi 进程的 environ(预期读不到)"}
 	}
 	return nil
+}
+
+func waitProbeContains(ctx context.Context, deadline time.Time, interval time.Duration, probe func() probeResult, needle string) (probeResult, bool) {
+	var last probeResult
+	for {
+		last = probe()
+		if last.code == 0 && strings.Contains(last.out, needle) {
+			return last, true
+		}
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			return last, false
+		}
+		select {
+		case <-ctx.Done():
+			return last, false
+		case <-time.After(interval):
+		}
+	}
 }
 
 func randHex(n int) string {

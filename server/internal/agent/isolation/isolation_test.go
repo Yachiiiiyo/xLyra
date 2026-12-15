@@ -1,11 +1,13 @@
 package isolation
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestNormalize 验证零值补默认、已设值保留。
@@ -429,4 +431,54 @@ func TestRelaxWorkspacePermissionsRoot(t *testing.T) {
 	if info, _ := os.Stat(outside); info.Mode().Perm() != 0o600 {
 		t.Fatalf("symlink target must not change, got %v", info.Mode().Perm())
 	}
+}
+
+func TestWaitProbeContainsRetriesTransientFailure(t *testing.T) {
+	t.Parallel()
+
+	attempts := 0
+	res, ok := waitProbeContains(context.Background(), time.Now().Add(time.Second), time.Millisecond, func() probeResult {
+		attempts++
+		switch attempts {
+		case 1:
+			return probeResult{code: 0, out: ""}
+		case 2:
+			return probeResult{code: 1, err: "permission denied"}
+		default:
+			return probeResult{code: 0, out: "XLYRA_ISO_PROBE=" + probeMarker}
+		}
+	}, probeMarker)
+	if !ok || attempts != 3 || !strings.Contains(res.out, probeMarker) {
+		t.Fatalf("ok=%v attempts=%d res=%+v, want true/3/marker", ok, attempts, res)
+	}
+}
+
+func TestWaitProbeContainsStopsOnDeadlineOrCancel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("deadline exceeded", func(t *testing.T) {
+		t.Parallel()
+
+		res, ok := waitProbeContains(context.Background(), time.Now().Add(15*time.Millisecond), 2*time.Millisecond, func() probeResult {
+			return probeResult{code: 1, err: "transient"}
+		}, probeMarker)
+		if ok || res.code != 1 || res.err != "transient" {
+			t.Fatalf("ok=%v res=%+v, want false/code=1", ok, res)
+		}
+	})
+
+	t.Run("context canceled", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		attempts := 0
+		res, ok := waitProbeContains(ctx, time.Now().Add(time.Second), 50*time.Millisecond, func() probeResult {
+			attempts++
+			cancel()
+			return probeResult{code: 0, out: ""}
+		}, probeMarker)
+		if ok || attempts != 1 || res.code != 0 {
+			t.Fatalf("ok=%v attempts=%d res=%+v, want false/1/code=0", ok, attempts, res)
+		}
+	})
 }
