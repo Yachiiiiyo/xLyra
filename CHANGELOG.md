@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.20.6](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.5...v1.20.6) (2026-12-16)
+
+### Bug Fixes
+
+* 🐛 修复 OpenAI 对话补全接口接入 Gemini 上游时多轮工具调用缺少思维签名的问题：在非流式与流式响应中同时透出 `thought_signature` 与 `extra_content.google.thought_signature`，兼容解析并校验客户端通过上述字段回传的思维签名，对未携带签名的历史工具调用自动补充 `skip_thought_signature_validator` 占位签名以避免被上游拒绝
+* 🐛 修复跨协议转换为 OpenAI 对话补全格式时正文与工具调用并存的响应异常：当上游同时返回文本内容与工具调用时正确保留 `tool_calls` 字段，并将非流式与流式响应的默认 `finish_reason` 修正为 `tool_calls`
+
 ## [1.20.5](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.4...v1.20.5) (2026-12-16)
 
 本版本修复 Responses 流式遥测事件过早开闸与流终态原因误判问题，进一步消除标准模型归档与站点凭据同步中的全表扫描与冗余写库，并修复站点健康快照超时落盘失败及内置 Agent 隔离自检偶发竞态。
