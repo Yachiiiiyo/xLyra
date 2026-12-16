@@ -395,3 +395,136 @@ func TestGoogleGeminiFinishReasonAndScalarHelpers(t *testing.T) {
 		t.Fatalf("intFromAnyGateway(string) = %d, want 0", got)
 	}
 }
+
+func TestGoogleGeminiToolCallRoundTripWithChatCompletions(t *testing.T) {
+	t.Parallel()
+
+	protocol := &googleProtocolAdapter{downstreamProtocol: canonicalProtocolOpenAIChat}
+	body := []byte(`{
+		"model": "gemini-3-pro",
+		"candidates": [{
+			"content": {"parts": [
+				{"text": "Checking progress."},
+				{"functionCall": {"id": "gem_call_1", "name": "update_task_progress", "args": {"step": 1}}, "thoughtSignature": "sig_gem_1"}
+			]},
+			"finishReason": "STOP"
+		}],
+		"usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 7, "totalTokenCount": 12}
+	}`)
+
+	transformed, err := protocol.TransformBufferedResponse(http.StatusOK, http.Header{"Content-Type": []string{"application/json"}}, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chatOut map[string]any
+	if err := json.Unmarshal(transformed.Body, &chatOut); err != nil {
+		t.Fatal(err)
+	}
+	choice := chatOut["choices"].([]any)[0].(map[string]any)
+	if choice["finish_reason"] != "tool_calls" {
+		t.Fatalf("finish_reason = %#v, want tool_calls", choice["finish_reason"])
+	}
+	message := choice["message"].(map[string]any)
+	if message["content"] != "Checking progress." {
+		t.Fatalf("content = %#v, want Checking progress.", message["content"])
+	}
+	toolCalls := message["tool_calls"].([]any)
+	toolCall := toolCalls[0].(map[string]any)
+	if toolCall["thought_signature"] != "sig_gem_1" {
+		t.Fatalf("thought_signature = %#v, want sig_gem_1", toolCall["thought_signature"])
+	}
+	extraGoogle := toolCall["extra_content"].(map[string]any)["google"].(map[string]any)
+	if extraGoogle["thought_signature"] != "sig_gem_1" {
+		t.Fatalf("extra_content.google.thought_signature = %#v, want sig_gem_1", extraGoogle["thought_signature"])
+	}
+
+	nextReq, err := canonicalRequestFromOpenAIChatPayload(map[string]any{
+		"model": "gemini-3-pro",
+		"messages": []any{
+			map[string]any{"role": "user", "content": "start"},
+			map[string]any{
+				"role":    "assistant",
+				"content": "Checking progress.",
+				"tool_calls": []any{
+					map[string]any{
+						"id":   "gem_call_1",
+						"type": "function",
+						"function": map[string]any{
+							"name":      "update_task_progress",
+							"arguments": `{"step":1}`,
+						},
+						"extra_content": map[string]any{
+							"google": map[string]any{
+								"thought_signature": "sig_gem_1",
+							},
+						},
+					},
+				},
+			},
+			map[string]any{"role": "tool", "tool_call_id": "gem_call_1", "content": "ok"},
+		},
+	}, "gemini-3-pro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateGoogleGeminiConversion(nextReq, canonicalProtocolGoogleGemini); err != nil {
+		t.Fatalf("validateGoogleGeminiConversion rejected extra_content: %v", err)
+	}
+	encoded := encodeCanonicalRequestToGoogleGeminiPayload(nextReq, "gemini-3-pro")
+	contents := encoded["contents"].([]any)
+	modelParts := contents[1].(map[string]any)["parts"].([]any)
+	if len(modelParts) != 2 {
+		t.Fatalf("modelParts len = %d, want 2: %#v", len(modelParts), modelParts)
+	}
+	if modelParts[1].(map[string]any)["thoughtSignature"] != "sig_gem_1" {
+		t.Fatalf("restored thoughtSignature = %#v, want sig_gem_1", modelParts[1])
+	}
+}
+
+func TestProxyCanonicalStreamGoogleGeminiFunctionCallPreservesThoughtSignatureToChat(t *testing.T) {
+	t.Parallel()
+
+	rec, capture, started, err := proxyCanonicalStreamTest(t,
+		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Working.\"},{\"functionCall\":{\"id\":\"gem_call\",\"name\":\"update_task_progress\",\"args\":{\"ok\":true}},\"thoughtSignature\":\"sig_stream\"}]}}]}\n\n",
+		canonicalProtocolGoogleGemini, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
+	if err != nil {
+		t.Fatalf("proxyCanonicalStream returned error: %v", err)
+	}
+	if !started || !capture.streamCompleted {
+		t.Fatalf("expected completed stream, started=%v capture=%+v", started, capture)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`"id":"gem_call"`,
+		`"name":"update_task_progress"`,
+		`"thought_signature":"sig_stream"`,
+		`"extra_content":{"google":{"thought_signature":"sig_stream"}}`,
+		`"finish_reason":"tool_calls"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in stream, got %q", want, body)
+		}
+	}
+}
+
+func TestProxyCanonicalStreamChatExtraContentThoughtSignatureToGemini(t *testing.T) {
+	t.Parallel()
+
+	rec, capture, started, err := proxyCanonicalStreamTest(t,
+		`data: {"id":"chatcmpl_extra","model":"gemini-3-pro","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{\"q\":\"x\"}"},"extra_content":{"google":{"thought_signature":"sig_chat_extra"}}}]}}]}`+"\n\n"+
+			`data: {"id":"chatcmpl_extra","model":"gemini-3-pro","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}`+"\n\n"+
+			"data: [DONE]\n\n",
+		canonicalProtocolOpenAIChat, canonicalProtocolGoogleGemini, canonicalStreamOptions{})
+	if err != nil {
+		t.Fatalf("proxyCanonicalStream returned error: %v", err)
+	}
+	if !started || !capture.streamCompleted {
+		t.Fatalf("expected completed stream, started=%v capture=%+v", started, capture)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"name":"lookup"`, `"thoughtSignature":"sig_chat_extra"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in stream, got %q", want, body)
+		}
+	}
+}

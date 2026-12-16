@@ -1467,14 +1467,31 @@ func encodeCanonicalToolCallsAsChat(toolCalls []canonicalToolCall) []any {
 	return out
 }
 
-func addToolCallMetadataToGenericMap(item map[string]any, metadata map[string]any) {
-	signature := firstNonEmptyGatewayString(
+func thoughtSignatureFromMetadata(metadata map[string]any) string {
+	return firstNonEmptyGatewayString(
 		rawStringFromAny(metadata["thought_signature"]),
 		rawStringFromAny(metadata["thoughtSignature"]),
 	)
-	if signature != "" {
+}
+
+func addToolCallMetadataToGenericMap(item map[string]any, metadata map[string]any) {
+	if signature := thoughtSignatureFromMetadata(metadata); signature != "" {
 		item["thought_signature"] = signature
 	}
+}
+
+func addChatToolCallMetadata(item map[string]any, metadata map[string]any) bool {
+	signature := thoughtSignatureFromMetadata(metadata)
+	if signature == "" {
+		return false
+	}
+	item["thought_signature"] = signature
+	item["extra_content"] = map[string]any{
+		"google": map[string]any{
+			"thought_signature": signature,
+		},
+	}
+	return true
 }
 
 func canonicalToolCallMetadata(raw map[string]any) map[string]any {
@@ -1488,6 +1505,18 @@ func toolCallMetadataFromGatewayMap(raw map[string]any) map[string]any {
 			out[key] = value
 		}
 	}
+	if extra, ok := raw["extra_content"].(map[string]any); ok {
+		if google, ok := extra["google"].(map[string]any); ok {
+			for _, key := range []string{"thought_signature", "thoughtSignature"} {
+				if _, exists := out[key]; exists {
+					continue
+				}
+				if value := rawStringFromAny(google[key]); value != "" {
+					out[key] = value
+				}
+			}
+		}
+	}
 	if namespace := strings.TrimSpace(anyString(raw["namespace"])); namespace != "" {
 		out["namespace"] = namespace
 	}
@@ -1495,6 +1524,22 @@ func toolCallMetadataFromGatewayMap(raw map[string]any) map[string]any {
 		return nil
 	}
 	return out
+}
+
+func chatToolCallMetadata(toolCall chatToolCall) map[string]any {
+	raw := map[string]any{
+		"thought_signature": toolCall.ThoughtSignature,
+		"thoughtSignature":  toolCall.ThoughtSignatureCamel,
+	}
+	if toolCall.ExtraContent != nil && toolCall.ExtraContent.Google != nil {
+		raw["extra_content"] = map[string]any{
+			"google": map[string]any{
+				"thought_signature": toolCall.ExtraContent.Google.ThoughtSignature,
+				"thoughtSignature":  toolCall.ExtraContent.Google.ThoughtSignatureCamel,
+			},
+		}
+	}
+	return toolCallMetadataFromGatewayMap(raw)
 }
 
 func canonicalResponseFromOpenAIChatBody(body []byte) (canonicalResponse, error) {
@@ -1556,10 +1601,7 @@ func canonicalResponseFromOpenAIChatBody(body []byte) (canonicalResponse, error)
 				CallID:    toolCall.ID,
 				Name:      toolCall.Function.Name,
 				Arguments: toolCall.Function.Arguments,
-				Metadata: toolCallMetadataFromGatewayMap(map[string]any{
-					"thought_signature": toolCall.ThoughtSignature,
-					"thoughtSignature":  toolCall.ThoughtSignatureCamel,
-				}),
+				Metadata:  chatToolCallMetadata(toolCall),
 			})
 		}
 	}
@@ -1790,14 +1832,16 @@ func encodeCanonicalResponseAsChatCompletion(response canonicalResponse) ([]byte
 			if callID == "" {
 				callID = strings.TrimSpace(item.ID)
 			}
-			toolCalls = append(toolCalls, map[string]any{
+			toolCall := map[string]any{
 				"id":   callID,
 				"type": "function",
 				"function": map[string]any{
 					"name":      name,
 					"arguments": item.Arguments,
 				},
-			})
+			}
+			addChatToolCallMetadata(toolCall, item.Metadata)
+			toolCalls = append(toolCalls, toolCall)
 		default:
 			if item.Type == "reasoning" {
 				continue
@@ -1832,10 +1876,14 @@ func encodeCanonicalResponseAsChatCompletion(response canonicalResponse) ([]byte
 		message["reasoning_content"] = reasoning
 	}
 	finishReason := nonEmptyString(response.FinishReason, "stop")
-	if len(toolCalls) > 0 && text == "" {
-		message["content"] = ""
+	if len(toolCalls) > 0 {
+		if text == "" {
+			message["content"] = ""
+		}
 		message["tool_calls"] = toolCalls
-		finishReason = "tool_calls"
+		if finishReason == "stop" {
+			finishReason = "tool_calls"
+		}
 	}
 	body := map[string]any{
 		"id":      responseIDOrFallback(response.ID),

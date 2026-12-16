@@ -295,7 +295,10 @@ func validateGoogleSourceContent(request canonicalRequest) error {
 					if !ok {
 						return fmt.Errorf("OpenAI Chat tool call cannot be represented by Gemini without loss")
 					}
-					if err := validateSourceKeys(call, canonicalProtocolOpenAIChat, "OpenAI Chat tool call", "id", "type", "function", "call_id", "thought_signature", "thoughtSignature"); err != nil {
+					if err := validateSourceKeys(call, canonicalProtocolOpenAIChat, "OpenAI Chat tool call", "id", "type", "function", "call_id", "thought_signature", "thoughtSignature", "extra_content"); err != nil {
+						return err
+					}
+					if err := validateOpenAIChatToolCallExtraContent(call["extra_content"]); err != nil {
 						return err
 					}
 					function, _ := call["function"].(map[string]any)
@@ -400,6 +403,29 @@ func validateGoogleSourceContent(request canonicalRequest) error {
 			default:
 				return fmt.Errorf("Anthropic system cannot be represented by Gemini without loss")
 			}
+		}
+	}
+	return nil
+}
+
+func validateOpenAIChatToolCallExtraContent(raw any) error {
+	if raw == nil {
+		return nil
+	}
+	extra, ok := raw.(map[string]any)
+	if !ok {
+		return fmt.Errorf("OpenAI Chat tool call extra_content cannot be represented by %s without loss", canonicalProtocolGoogleGemini)
+	}
+	if err := validateSourceKeys(extra, canonicalProtocolGoogleGemini, "OpenAI Chat tool call extra_content", "google"); err != nil {
+		return err
+	}
+	if rawGoogle, exists := extra["google"]; exists && rawGoogle != nil {
+		google, ok := rawGoogle.(map[string]any)
+		if !ok {
+			return fmt.Errorf("OpenAI Chat tool call extra_content.google cannot be represented by %s without loss", canonicalProtocolGoogleGemini)
+		}
+		if err := validateSourceKeys(google, canonicalProtocolGoogleGemini, "OpenAI Chat tool call extra_content.google", "thought_signature", "thoughtSignature"); err != nil {
+			return err
 		}
 	}
 	return nil

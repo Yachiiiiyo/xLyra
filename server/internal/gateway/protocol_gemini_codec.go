@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const geminiSkipThoughtSignatureValidator = "skip_thought_signature_validator"
+
 func encodeCanonicalRequestToGoogleGeminiPayload(request canonicalRequest, upstreamModel string) map[string]any {
 	out := map[string]any{
 		"contents": geminiCanonicalMessagesToContents(request.Messages, preserveCanonicalToolCalls(request.SourceProtocol)),
@@ -90,7 +92,7 @@ func geminiCanonicalMessagesToContents(messages []canonicalMessage, preserveUnsi
 			if len(calls) > 0 {
 				structuredCalls, degradedParts := geminiSplitFunctionCallsBySignature(calls, preserveUnsignedToolCalls)
 				parts := append([]any{}, degradedParts...)
-				parts = append(parts, geminiFunctionCallParts(structuredCalls)...)
+				parts = append(parts, geminiFunctionCallParts(structuredCalls, preserveUnsignedToolCalls)...)
 				contents = append(contents, map[string]any{"role": "model", "parts": parts})
 				pendingToolCalls = geminiPendingToolCalls(structuredCalls)
 			}
@@ -126,10 +128,12 @@ func geminiCanonicalMessagesToContents(messages []canonicalMessage, preserveUnsi
 		} else {
 			parts = append(parts, geminiCanonicalContentParts(message.Content, message.RawContent)...)
 		}
+		var structuredCalls []canonicalToolCall
 		if len(message.ToolCalls) > 0 {
-			structuredCalls, degradedParts := geminiSplitFunctionCallsBySignature(message.ToolCalls, preserveUnsignedToolCalls)
+			var degradedParts []any
+			structuredCalls, degradedParts = geminiSplitFunctionCallsBySignature(message.ToolCalls, preserveUnsignedToolCalls)
 			parts = append(parts, degradedParts...)
-			parts = append(parts, geminiFunctionCallParts(structuredCalls)...)
+			parts = append(parts, geminiFunctionCallParts(structuredCalls, preserveUnsignedToolCalls)...)
 		}
 		if len(parts) == 0 {
 			parts = []any{map[string]any{"text": ""}}
@@ -138,12 +142,7 @@ func geminiCanonicalMessagesToContents(messages []canonicalMessage, preserveUnsi
 			"role":  geminiMessageRole(role),
 			"parts": parts,
 		})
-		if len(message.ToolCalls) > 0 {
-			structuredCalls, _ := geminiSplitFunctionCallsBySignature(message.ToolCalls, preserveUnsignedToolCalls)
-			pendingToolCalls = geminiPendingToolCalls(structuredCalls)
-		} else {
-			pendingToolCalls = map[string]canonicalToolCall{}
-		}
+		pendingToolCalls = geminiPendingToolCalls(structuredCalls)
 		i++
 	}
 	if len(contents) == 0 {
@@ -172,9 +171,9 @@ func geminiSplitFunctionCallsBySignature(calls []canonicalToolCall, preserveUnsi
 	return structured, degraded
 }
 
-func geminiFunctionCallParts(calls []canonicalToolCall) []any {
+func geminiFunctionCallParts(calls []canonicalToolCall, injectFallbackSignature bool) []any {
 	parts := make([]any, 0, len(calls))
-	for _, call := range calls {
+	for index, call := range calls {
 		functionCall := map[string]any{
 			"name": firstNonEmptyGatewayString(call.Name, "tool"),
 			"args": unmarshalJSONObjectOrEmpty(call.Arguments),
@@ -184,6 +183,11 @@ func geminiFunctionCallParts(calls []canonicalToolCall) []any {
 		}
 		part := map[string]any{"functionCall": functionCall}
 		addGeminiThoughtSignature(part, call.Metadata)
+		if injectFallbackSignature && index == 0 {
+			if _, ok := part["thoughtSignature"]; !ok {
+				part["thoughtSignature"] = geminiSkipThoughtSignatureValidator
+			}
+		}
 		parts = append(parts, part)
 	}
 	return parts
@@ -230,10 +234,7 @@ func addGeminiThoughtSignature(part map[string]any, metadata map[string]any) {
 }
 
 func geminiToolCallThoughtSignature(metadata map[string]any) string {
-	return firstNonEmptyGatewayString(
-		rawStringFromAny(metadata["thoughtSignature"]),
-		rawStringFromAny(metadata["thought_signature"]),
-	)
+	return thoughtSignatureFromMetadata(metadata)
 }
 
 func geminiToolCallText(call canonicalToolCall) string {
@@ -742,9 +743,8 @@ func googleGeminiOutput(gemini map[string]any) (string, []map[string]any) {
 					"arguments": string(argsJSON),
 				},
 			}
-			if metadata := toolCallMetadataFromGatewayMap(part); len(metadata) > 0 {
-				toolCall["thought_signature"] = metadata["thought_signature"]
-				toolCall["thoughtSignature"] = metadata["thoughtSignature"]
+			for key, value := range toolCallMetadataFromGatewayMap(part) {
+				toolCall[key] = value
 			}
 			toolCalls = append(toolCalls, toolCall)
 		}

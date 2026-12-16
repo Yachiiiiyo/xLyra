@@ -266,6 +266,99 @@ func TestCrossProtocolToGeminiStripsIgnorableFieldsAndKeepsToolCalls(t *testing.
 	if _, ok := modelParts[0].(map[string]any)["functionCall"]; !ok {
 		t.Fatalf("unsigned cross-protocol tool call was dropped: %#v", modelParts)
 	}
+	if modelParts[0].(map[string]any)["thoughtSignature"] != geminiSkipThoughtSignatureValidator {
+		t.Fatalf("unsigned cross-protocol tool call thoughtSignature = %#v, want %q", modelParts[0].(map[string]any)["thoughtSignature"], geminiSkipThoughtSignatureValidator)
+	}
+}
+
+func TestCrossProtocolToGeminiParallelToolCallsThoughtSignatureRules(t *testing.T) {
+	t.Parallel()
+
+	unsignedParallel, err := canonicalRequestFromOpenAIChatPayload(map[string]any{
+		"model": "gpt-alias",
+		"messages": []any{
+			map[string]any{"role": "user", "content": "run two"},
+			map[string]any{
+				"role": "assistant",
+				"tool_calls": []any{
+					map[string]any{"id": "call_1", "type": "function", "function": map[string]any{"name": "a", "arguments": `{}`}},
+					map[string]any{"id": "call_2", "type": "function", "function": map[string]any{"name": "b", "arguments": `{}`}},
+				},
+			},
+			map[string]any{"role": "tool", "tool_call_id": "call_1", "content": "1"},
+			map[string]any{"role": "tool", "tool_call_id": "call_2", "content": "2"},
+		},
+	}, "gpt-alias")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedUnsigned, err := encodeCanonicalRequestToGoogleGemini(unsignedParallel, routeengine.Candidate{Model: routeengine.CandidateModel{UpstreamName: "gemini-3-pro"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsignedParts := encodedUnsigned["contents"].([]any)[1].(map[string]any)["parts"].([]any)
+	if unsignedParts[0].(map[string]any)["thoughtSignature"] != geminiSkipThoughtSignatureValidator {
+		t.Fatalf("first unsigned parallel call = %#v, want skip sentinel", unsignedParts[0])
+	}
+	if _, hasSig := unsignedParts[1].(map[string]any)["thoughtSignature"]; hasSig {
+		t.Fatalf("second unsigned parallel call must not receive duplicate signature: %#v", unsignedParts[1])
+	}
+
+	signedParallel, err := canonicalRequestFromOpenAIChatPayload(map[string]any{
+		"model": "gpt-alias",
+		"messages": []any{
+			map[string]any{"role": "user", "content": "run two"},
+			map[string]any{
+				"role": "assistant",
+				"tool_calls": []any{
+					map[string]any{
+						"id":                "call_1",
+						"type":              "function",
+						"function":          map[string]any{"name": "a", "arguments": `{}`},
+						"thought_signature": "sig_first",
+					},
+					map[string]any{"id": "call_2", "type": "function", "function": map[string]any{"name": "b", "arguments": `{}`}},
+				},
+			},
+		},
+	}, "gpt-alias")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedSigned, err := encodeCanonicalRequestToGoogleGemini(signedParallel, routeengine.Candidate{Model: routeengine.CandidateModel{UpstreamName: "gemini-3-pro"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedParts := encodedSigned["contents"].([]any)[1].(map[string]any)["parts"].([]any)
+	if signedParts[0].(map[string]any)["thoughtSignature"] != "sig_first" {
+		t.Fatalf("first signed parallel call = %#v, want sig_first", signedParts[0])
+	}
+	if _, hasSig := signedParts[1].(map[string]any)["thoughtSignature"]; hasSig {
+		t.Fatalf("second parallel call must stay unsigned when first has real signature: %#v", signedParts[1])
+	}
+
+	invalidExtra, err := canonicalRequestFromOpenAIChatPayload(map[string]any{
+		"model": "gpt-alias",
+		"messages": []any{
+			map[string]any{
+				"role": "assistant",
+				"tool_calls": []any{
+					map[string]any{
+						"id":            "call_1",
+						"type":          "function",
+						"function":      map[string]any{"name": "a", "arguments": `{}`},
+						"extra_content": map[string]any{"vendor": map[string]any{"k": "v"}},
+					},
+				},
+			},
+		},
+	}, "gpt-alias")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateGoogleGeminiConversion(invalidExtra, canonicalProtocolGoogleGemini); err == nil {
+		t.Fatal("expected unsupported extra_content provider key to be rejected")
+	}
 }
 
 func TestCrossProtocolToGeminiMapsReasoningEffortToThinkingConfig(t *testing.T) {

@@ -51,15 +51,25 @@ type chatMessage struct {
 }
 
 type chatToolCall struct {
-	Index                 int    `json:"index"`
-	ID                    string `json:"id"`
-	Type                  string `json:"type"`
-	ThoughtSignature      string `json:"thought_signature,omitempty"`
-	ThoughtSignatureCamel string `json:"thoughtSignature,omitempty"`
+	Index                 int                       `json:"index"`
+	ID                    string                    `json:"id"`
+	Type                  string                    `json:"type"`
+	ThoughtSignature      string                    `json:"thought_signature,omitempty"`
+	ThoughtSignatureCamel string                    `json:"thoughtSignature,omitempty"`
+	ExtraContent          *chatToolCallExtraContent `json:"extra_content,omitempty"`
 	Function              struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
+}
+
+type chatToolCallExtraContent struct {
+	Google *chatToolCallGoogleExtraContent `json:"google,omitempty"`
+}
+
+type chatToolCallGoogleExtraContent struct {
+	ThoughtSignature      string `json:"thought_signature,omitempty"`
+	ThoughtSignatureCamel string `json:"thoughtSignature,omitempty"`
 }
 
 func proxyChatCompletionsStreamAsResponses(ctx context.Context, w http.ResponseWriter, resp *http.Response, startedAt time.Time) (streamCaptureState, bool, error) {

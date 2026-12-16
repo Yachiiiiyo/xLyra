@@ -540,6 +540,7 @@ func (d *openAIChatStreamDecoder) DecodeLine(line []byte) ([]canonicalStreamEven
 				ToolCallID:             callID,
 				ToolCallName:           name,
 				ToolCallArgumentsDelta: toolCall.Function.Arguments,
+				ToolCallMetadata:       chatToolCallMetadata(toolCall),
 			})
 		}
 	}
@@ -1082,6 +1083,7 @@ type openAIChatStreamEncoder struct {
 	toolCallIndex    map[string]int
 	toolCallArgs     map[string]*strings.Builder
 	toolCallNameSent map[string]bool
+	toolCallMetaSent map[string]bool
 }
 
 func newOpenAIChatStreamEncoder(options canonicalStreamOptions, w http.ResponseWriter, capture *streamCaptureState) *openAIChatStreamEncoder {
@@ -1093,6 +1095,7 @@ func newOpenAIChatStreamEncoder(options canonicalStreamOptions, w http.ResponseW
 		toolCallIndex:    map[string]int{},
 		toolCallArgs:     map[string]*strings.Builder{},
 		toolCallNameSent: map[string]bool{},
+		toolCallMetaSent: map[string]bool{},
 	}
 }
 
@@ -1253,6 +1256,9 @@ func (e *openAIChatStreamEncoder) sendToolCallDelta(event canonicalStreamEvent) 
 		tool["function"].(map[string]any)["name"] = event.ToolCallName
 		e.toolCallNameSent[callID] = true
 	}
+	if !e.toolCallMetaSent[callID] && addChatToolCallMetadata(tool, event.ToolCallMetadata) {
+		e.toolCallMetaSent[callID] = true
+	}
 	return e.writeChunk(map[string]any{
 		"id":      responseIDOrFallback(e.responseID),
 		"object":  "chat.completion.chunk",
@@ -1286,7 +1292,7 @@ func (e *openAIChatStreamEncoder) sendTerminal(defaultFinishReason string, compl
 		return err
 	}
 	finishReason := defaultFinishReason
-	if e.sawToolCall && !e.sawText {
+	if e.sawToolCall && (finishReason == "" || finishReason == "stop") {
 		finishReason = "tool_calls"
 	}
 	if err := e.writeChunk(map[string]any{
