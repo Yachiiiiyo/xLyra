@@ -843,3 +843,26 @@ func expand(items ...string) []string {
 	}
 	return out
 }
+
+func TestTranslateTextDeltaKeepsWhitespaceSequence(t *testing.T) {
+	chunks := []string{"###", " ", "标题", "\n\n", "*", " ", "**重点**", "\n\n", "---"}
+	tr := New()
+	var got []string
+	for _, chunk := range chunks {
+		raw, _ := json.Marshal(map[string]any{
+			"type": "message_update",
+			"assistantMessageEvent": map[string]any{
+				"type":  "text_delta",
+				"delta": chunk,
+			},
+		})
+		events, err := tr.Feed(raw)
+		if err != nil || len(events) != 1 || events[0].Type != "text_delta" {
+			t.Fatalf("Feed(%q) = (%#v, %v)", chunk, events, err)
+		}
+		got = append(got, events[0].Data["delta"].(string))
+	}
+	if !reflect.DeepEqual(got, chunks) {
+		t.Fatalf("got = %#v, want %#v", got, chunks)
+	}
+}

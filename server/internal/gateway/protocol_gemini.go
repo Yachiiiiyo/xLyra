@@ -726,7 +726,7 @@ func canonicalMessageFromGoogleGemini(raw any) ([]canonicalMessage, error) {
 		if !ok {
 			return nil, fmt.Errorf("contents.parts items must be objects")
 		}
-		if text := anyString(part["text"]); text != "" {
+		if text := rawStringFromAny(part["text"]); text != "" {
 			if boolFromMap(part, "thought") {
 				message.Thinking = append(message.Thinking, canonicalThinkingBlock{
 					Type:      "thinking",

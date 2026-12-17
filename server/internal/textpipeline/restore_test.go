@@ -281,3 +281,45 @@ func TestRetokenizeBridgeInput(t *testing.T) {
 	}
 }
 
+func TestTokenRestoreFilterAndStreamRestorerKeepWhitespaceSequence(t *testing.T) {
+	chunks := []string{"###", " ", "标题", "\n\n", "*", " ", "**重点**", "\n\n", "---"}
+	want := "### 标题\n\n* **重点**\n\n---"
+
+	filter := &TokenRestoreFilter{Session: restoreTestSession(false)}
+	var got []string
+	for _, chunk := range chunks {
+		out, hold := filter.Feed(chunk)
+		if hold || out != chunk {
+			t.Fatalf("Feed(%q) = (%q, %v), want (%q, false)", chunk, out, hold, chunk)
+		}
+		got = append(got, out)
+	}
+	if tail, ok := filter.Flush(); ok || tail != "" {
+		t.Fatalf("Flush() = (%q, %v), want (\"\", false)", tail, ok)
+	}
+	if strings.Join(got, "") != want {
+		t.Fatalf("joined = %q, want %q", strings.Join(got, ""), want)
+	}
+
+	blocks := make([]string, 0, len(chunks)+1)
+	for _, chunk := range chunks {
+		payload, _ := json.Marshal(map[string]any{
+			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": chunk}}},
+		})
+		blocks = append(blocks, "data: "+string(payload)+"\n\n")
+	}
+	blocks = append(blocks, "data: [DONE]\n\n")
+	stream := runSSERestore(t, restoreTestSession(false), blocks...)
+	text := sseText(t, stream, func(p map[string]any) (string, bool) {
+		choices, _ := p["choices"].([]any)
+		if len(choices) == 0 {
+			return "", false
+		}
+		delta, _ := choices[0].(map[string]any)["delta"].(map[string]any)
+		s, ok := delta["content"].(string)
+		return s, ok
+	})
+	if text != want {
+		t.Fatalf("stream text = %q, want %q", text, want)
+	}
+}

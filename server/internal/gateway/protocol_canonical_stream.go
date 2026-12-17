@@ -824,7 +824,7 @@ func (d *googleGeminiStreamDecoder) DecodeLine(line []byte) ([]canonicalStreamEv
 			CreatedAt:              d.createdAt,
 			ToolCallID:             strings.TrimSpace(anyString(toolCall["id"])),
 			ToolCallName:           strings.TrimSpace(anyString(function["name"])),
-			ToolCallArgumentsDelta: strings.TrimSpace(anyString(function["arguments"])),
+			ToolCallArgumentsDelta: rawStringFromAny(function["arguments"]),
 			ToolCallMetadata:       toolCallMetadataFromGatewayMap(toolCall),
 		})
 	}

@@ -431,7 +431,7 @@ func responsesEventHasBusinessOutput(object map[string]any) bool {
 func responsesBusinessValuePresent(value any) bool {
 	switch typed := value.(type) {
 	case string:
-		return strings.TrimSpace(typed) != ""
+		return typed != ""
 	case []any:
 		return len(typed) > 0
 	case map[string]any:

@@ -291,7 +291,7 @@ func geminiCanonicalContentParts(parts []canonicalContentPart, raw any) []any {
 				out = append(out, filePart)
 			}
 		default:
-			if strings.TrimSpace(part.Text) != "" {
+			if part.Text != "" {
 				out = append(out, map[string]any{"text": part.Text})
 			}
 		}
@@ -678,7 +678,7 @@ func canonicalResponseFromGoogleGemini(gemini map[string]any) canonicalResponse 
 			Status:    "completed",
 			CallID:    stringFromMapAny(toolCall, "id"),
 			Name:      stringFromMapAny(fn, "name"),
-			Arguments: anyString(fn["arguments"]),
+			Arguments: rawStringFromAny(fn["arguments"]),
 			Metadata:  toolCallMetadataFromGatewayMap(toolCall),
 		})
 	}
@@ -725,7 +725,7 @@ func googleGeminiOutput(gemini map[string]any) (string, []map[string]any) {
 		if boolFromMap(part, "thought") {
 			continue
 		}
-		if value := stringFromMapAny(part, "text"); value != "" {
+		if value := rawStringFromAny(part["text"]); value != "" {
 			text.WriteString(value)
 		}
 		if call, ok := part["functionCall"].(map[string]any); ok {
@@ -766,7 +766,7 @@ func googleGeminiThinking(gemini map[string]any) []canonicalThinkingBlock {
 		if !boolFromMap(part, "thought") {
 			continue
 		}
-		text := anyString(part["text"])
+		text := rawStringFromAny(part["text"])
 		if text == "" {
 			continue
 		}

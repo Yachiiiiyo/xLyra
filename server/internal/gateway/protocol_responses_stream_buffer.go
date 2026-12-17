@@ -174,7 +174,7 @@ func mergeTextDeltaOutputs(response *responsesResponse, textByItemID map[string]
 }
 
 func mergeTextIntoResponseOutputItem(item *responsesOutputItem, text string) {
-	if item == nil || strings.TrimSpace(text) == "" {
+	if item == nil || text == "" {
 		return
 	}
 	item.Type = nonEmptyString(item.Type, "message")

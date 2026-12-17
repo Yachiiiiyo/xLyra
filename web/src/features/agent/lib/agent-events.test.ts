@@ -65,6 +65,16 @@ describe('reduceAgentEvent', () => {
     expect(item.run.steps[0]?.detail).toBe('## 标题\n\n- 项一\n- 项二 end')
   })
 
+  it('原样保留纯空格和空行组成的 Markdown 增量序列', () => {
+    const chunks = ['###', ' ', '标题', '\n\n', '*', ' ', '**重点**', '\n\n', '---']
+    const timeline = reduceAll(chunks.map((delta) => ({ type: 'text_delta', data: { delta } })))
+    const item = timeline[0]
+    expect(item?.kind).toBe('run')
+    if (item?.kind !== 'run') return
+    expect(item.run.finalText).toBe('### 标题\n\n* **重点**\n\n---')
+    expect(item.run.steps[0]?.detail).toBe('### 标题\n\n* **重点**\n\n---')
+  })
+
   it('accumulates assistant text into the active run', () => {
     const timeline = reduceAll([
       { type: 'message', data: { delta: '你好' } },

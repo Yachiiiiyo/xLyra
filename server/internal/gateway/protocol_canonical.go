@@ -641,7 +641,7 @@ func canonicalContentPartsFromChatContent(content any, role string) []canonicalC
 			case "text", "input_text", "output_text":
 				parts = append(parts, canonicalContentPart{
 					Type: contentPartTypeForRole(role),
-					Text: anyString(part["text"]),
+					Text: rawStringFromAny(part["text"]),
 					Raw:  part,
 				})
 			case "image_url", "input_image":
@@ -794,7 +794,7 @@ func canonicalContentPartsFromResponsesContent(content any) []canonicalContentPa
 			case "input_text", "output_text", "":
 				parts = append(parts, canonicalContentPart{
 					Type: nonEmptyString(anyString(part["type"]), "input_text"),
-					Text: anyString(part["text"]),
+					Text: rawStringFromAny(part["text"]),
 					Raw:  part,
 				})
 			case "input_image":
@@ -1581,7 +1581,7 @@ func canonicalResponseFromOpenAIChatBody(body []byte) (canonicalResponse, error)
 				Thinking: thinking,
 			})
 		}
-		text := strings.TrimSpace(anyString(choice.Message.Content))
+		text := rawStringFromAny(choice.Message.Content)
 		if text != "" {
 			response.Output = append(response.Output, canonicalOutputItem{
 				ID:        fmt.Sprintf("msg_%s_%d", root.ID, choice.Index),
@@ -1678,7 +1678,7 @@ func canonicalResponseFromResponsesResponse(response responsesResponse) canonica
 		}
 		for _, content := range item.Content {
 			output.Content = append(output.Content, canonicalContentPart{Type: content.Type, Text: content.Text})
-			if strings.TrimSpace(content.Text) != "" {
+			if content.Text != "" {
 				output.Text += content.Text
 			}
 			output.Citations = append(output.Citations, canonicalCitationsFromResponsesAnnotations(content.Annotations)...)
@@ -1857,7 +1857,7 @@ func encodeCanonicalResponseAsChatCompletion(response canonicalResponse) ([]byte
 				continue
 			}
 			for _, content := range item.Content {
-				if strings.TrimSpace(content.Text) != "" {
+				if content.Text != "" {
 					text += content.Text
 				}
 			}

@@ -659,7 +659,7 @@ func anthropicSystemText(raw any) string {
 func canonicalMessagesFromAnthropicContent(role string, raw any) []canonicalMessage {
 	blocks, ok := raw.([]any)
 	if !ok {
-		text := strings.TrimSpace(anyString(raw))
+		text := rawStringFromAny(raw)
 		if text == "" {
 			return []canonicalMessage{{Type: "message", Role: role, RawContent: raw}}
 		}
@@ -673,7 +673,7 @@ func canonicalMessagesFromAnthropicContent(role string, raw any) []canonicalMess
 		cacheControl := block["cache_control"]
 		switch strings.TrimSpace(anyString(block["type"])) {
 		case "text":
-			message.Content = append(message.Content, canonicalContentPart{Type: contentPartTypeForRole(role), Text: anyString(block["text"]), CacheControl: cacheControl, Raw: block})
+			message.Content = append(message.Content, canonicalContentPart{Type: contentPartTypeForRole(role), Text: rawStringFromAny(block["text"]), CacheControl: cacheControl, Raw: block})
 		case "thinking":
 			if thinking, ok := canonicalThinkingFromAnthropicBlock(block); ok {
 				message.Thinking = append(message.Thinking, thinking)
