@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.20.7](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.6...v1.20.7) (2026-12-17)
+
+### Bug Fixes
+
+* 🐛 修复流式输出与跨协议转换时丢失纯空白增量或裁剪文本空白的问题：覆盖 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Google Gemini 的请求/响应正文、思维内容及工具调用参数片段，完整保留前导/尾随空白、缩进与换行，并确保 Responses 流式首输出前缓冲与增量合并不会忽略纯空白分片
+
 ## [1.20.6](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.5...v1.20.6) (2026-12-16)
 
 ### Bug Fixes
