@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.20.8](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.7...v1.20.8) (2026-12-19)
+
+### Bug Fixes
+
+* 🐛 修复跨渠道切换至 DeepSeek 思考模式对话时因历史思考内容缺失或格式不规范导致的请求失败：发往 DeepSeek 思考模式上游的 Responses 请求会按轮次自动规整历史 `reasoning` 项位置与 `reasoning_text` 内容，优先通过工具调用 ID 跨协议回填缓存的历史思考内容（覆盖 OpenAI Chat 与 Responses 非流式/流式链路，并兼容 `reasoning_content`、`thinking`、`reasoning` 字段），仍缺失时自动补全合规占位内容以避免上游拒单
+* 🐛 修复跨协议转换为 OpenAI Responses 流式输出时的思考事件格式与末尾分片丢失问题：将默认思考增量事件名规范为 `response.reasoning_text.delta` 并补齐思考项完整的开始/结束生命周期事件（支持多段思考并在正文或工具调用前正确闭合），同时修复 Chat 流式解码在携带 `finish_reason` 的末尾分片中忽略同包内容与思考增量的问题
+
 ## [1.20.7](https://github.com/Yachiiiiyo/xLyra/compare/v1.20.6...v1.20.7) (2026-12-17)
 
 ### Bug Fixes
