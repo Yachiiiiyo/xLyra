@@ -45,6 +45,7 @@ func (c *providerAnthropicThinkingCache) remember(toolUseIDs []string, blocks []
 
 	now := time.Now()
 	c.pruneLocked(now)
+	incomingSigned := thinkingBlocksHaveSignature(blocks)
 	entry := providerThinkingCacheEntry{
 		blocks:    cloneThinkingBlocks(blocks),
 		expiresAt: now.Add(providerThinkingCacheTTL),
@@ -54,11 +55,23 @@ func (c *providerAnthropicThinkingCache) remember(toolUseIDs []string, blocks []
 		if id == "" {
 			continue
 		}
+		if existing, ok := c.entries[id]; ok && !now.After(existing.expiresAt) && !incomingSigned && thinkingBlocksHaveSignature(existing.blocks) {
+			continue
+		}
 		c.entries[id] = entry
 	}
 	if len(c.entries) > providerThinkingCacheMaxEntries {
 		c.pruneOverflowLocked()
 	}
+}
+
+func thinkingBlocksHaveSignature(blocks []map[string]any) bool {
+	for _, block := range blocks {
+		if strings.TrimSpace(rawStringFromAny(block["signature"])) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *providerAnthropicThinkingCache) lookup(toolUseIDs []string) ([]map[string]any, bool) {
@@ -524,4 +537,259 @@ func cloneThinkingBlocks(blocks []map[string]any) []map[string]any {
 func rawStringFromAny(value any) string {
 	text, _ := value.(string)
 	return text
+}
+
+func rememberProviderThinkingBlocks(toolCallIDs []string, blocks []canonicalThinkingBlock) {
+	if len(toolCallIDs) == 0 || len(blocks) == 0 {
+		return
+	}
+	encoded := make([]map[string]any, 0, len(blocks))
+	for _, raw := range anthropicThinkingBlocksFromCanonical(blocks) {
+		if block, ok := raw.(map[string]any); ok {
+			encoded = append(encoded, block)
+		}
+	}
+	providerThinkingCache.remember(toolCallIDs, encoded)
+}
+
+func rememberProviderThinkingText(toolCallIDs []string, text string) {
+	if len(toolCallIDs) == 0 || strings.TrimSpace(text) == "" {
+		return
+	}
+	providerThinkingCache.remember(toolCallIDs, []map[string]any{{
+		"type":     "thinking",
+		"thinking": text,
+	}})
+}
+
+func lookupProviderThinkingText(toolCallIDs []string) (string, bool) {
+	blocks, ok := providerThinkingCache.lookup(toolCallIDs)
+	if !ok {
+		return "", false
+	}
+	parts := make([]string, 0, len(blocks))
+	for _, block := range blocks {
+		text := rawStringFromAny(block["thinking"])
+		if strings.TrimSpace(text) != "" {
+			parts = append(parts, text)
+		}
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(parts, "\n"), true
+}
+
+func rememberProviderThinkingFromChatBody(body []byte) {
+	if len(body) == 0 {
+		return
+	}
+	var root struct {
+		Choices []chatChoice `json:"choices"`
+	}
+	if err := json.Unmarshal(body, &root); err != nil {
+		return
+	}
+	for _, choice := range root.Choices {
+		reasoning := choice.Message.ReasoningContent
+		if strings.TrimSpace(reasoning) == "" {
+			reasoning = choice.Message.Thinking
+		}
+		if strings.TrimSpace(reasoning) == "" {
+			reasoning = rawStringFromAny(choice.Message.Reasoning)
+		}
+		if strings.TrimSpace(reasoning) == "" || len(choice.Message.ToolCalls) == 0 {
+			continue
+		}
+		ids := make([]string, 0, len(choice.Message.ToolCalls))
+		for _, call := range choice.Message.ToolCalls {
+			if id := strings.TrimSpace(call.ID); id != "" {
+				ids = append(ids, id)
+			}
+		}
+		rememberProviderThinkingBlocks(ids, []canonicalThinkingBlock{{
+			Type:      "thinking",
+			Thinking:  reasoning,
+			Signature: choice.Message.ThinkingSignature,
+		}})
+	}
+}
+
+func rememberProviderThinkingFromResponsesBody(body []byte) {
+	if len(body) == 0 {
+		return
+	}
+	var root struct {
+		Output []any `json:"output"`
+	}
+	if err := json.Unmarshal(body, &root); err != nil {
+		return
+	}
+	rememberProviderThinkingFromResponsesOutput(root.Output)
+}
+
+func rememberProviderThinkingFromResponsesOutput(output []any) {
+	if len(output) == 0 {
+		return
+	}
+	var blocks []canonicalThinkingBlock
+	var callIDs []string
+	for _, rawItem := range output {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch strings.TrimSpace(anyString(item["type"])) {
+		case "reasoning":
+			blocks = append(blocks, canonicalThinkingFromResponsesItem(item)...)
+		case "function_call", "custom_tool_call":
+			if callID := firstNonEmptyGatewayString(anyString(item["call_id"]), anyString(item["id"])); callID != "" {
+				callIDs = append(callIDs, callID)
+			}
+		}
+	}
+	if len(blocks) > 0 && len(callIDs) > 0 {
+		rememberProviderThinkingBlocks(callIDs, blocks)
+	}
+}
+
+type chatThinkingStreamInspector struct {
+	reasoning   strings.Builder
+	signature   strings.Builder
+	toolCallIDs []string
+	seenIDs     map[string]struct{}
+	flushed     bool
+}
+
+func newChatThinkingStreamInspector() *chatThinkingStreamInspector {
+	return &chatThinkingStreamInspector{seenIDs: map[string]struct{}{}}
+}
+
+func (i *chatThinkingStreamInspector) inspect(line []byte, capture *streamCaptureState) {
+	inspectOpenAIChatStreamLine(line, capture)
+	data, done, ok := sseDataFromLine(line)
+	if !ok {
+		return
+	}
+	if done {
+		i.flush()
+		return
+	}
+	var chunk struct {
+		Choices []chatChoice `json:"choices"`
+	}
+	if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+		return
+	}
+	for _, choice := range chunk.Choices {
+		reasoning := choice.Delta.ReasoningContent
+		if reasoning == "" {
+			reasoning = choice.Delta.Thinking
+		}
+		if reasoning == "" {
+			reasoning = rawStringFromAny(choice.Delta.Reasoning)
+		}
+		if reasoning != "" {
+			i.reasoning.WriteString(reasoning)
+		}
+		if choice.Delta.ThinkingSignature != "" {
+			i.signature.WriteString(choice.Delta.ThinkingSignature)
+		}
+		for _, call := range choice.Delta.ToolCalls {
+			id := strings.TrimSpace(call.ID)
+			if id == "" {
+				continue
+			}
+			if _, exists := i.seenIDs[id]; !exists {
+				i.seenIDs[id] = struct{}{}
+				i.toolCallIDs = append(i.toolCallIDs, id)
+			}
+		}
+	}
+}
+
+func (i *chatThinkingStreamInspector) flush() {
+	if i.flushed {
+		return
+	}
+	i.flushed = true
+	if strings.TrimSpace(i.reasoning.String()) == "" || len(i.toolCallIDs) == 0 {
+		return
+	}
+	rememberProviderThinkingBlocks(i.toolCallIDs, []canonicalThinkingBlock{{
+		Type:      "thinking",
+		Thinking:  i.reasoning.String(),
+		Signature: i.signature.String(),
+	}})
+}
+
+type responsesThinkingStreamInspector struct {
+	deltaText   strings.Builder
+	itemBlocks  []canonicalThinkingBlock
+	toolCallIDs []string
+	seenIDs     map[string]struct{}
+	flushed     bool
+}
+
+func newResponsesThinkingStreamInspector() *responsesThinkingStreamInspector {
+	return &responsesThinkingStreamInspector{seenIDs: map[string]struct{}{}}
+}
+
+func (i *responsesThinkingStreamInspector) inspect(line []byte) {
+	data, done, ok := sseDataFromLine(line)
+	if !ok {
+		return
+	}
+	if done {
+		i.flush()
+		return
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(data), &payload); err != nil {
+		return
+	}
+	switch strings.TrimSpace(anyString(payload["type"])) {
+	case "response.reasoning_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_delta", "response.reasoning_summary.delta":
+		if delta := rawStringFromAny(payload["delta"]); delta != "" {
+			i.deltaText.WriteString(delta)
+		}
+	case "response.output_item.done":
+		item, ok := payload["item"].(map[string]any)
+		if !ok {
+			return
+		}
+		switch strings.TrimSpace(anyString(item["type"])) {
+		case "reasoning":
+			i.itemBlocks = append(i.itemBlocks, canonicalThinkingFromResponsesItem(item)...)
+		case "function_call", "custom_tool_call":
+			if callID := firstNonEmptyGatewayString(anyString(item["call_id"]), anyString(item["id"])); callID != "" {
+				if _, exists := i.seenIDs[callID]; !exists {
+					i.seenIDs[callID] = struct{}{}
+					i.toolCallIDs = append(i.toolCallIDs, callID)
+				}
+			}
+		}
+	case "response.completed", "response.incomplete":
+		if resp, ok := payload["response"].(map[string]any); ok {
+			if output, ok := resp["output"].([]any); ok {
+				rememberProviderThinkingFromResponsesOutput(output)
+			}
+		}
+		i.flush()
+	}
+}
+
+func (i *responsesThinkingStreamInspector) flush() {
+	if i.flushed {
+		return
+	}
+	i.flushed = true
+	if len(i.toolCallIDs) == 0 {
+		return
+	}
+	if len(i.itemBlocks) > 0 {
+		rememberProviderThinkingBlocks(i.toolCallIDs, i.itemBlocks)
+		return
+	}
+	rememberProviderThinkingText(i.toolCallIDs, i.deltaText.String())
 }

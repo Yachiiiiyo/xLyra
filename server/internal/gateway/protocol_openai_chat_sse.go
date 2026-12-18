@@ -21,6 +21,8 @@ type chatSSEChunk struct {
 			Role             string `json:"role"`
 			Content          string `json:"content"`
 			ReasoningContent string `json:"reasoning_content"`
+			Thinking         string `json:"thinking"`
+			Reasoning        any    `json:"reasoning"`
 			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id"`
@@ -113,7 +115,14 @@ func aggregateChatCompletionSSE(body []byte) ([]byte, error) {
 				acc.role = choice.Delta.Role
 			}
 			acc.content.WriteString(choice.Delta.Content)
-			acc.reasoning.WriteString(choice.Delta.ReasoningContent)
+			reasoning := choice.Delta.ReasoningContent
+			if reasoning == "" {
+				reasoning = choice.Delta.Thinking
+			}
+			if reasoning == "" {
+				reasoning = rawStringFromAny(choice.Delta.Reasoning)
+			}
+			acc.reasoning.WriteString(reasoning)
 			for _, call := range choice.Delta.ToolCalls {
 				entry := acc.toolCalls[call.Index]
 				if entry == nil {

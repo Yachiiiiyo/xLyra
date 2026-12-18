@@ -477,7 +477,6 @@ func (d *openAIChatStreamDecoder) DecodeLine(line []byte) ([]canonicalStreamEven
 				CreatedAt:    chunk.Created,
 				FinishReason: finishReason,
 			}
-			continue
 		}
 		if delta, _ := choice.Delta.Content.(string); delta != "" {
 			events = append(events, canonicalStreamEvent{
@@ -495,6 +494,9 @@ func (d *openAIChatStreamDecoder) DecodeLine(line []byte) ([]canonicalStreamEven
 		reasoning := choice.Delta.ReasoningContent
 		if reasoning == "" {
 			reasoning = choice.Delta.Thinking
+		}
+		if reasoning == "" {
+			reasoning = rawStringFromAny(choice.Delta.Reasoning)
 		}
 		if reasoning != "" {
 			events = append(events, canonicalStreamEvent{
@@ -1378,10 +1380,12 @@ type openAIResponsesStreamEncoder struct {
 	toolCallOrder      []string
 	reasoningText      strings.Builder
 	reasoningSignature strings.Builder
-	reasoningItem      map[string]any
+	reasoningBlocks    []canonicalThinkingBlock
+	reasoningItems     []map[string]any
+	reasoningItemID    string
 	reasoningOutputIdx int
-	reasoningIndexed   bool
-	reasoningClosed    bool
+	reasoningStarted   bool
+	reasoningIsSummary bool
 	// Native web search.
 	searchCalls     []*responsesStreamSearchState
 	citations       []canonicalCitation
@@ -1527,6 +1531,9 @@ func (e *openAIResponsesStreamEncoder) sendTextStartIfNeeded() error {
 	if err := e.sendResponseStartIfNeeded(); err != nil {
 		return err
 	}
+	if err := e.finishReasoningItem(); err != nil {
+		return err
+	}
 	e.textOutputIdx = e.nextOutputIdx
 	e.nextOutputIdx++
 	e.sequence++
@@ -1565,6 +1572,9 @@ func (e *openAIResponsesStreamEncoder) sendToolCallDelta(event canonicalStreamEv
 		return nil
 	}
 	if err := e.sendResponseStartIfNeeded(); err != nil {
+		return err
+	}
+	if err := e.finishReasoningItem(); err != nil {
 		return err
 	}
 	state := e.toolCalls[callID]
@@ -1665,33 +1675,116 @@ func (e *openAIResponsesStreamEncoder) sendReasoningEvent(event canonicalStreamE
 	switch event.ReasoningKind {
 	case "thinking_signature":
 		e.reasoningSignature.WriteString(event.Delta)
+		return nil
 	case "encrypted_reasoning":
-	default:
-		if event.Delta != "" {
-			e.reasoningText.WriteString(event.Delta)
-			if !e.reasoningIndexed && strings.TrimSpace(e.reasoningText.String()) != "" {
-				e.reasoningOutputIdx = e.nextOutputIdx
-				e.nextOutputIdx++
-				e.reasoningIndexed = true
-			}
+		if err := e.sendResponseStartIfNeeded(); err != nil {
+			return err
 		}
+		eventName := strings.TrimSpace(event.ReasoningEventName)
+		if eventName == "" {
+			eventName = "response.reasoning.encrypted_content.delta"
+		}
+		e.sequence++
+		payload := map[string]any{
+			"type":            eventName,
+			"sequence_number": e.sequence,
+		}
+		if event.Delta != "" {
+			payload["delta"] = event.Delta
+		}
+		return e.writeEvent(eventName, payload)
 	}
-	if err := e.sendResponseStartIfNeeded(); err != nil {
-		return err
+	if event.Delta == "" {
+		return nil
 	}
 	eventName := strings.TrimSpace(event.ReasoningEventName)
 	if eventName == "" {
-		eventName = protocolEventNameDefault(canonicalProtocolOpenAIResponses, canonicalStreamEventReasoningDelta, "response.reasoning_delta")
+		eventName = protocolEventNameDefault(canonicalProtocolOpenAIResponses, canonicalStreamEventReasoningDelta, "response.reasoning_text.delta")
+	}
+	isSummary := strings.Contains(eventName, "summary")
+	e.reasoningText.WriteString(event.Delta)
+	deltaToSend := event.Delta
+	if !e.reasoningStarted {
+		if strings.TrimSpace(e.reasoningText.String()) == "" {
+			return nil
+		}
+		if err := e.sendReasoningStart(isSummary); err != nil {
+			return err
+		}
+		deltaToSend = e.reasoningText.String()
 	}
 	e.sequence++
 	payload := map[string]any{
 		"type":            eventName,
 		"sequence_number": e.sequence,
+		"item_id":         e.reasoningItemID,
+		"output_index":    e.reasoningOutputIdx,
+		"delta":           deltaToSend,
 	}
-	if event.Delta != "" {
-		payload["delta"] = event.Delta
+	if e.reasoningIsSummary {
+		payload["summary_index"] = 0
+	} else {
+		payload["content_index"] = 0
 	}
 	return e.writeEvent(eventName, payload)
+}
+
+func (e *openAIResponsesStreamEncoder) sendReasoningStart(isSummary bool) error {
+	if e.reasoningStarted {
+		return nil
+	}
+	if err := e.sendResponseStartIfNeeded(); err != nil {
+		return err
+	}
+	e.reasoningOutputIdx = e.nextOutputIdx
+	e.nextOutputIdx++
+	fallback := nonEmptyString(e.responseID, "reasoning")
+	if len(e.reasoningItems) > 0 {
+		fallback = fmt.Sprintf("%s_%d", fallback, len(e.reasoningItems))
+	}
+	e.reasoningItemID = responsesItemIDForType("reasoning", "", fallback)
+	e.sequence++
+	if err := e.writeEvent("response.output_item.added", map[string]any{
+		"type":            "response.output_item.added",
+		"sequence_number": e.sequence,
+		"output_index":    e.reasoningOutputIdx,
+		"item": map[string]any{
+			"id":      e.reasoningItemID,
+			"type":    "reasoning",
+			"status":  "in_progress",
+			"summary": []any{},
+			"content": []any{},
+		},
+	}); err != nil {
+		return err
+	}
+	e.sequence++
+	if isSummary {
+		if err := e.writeEvent("response.reasoning_summary_part.added", map[string]any{
+			"type":            "response.reasoning_summary_part.added",
+			"sequence_number": e.sequence,
+			"item_id":         e.reasoningItemID,
+			"output_index":    e.reasoningOutputIdx,
+			"summary_index":   0,
+			"part":            map[string]any{"type": "summary_text", "text": ""},
+		}); err != nil {
+			return err
+		}
+	} else {
+		if err := e.writeEvent("response.content_part.added", map[string]any{
+			"type":            "response.content_part.added",
+			"sequence_number": e.sequence,
+			"item_id":         e.reasoningItemID,
+			"output_index":    e.reasoningOutputIdx,
+			"content_index":   0,
+			"part":            map[string]any{"type": "reasoning_text", "text": ""},
+		}); err != nil {
+			return err
+		}
+	}
+	e.reasoningStarted = true
+	e.reasoningIsSummary = isSummary
+	return nil
 }
 
 func (e *openAIResponsesStreamEncoder) sendAdvancedEvent(event canonicalStreamEvent) error {
@@ -1747,6 +1840,9 @@ func (e *openAIResponsesStreamEncoder) sendTerminalResponse(status string, compl
 	}
 	if err := e.finishReasoningItem(); err != nil {
 		return err
+	}
+	if len(e.toolCallOrder) > 0 && len(e.reasoningBlocks) > 0 {
+		rememberProviderThinkingBlocks(e.toolCallOrder, e.reasoningBlocks)
 	}
 	if e.textStarted {
 		e.sequence++
@@ -1902,52 +1998,98 @@ func (e *openAIResponsesStreamEncoder) writeEvent(event string, payload map[stri
 }
 
 func (e *openAIResponsesStreamEncoder) finishReasoningItem() error {
-	if e.reasoningClosed {
+	if !e.reasoningStarted {
+		e.reasoningText.Reset()
+		e.reasoningSignature.Reset()
 		return nil
 	}
-	e.reasoningClosed = true
+	text := e.reasoningText.String()
+	signature := e.reasoningSignature.String()
+	itemID := e.reasoningItemID
+	outputIdx := e.reasoningOutputIdx
+	isSummary := e.reasoningIsSummary
+	e.reasoningStarted = false
+	e.reasoningIsSummary = false
+	e.reasoningItemID = ""
+	e.reasoningText.Reset()
+	e.reasoningSignature.Reset()
 	item := responsesReasoningItem([]canonicalThinkingBlock{{
-		Thinking:  e.reasoningText.String(),
-		Signature: e.reasoningSignature.String(),
+		Thinking:  text,
+		Signature: signature,
 	}})
 	if item == nil {
 		return nil
 	}
-	if !e.reasoningIndexed {
-		e.reasoningOutputIdx = e.nextOutputIdx
-		e.nextOutputIdx++
-		e.reasoningIndexed = true
-	}
-	if err := e.sendResponseStartIfNeeded(); err != nil {
-		return err
-	}
-	item["id"] = responsesItemIDForType("reasoning", "", nonEmptyString(e.responseID, "reasoning"))
+	item["id"] = itemID
 	item["status"] = "completed"
-	e.reasoningItem = item
-	added := clonePayload(item)
-	added["status"] = "in_progress"
-	e.sequence++
-	if err := e.writeEvent("response.output_item.added", map[string]any{
-		"type":            "response.output_item.added",
-		"sequence_number": e.sequence,
-		"output_index":    e.reasoningOutputIdx,
-		"item":            added,
-	}); err != nil {
-		return err
+	e.reasoningItems = append(e.reasoningItems, item)
+	e.reasoningBlocks = append(e.reasoningBlocks, canonicalThinkingBlock{
+		Type:      "thinking",
+		Thinking:  text,
+		Signature: signature,
+	})
+	if isSummary {
+		e.sequence++
+		if err := e.writeEvent("response.reasoning_summary_text.done", map[string]any{
+			"type":            "response.reasoning_summary_text.done",
+			"sequence_number": e.sequence,
+			"item_id":         itemID,
+			"output_index":    outputIdx,
+			"summary_index":   0,
+			"text":            text,
+		}); err != nil {
+			return err
+		}
+		e.sequence++
+		if err := e.writeEvent("response.reasoning_summary_part.done", map[string]any{
+			"type":            "response.reasoning_summary_part.done",
+			"sequence_number": e.sequence,
+			"item_id":         itemID,
+			"output_index":    outputIdx,
+			"summary_index":   0,
+			"part":            map[string]any{"type": "summary_text", "text": text},
+		}); err != nil {
+			return err
+		}
+	} else {
+		e.sequence++
+		if err := e.writeEvent("response.reasoning_text.done", map[string]any{
+			"type":            "response.reasoning_text.done",
+			"sequence_number": e.sequence,
+			"item_id":         itemID,
+			"output_index":    outputIdx,
+			"content_index":   0,
+			"text":            text,
+		}); err != nil {
+			return err
+		}
+		e.sequence++
+		if err := e.writeEvent("response.content_part.done", map[string]any{
+			"type":            "response.content_part.done",
+			"sequence_number": e.sequence,
+			"item_id":         itemID,
+			"output_index":    outputIdx,
+			"content_index":   0,
+			"part":            map[string]any{"type": "reasoning_text", "text": text},
+		}); err != nil {
+			return err
+		}
 	}
 	e.sequence++
 	return e.writeEvent("response.output_item.done", map[string]any{
 		"type":            "response.output_item.done",
 		"sequence_number": e.sequence,
-		"output_index":    e.reasoningOutputIdx,
+		"output_index":    outputIdx,
 		"item":            item,
 	})
 }
 
 func (e *openAIResponsesStreamEncoder) responsePayload(status string, usage completionUsage) map[string]any {
 	output := []any{}
-	if (status == "completed" || status == "incomplete") && e.reasoningItem != nil {
-		output = append(output, e.reasoningItem)
+	if status == "completed" || status == "incomplete" {
+		for _, item := range e.reasoningItems {
+			output = append(output, item)
+		}
 	}
 	if status == "completed" || status == "incomplete" {
 		for _, call := range e.searchCalls {
@@ -2017,6 +2159,9 @@ func (e *openAIResponsesStreamEncoder) sendSearchCall(event canonicalStreamEvent
 		}
 	}
 	if err := e.sendResponseStartIfNeeded(); err != nil {
+		return err
+	}
+	if err := e.finishReasoningItem(); err != nil {
 		return err
 	}
 	fallback := fmt.Sprintf("%s_ws_%d", e.responseID, len(e.searchCalls))

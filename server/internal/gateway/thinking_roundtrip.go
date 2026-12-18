@@ -8,6 +8,7 @@ func canonicalThinkingFromChatMessage(msg map[string]any) []canonicalThinkingBlo
 	thinking := firstNonEmptyGatewayString(
 		anyString(msg["reasoning_content"]),
 		anyString(msg["thinking"]),
+		anyString(msg["reasoning"]),
 	)
 	if thinking == "" {
 		return nil

@@ -128,6 +128,9 @@ func (a openAIChatProtocolAdapter) TransformBufferedResponse(statusCode int, hea
 		body = aggregated
 		contentType = "application/json"
 	}
+	if statusCode >= 200 && statusCode < 300 {
+		rememberProviderThinkingFromChatBody(body)
+	}
 	if a.downstreamProtocol != "" && a.downstreamProtocol != canonicalProtocolOpenAIChat && statusCode >= 200 && statusCode < 300 {
 		convertedBody, usage, err := convertResponseBetweenProtocols(canonicalProtocolOpenAIChat, a.downstreamProtocol, body, responseConversionOptions{RequireUsage: true})
 		if err != nil {
@@ -161,7 +164,9 @@ func (a openAIChatProtocolAdapter) ProxyStream(ctx context.Context, w http.Respo
 	case canonicalProtocolGoogleGemini:
 		return proxyCanonicalStream(ctx, w, resp, startedAt, canonicalProtocolOpenAIChat, canonicalProtocolGoogleGemini, canonicalStreamOptions{IncludeUsage: true, RequireUsage: true, Candidate: candidate})
 	}
-	return proxyUpstreamStreamSanitized(withSSESanitizeMeta(ctx, candidate), w, resp, startedAt, inspectOpenAIChatStreamLine, sanitizeChatEventBlock)
+	inspector := newChatThinkingStreamInspector()
+	defer inspector.flush()
+	return proxyUpstreamStreamSanitized(withSSESanitizeMeta(ctx, candidate), w, resp, startedAt, inspector.inspect, sanitizeChatEventBlock)
 }
 
 type openAIChatUpstreamResolver struct{}

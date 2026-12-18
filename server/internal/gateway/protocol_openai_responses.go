@@ -11,7 +11,10 @@ import (
 	routeengine "xlyra/server/internal/router"
 )
 
-const gatewayEndpointResponses = "/v1/responses"
+const (
+	gatewayEndpointResponses              = "/v1/responses"
+	deepSeekSyntheticReasoningPlaceholder = "reasoning unavailable"
+)
 
 type openAIResponsesProtocolAdapter struct {
 	includeUsage       bool
@@ -162,36 +165,51 @@ func (a openAIResponsesProtocolAdapter) UpstreamPath(baseURL string) string {
 }
 
 func (a openAIResponsesProtocolAdapter) BuildUpstreamPayload(request gatewayRequest, candidate routeengine.Candidate) (map[string]any, error) {
+	var (
+		payload map[string]any
+		err     error
+	)
 	if a.downstreamProtocol == canonicalProtocolOpenAIResponses || request.DownstreamPath == gatewayEndpointResponses {
-		payload := clonePayload(request.Payload)
+		payload = clonePayload(request.Payload)
 		payload["model"] = candidate.Model.UpstreamName
-		if isDeepSeekResponsesModel(candidate, payload) {
-			normalizeDeepSeekResponsesInput(payload)
-		}
-		return applyRequestPolicyForCandidate(payload, canonicalProtocolOpenAIResponses, candidate), nil
-	}
-	if request.Canonical != nil {
+		payload = applyRequestPolicyForCandidate(payload, canonicalProtocolOpenAIResponses, candidate)
+	} else if request.Canonical != nil {
 		if err := validateGoogleGeminiConversion(*request.Canonical, canonicalProtocolOpenAIResponses); err != nil {
 			return nil, err
 		}
-		payload, err := encodeCanonicalRequestToOpenAIResponses(*request.Canonical, candidate)
+		payload, err = encodeCanonicalRequestToOpenAIResponses(*request.Canonical, candidate)
 		if err != nil {
 			return nil, err
 		}
-		return applyRequestPolicyForCandidate(payload, canonicalProtocolOpenAIResponses, candidate), nil
+		payload = applyRequestPolicyForCandidate(payload, canonicalProtocolOpenAIResponses, candidate)
+	} else {
+		payload, err = convertRequestBetweenProtocols(canonicalProtocolOpenAIChat, canonicalProtocolOpenAIResponses, request.Payload, stringFromPayloadModel(request.Payload), candidate)
+		if err != nil {
+			return nil, err
+		}
 	}
-	return convertRequestBetweenProtocols(canonicalProtocolOpenAIChat, canonicalProtocolOpenAIResponses, request.Payload, stringFromPayloadModel(request.Payload), candidate)
+	if isDeepSeekResponsesModel(candidate, payload) {
+		normalizeDeepSeekResponsesInput(payload, candidate)
+	}
+	return payload, nil
 }
 
 func isDeepSeekResponsesModel(candidate routeengine.Candidate, payload map[string]any) bool {
+	if normalizeSpecKey(candidate.Site.SiteType) == "deepseek" {
+		return true
+	}
 	model := strings.TrimSpace(candidate.Model.UpstreamName)
 	if model == "" && payload != nil {
 		model = stringFromPayloadModel(payload)
 	}
-	return matchedModelProvider(model) == "deepseek"
+	if matchedModelProvider(model) == "deepseek" {
+		return true
+	}
+	lower := strings.ToLower(model)
+	return strings.HasPrefix(lower, "deepseek-") || strings.Contains(lower, "/deepseek-")
 }
 
-func normalizeDeepSeekResponsesInput(payload map[string]any) {
+func normalizeDeepSeekResponsesInput(payload map[string]any, candidate routeengine.Candidate) {
 	input, ok := payload["input"].([]any)
 	if !ok {
 		return
@@ -214,7 +232,211 @@ func normalizeDeepSeekResponsesInput(payload map[string]any) {
 		}
 		normalized[index] = cloned
 	}
-	payload["input"] = normalized
+
+	if !deepSeekResponsesThinkingEnabled(payload, candidate) {
+		payload["input"] = normalized
+		return
+	}
+
+	repaired := make([]any, 0, len(normalized))
+	turnStart := 0
+	for index := 0; index <= len(normalized); index++ {
+		if index < len(normalized) && !isDeepSeekResponsesTurnBoundary(normalized[index]) {
+			continue
+		}
+		if turnStart < index {
+			repaired = append(repaired, repairDeepSeekResponsesAssistantTurn(normalized[turnStart:index])...)
+		}
+		if index < len(normalized) {
+			repaired = append(repaired, normalized[index])
+		}
+		turnStart = index + 1
+	}
+	payload["input"] = repaired
+}
+
+func deepSeekResponsesThinkingEnabled(payload map[string]any, candidate routeengine.Candidate) bool {
+	if payload != nil {
+		if reasoning, ok := payload["reasoning"].(map[string]any); ok {
+			effort := strings.TrimSpace(anyString(reasoning["effort"]))
+			if strings.EqualFold(effort, "none") {
+				return false
+			}
+			if effort != "" {
+				return true
+			}
+		}
+		if effort := strings.TrimSpace(anyString(payload["reasoning_effort"])); effort != "" {
+			return !strings.EqualFold(effort, "none")
+		}
+		if rawThinking, ok := payload["thinking"]; ok && rawThinking != nil {
+			switch thinking := rawThinking.(type) {
+			case bool:
+				return thinking
+			case map[string]any:
+				kind := strings.TrimSpace(anyString(thinking["type"]))
+				return !strings.EqualFold(kind, "disabled")
+			}
+		}
+	}
+	model := strings.TrimSpace(candidate.Model.UpstreamName)
+	if model == "" && payload != nil {
+		model = stringFromPayloadModel(payload)
+	}
+	lower := strings.ToLower(model)
+	if idx := strings.LastIndex(lower, "/"); idx >= 0 {
+		lower = lower[idx+1:]
+	}
+	return lower != "deepseek-chat"
+}
+
+func isDeepSeekResponsesTurnBoundary(rawItem any) bool {
+	item, ok := rawItem.(map[string]any)
+	if !ok {
+		return true
+	}
+	itemType := strings.ToLower(strings.TrimSpace(anyString(item["type"])))
+	switch itemType {
+	case "function_call_output", "custom_tool_call_output", "computer_call_output",
+		"local_shell_call_output", "shell_call_output", "apply_patch_call_output",
+		"tool_search_output", "mcp_approval_response", "compaction", "compaction_trigger", "item_reference":
+		return true
+	case "message", "":
+		role := strings.ToLower(strings.TrimSpace(anyString(item["role"])))
+		return role != "assistant"
+	default:
+		return false
+	}
+}
+
+func repairDeepSeekResponsesAssistantTurn(segment []any) []any {
+	var (
+		reasoningItems []map[string]any
+		otherItems     []any
+		callIDs        []string
+	)
+	for _, rawItem := range segment {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			otherItems = append(otherItems, rawItem)
+			continue
+		}
+		itemType := strings.ToLower(strings.TrimSpace(anyString(item["type"])))
+		if itemType == "reasoning" {
+			reasoningItems = append(reasoningItems, item)
+			continue
+		}
+		if itemType == "function_call" || itemType == "custom_tool_call" {
+			if callID := firstNonEmptyGatewayString(anyString(item["call_id"]), anyString(item["id"])); callID != "" {
+				callIDs = append(callIDs, callID)
+			}
+		}
+		otherItems = append(otherItems, item)
+	}
+
+	out := make([]any, 0, len(segment)+1)
+	if len(reasoningItems) > 0 {
+		for _, item := range reasoningItems {
+			ensureDeepSeekReasoningItemText(item, callIDs)
+			out = append(out, item)
+		}
+	} else if len(otherItems) > 0 {
+		text := resolveDeepSeekMissingReasoningText(callIDs, otherItems)
+		out = append(out, map[string]any{
+			"type":    "reasoning",
+			"summary": []any{},
+			"content": []any{map[string]any{"type": "reasoning_text", "text": text}},
+		})
+	}
+	out = append(out, otherItems...)
+	return out
+}
+
+func ensureDeepSeekReasoningItemText(item map[string]any, callIDs []string) {
+	if responsesItemHasNonEmptyReasoningText(item) {
+		return
+	}
+	text := firstNonEmptyGatewayString(
+		responsesReasoningPartsText(item["content"]),
+		responsesReasoningPartsText(item["summary"]),
+		anyString(item["reasoning_content"]),
+		anyString(item["thinking"]),
+		anyString(item["reasoning"]),
+	)
+	if text == "" {
+		if cached, ok := lookupProviderThinkingText(callIDs); ok {
+			text = cached
+		}
+	}
+	if strings.TrimSpace(text) == "" {
+		text = deepSeekSyntheticReasoningPlaceholder
+	}
+	item["content"] = []any{map[string]any{"type": "reasoning_text", "text": text}}
+}
+
+func resolveDeepSeekMissingReasoningText(callIDs []string, otherItems []any) string {
+	if cached, ok := lookupProviderThinkingText(callIDs); ok && strings.TrimSpace(cached) != "" {
+		return cached
+	}
+	for _, rawItem := range otherItems {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		if text := firstNonEmptyGatewayString(
+			anyString(item["reasoning_content"]),
+			anyString(item["thinking"]),
+			anyString(item["reasoning"]),
+		); text != "" {
+			return text
+		}
+	}
+	return deepSeekSyntheticReasoningPlaceholder
+}
+
+func responsesItemHasNonEmptyReasoningText(item map[string]any) bool {
+	if item == nil {
+		return false
+	}
+	switch parts := item["content"].(type) {
+	case []any:
+		for _, rawPart := range parts {
+			part, ok := rawPart.(map[string]any)
+			if !ok {
+				continue
+			}
+			if strings.TrimSpace(anyString(part["type"])) == "reasoning_text" && strings.TrimSpace(rawStringFromAny(part["text"])) != "" {
+				return true
+			}
+		}
+	case []map[string]any:
+		for _, part := range parts {
+			if strings.TrimSpace(anyString(part["type"])) == "reasoning_text" && strings.TrimSpace(rawStringFromAny(part["text"])) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func responsesReasoningPartsText(raw any) string {
+	if text := responsesReasoningText(raw); text != "" {
+		return text
+	}
+	parts, ok := raw.([]map[string]any)
+	if !ok {
+		return ""
+	}
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		switch strings.TrimSpace(anyString(part["type"])) {
+		case "reasoning_text", "summary_text", "text":
+			if text := strings.TrimSpace(anyString(part["text"])); text != "" {
+				out = append(out, text)
+			}
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 func (a openAIResponsesProtocolAdapter) TransformBufferedResponse(statusCode int, headers http.Header, body []byte) (gatewayBufferedResponse, error) {
@@ -235,6 +457,7 @@ func (a openAIResponsesProtocolAdapter) TransformBufferedResponse(statusCode int
 		contentType = "application/json"
 	}
 	body = normalizeResponsesBufferedUsage(body)
+	rememberProviderThinkingFromResponsesBody(body)
 	if a.downstreamProtocol == canonicalProtocolOpenAIResponses {
 		return gatewayBufferedResponse{
 			StatusCode:  statusCode,

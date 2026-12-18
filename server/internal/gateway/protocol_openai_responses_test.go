@@ -90,18 +90,24 @@ func TestOfficialDeepSeekResponsesInputDropsMessageIDs(t *testing.T) {
 		t.Fatalf("BuildUpstreamPayload returned error: %v", err)
 	}
 	items := upstream["input"].([]any)
-	if _, ok := items[0].(map[string]any)["id"]; ok {
+	if len(items) != 5 {
+		t.Fatalf("normalized input length = %d, want 5: %#v", len(items), items)
+	}
+	if items[0].(map[string]any)["type"] != "reasoning" {
+		t.Fatalf("expected synthesized reasoning before assistant message: %#v", items[0])
+	}
+	if _, ok := items[1].(map[string]any)["id"]; ok {
 		t.Fatal("non-msg_ DeepSeek message id should be removed")
 	}
-	if items[1].(map[string]any)["id"] != "msg_keep" {
-		t.Fatalf("valid msg_ id = %#v, want msg_keep", items[1].(map[string]any)["id"])
-	}
-	functionCall := items[2].(map[string]any)
-	if functionCall["id"] != "fc_item" || functionCall["call_id"] != "call_1" {
-		t.Fatalf("function call identifiers changed: %#v", functionCall)
+	if items[2].(map[string]any)["id"] != "msg_keep" {
+		t.Fatalf("valid msg_ id = %#v, want msg_keep", items[2].(map[string]any)["id"])
 	}
 	if items[3].(map[string]any)["id"] != "rs_item" {
 		t.Fatalf("reasoning id = %#v, want rs_item", items[3].(map[string]any)["id"])
+	}
+	functionCall := items[4].(map[string]any)
+	if functionCall["id"] != "fc_item" || functionCall["call_id"] != "call_1" {
+		t.Fatalf("function call identifiers changed: %#v", functionCall)
 	}
 	if payload["input"].([]any)[0].(map[string]any)["id"] != "item_message" {
 		t.Fatal("BuildUpstreamPayload mutated the caller payload")
@@ -153,18 +159,24 @@ func TestNonOfficialDeepSeekResponsesInputDropsNonMsgIDsWithoutRetargeting(t *te
 				t.Fatal(err)
 			}
 			items := upstream["input"].([]any)
-			if _, ok := items[0].(map[string]any)["id"]; ok {
-				t.Fatalf("item_ message id kept on %s: %#v", tc.siteType, items[0])
+			if len(items) != 5 {
+				t.Fatalf("normalized input length on %s = %d, want 5: %#v", tc.siteType, len(items), items)
 			}
-			if items[1].(map[string]any)["id"] != "msg_keep" {
-				t.Fatalf("msg_ id = %#v, want msg_keep", items[1].(map[string]any)["id"])
+			if items[0].(map[string]any)["type"] != "reasoning" {
+				t.Fatalf("expected reasoning before assistant message on %s: %#v", tc.siteType, items[0])
 			}
-			functionCall := items[2].(map[string]any)
-			if functionCall["id"] != "item_fc" || functionCall["call_id"] != "call_1" {
-				t.Fatalf("function call identifiers changed: %#v", functionCall)
+			if _, ok := items[1].(map[string]any)["id"]; ok {
+				t.Fatalf("item_ message id kept on %s: %#v", tc.siteType, items[1])
+			}
+			if items[2].(map[string]any)["id"] != "msg_keep" {
+				t.Fatalf("msg_ id = %#v, want msg_keep", items[2].(map[string]any)["id"])
 			}
 			if items[3].(map[string]any)["id"] != "item_rs" {
 				t.Fatalf("reasoning id = %#v, want item_rs", items[3].(map[string]any)["id"])
+			}
+			functionCall := items[4].(map[string]any)
+			if functionCall["id"] != "item_fc" || functionCall["call_id"] != "call_1" {
+				t.Fatalf("function call identifiers changed: %#v", functionCall)
 			}
 		})
 	}

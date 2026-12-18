@@ -1570,6 +1570,7 @@ func canonicalResponseFromOpenAIChatBody(body []byte) (canonicalResponse, error)
 		thinking := canonicalThinkingFromChatMessage(map[string]any{
 			"reasoning_content":  choice.Message.ReasoningContent,
 			"thinking":           choice.Message.Thinking,
+			"reasoning":          rawStringFromAny(choice.Message.Reasoning),
 			"thinking_signature": choice.Message.ThinkingSignature,
 		})
 		if len(thinking) > 0 {
@@ -1693,6 +1694,7 @@ func canonicalResponseFromResponsesResponse(response responsesResponse) canonica
 
 func encodeCanonicalResponseAsResponses(response canonicalResponse, options responseConversionOptions) ([]byte, gatewayUsage, error) {
 	output := make([]any, 0, len(response.Output))
+	var toolCallIDs []string
 	for index, item := range response.Output {
 		fallbackID := fmt.Sprintf("%s_%d", responseIDOrFallback(response.ID), index)
 		switch item.Type {
@@ -1702,6 +1704,9 @@ func encodeCanonicalResponseAsResponses(response canonicalResponse, options resp
 				output = append(output, reasoning)
 			}
 		case "function_call":
+			if callID := strings.TrimSpace(item.CallID); callID != "" {
+				toolCallIDs = append(toolCallIDs, callID)
+			}
 			fallback := strings.TrimSpace(item.CallID)
 			if fallback == "" {
 				fallback = fallbackID
@@ -1768,6 +1773,9 @@ func encodeCanonicalResponseAsResponses(response canonicalResponse, options resp
 				}},
 			})
 		}
+	}
+	if blocks := canonicalThinkingBlocksFromOutput(response.Output); len(blocks) > 0 && len(toolCallIDs) > 0 {
+		rememberProviderThinkingBlocks(toolCallIDs, blocks)
 	}
 	body := map[string]any{
 		"id":                 responseIDOrFallback(response.ID),

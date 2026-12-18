@@ -44,6 +44,7 @@ type chatMessage struct {
 	Role              string         `json:"role"`
 	Content           any            `json:"content"`
 	ReasoningContent  string         `json:"reasoning_content,omitempty"`
+	Reasoning         any            `json:"reasoning,omitempty"`
 	Thinking          string         `json:"thinking,omitempty"`
 	ThinkingSignature string         `json:"thinking_signature,omitempty"`
 	ToolCalls         []chatToolCall `json:"tool_calls"`
@@ -95,6 +96,8 @@ func proxyResponsesStreamPassthrough(ctx context.Context, w http.ResponseWriter,
 		headersWritten = true
 	}
 	client := newResponsesSSEExit(ctx, w, flusher, &capture)
+	thinkingInspector := newResponsesThinkingStreamInspector()
+	defer thinkingInspector.flush()
 	commitPreOutput := func() error {
 		if headersWritten {
 			return nil
@@ -183,6 +186,7 @@ func proxyResponsesStreamPassthrough(ctx context.Context, w http.ResponseWriter,
 				return capture, headersWritten, writeErr
 			}
 			inspectResponsesStreamLine(line, &capture)
+			thinkingInspector.inspect(line)
 		}
 		if err == nil {
 			continue

@@ -186,7 +186,7 @@
           "name": "response.error"
         },
         "reasoning_delta": {
-          "name": "response.reasoning_delta",
+          "name": "response.reasoning_text.delta",
           "delta_path": "delta"
         },
         "reasoning_summary_delta": {

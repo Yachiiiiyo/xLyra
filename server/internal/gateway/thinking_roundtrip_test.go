@@ -297,9 +297,12 @@ func TestThinkingSignatureAccumulatesIntoResponsesStreamEncryptedContent(t *test
 	if added == nil || done == nil {
 		t.Fatalf("missing reasoning output items in stream: %s", rec.Body.String())
 	}
+	if added["status"] != "in_progress" {
+		t.Fatalf("added status = %#v, want in_progress", added["status"])
+	}
 	want := anthropicEncryptedContentPrefix + "sig-more"
-	if added["encrypted_content"] != want || done["encrypted_content"] != want {
-		t.Fatalf("stream encrypted_content added=%#v done=%#v", added["encrypted_content"], done["encrypted_content"])
+	if done["encrypted_content"] != want {
+		t.Fatalf("stream encrypted_content done=%#v, want %q", done["encrypted_content"], want)
 	}
 	var completed map[string]any
 	for _, frame := range strings.Split(rec.Body.String(), "\n\n") {
