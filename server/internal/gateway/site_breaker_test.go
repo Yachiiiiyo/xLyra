@@ -225,6 +225,9 @@ func TestNoteSiteFailureOpensASiteScopedCooldownOnlyForSiteSideFailures(t *testi
 	}); err != nil {
 		t.Fatalf("replace create callback: %v", err)
 	}
+	if err := db.Callback().Query().Replace("gorm:query", func(*gorm.DB) {}); err != nil {
+		t.Fatalf("replace query callback: %v", err)
+	}
 	if err := db.Callback().Update().Replace("gorm:update", func(tx *gorm.DB) { tx.Statement.RowsAffected = 1 }); err != nil {
 		t.Fatalf("replace update callback: %v", err)
 	}
@@ -275,6 +278,9 @@ func TestNoteSiteFailureActivatesBreakerWithCanceledContext(t *testing.T) {
 		tx.Statement.RowsAffected = 1
 	}); err != nil {
 		t.Fatalf("replace create callback: %v", err)
+	}
+	if err := db.Callback().Query().Replace("gorm:query", func(*gorm.DB) {}); err != nil {
+		t.Fatalf("replace query callback: %v", err)
 	}
 	if err := db.Callback().Update().Replace("gorm:update", func(tx *gorm.DB) {
 		if tx.Statement.Context != nil && tx.Statement.Context.Err() != nil {

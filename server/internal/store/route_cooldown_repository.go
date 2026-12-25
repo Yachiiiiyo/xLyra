@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -103,6 +104,10 @@ func NewRouteCooldownRepository(db *gorm.DB) RouteCooldownRepository {
 	return RouteCooldownRepository{db: db}
 }
 
+const routeCooldownSourceGateway = "gateway"
+
+var routeCooldownActivationLocks [64]sync.Mutex
+
 func (r RouteCooldownRepository) Activate(ctx context.Context, params ActivateRouteCooldownParams) (RouteCooldown, error) {
 	siteModelID := nullUUIDFromAny(params.SiteModelID)
 	siteCredentialID := nullUUIDFromAny(params.SiteCredentialID)
@@ -134,8 +139,23 @@ func (r RouteCooldownRepository) Activate(ctx context.Context, params ActivateRo
 		ActiveUntil:      params.ActiveUntil,
 		Metadata:         jsonDefault(params.Metadata, "{}"),
 	}
+	if item.Source == routeCooldownSourceGateway {
+		lock := &routeCooldownActivationLocks[int(item.SiteID[len(item.SiteID)-1])%len(routeCooldownActivationLocks)]
+		lock.Lock()
+		defer lock.Unlock()
+	}
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		scoped := RouteCooldownRepository{db: tx}
+		if item.Source == routeCooldownSourceGateway {
+			longer, found, err := scoped.longerActive(ctx, item)
+			if err != nil {
+				return fmt.Errorf("find longer route cooldown: %w", err)
+			}
+			if found {
+				item = longer
+				return nil
+			}
+		}
 		protectedReasons := []string(nil)
 		if params.Reason != CooldownReasonUpstreamSubscriptionLimitExceeded {
 			protectedReasons = []string{CooldownReasonUpstreamSubscriptionLimitExceeded}
@@ -330,6 +350,36 @@ func (r RouteCooldownRepository) ListActiveByCredential(ctx context.Context, sit
 		return nil, fmt.Errorf("list active credential route cooldowns: %w", err)
 	}
 	return items, nil
+}
+
+func (r RouteCooldownRepository) longerActive(ctx context.Context, next RouteCooldown) (RouteCooldown, bool, error) {
+	var items []RouteCooldown
+	if err := r.db.WithContext(ctx).
+		Clauses(clause.Where{Exprs: []clause.Expression{
+			clause.Eq{Column: clause.Column{Name: "site_id"}, Value: next.SiteID},
+			clause.Eq{Column: clause.Column{Name: "cleared_at"}, Value: nil},
+			clause.Eq{Column: clause.Column{Name: "source"}, Value: next.Source},
+			clause.Gt{Column: clause.Column{Name: "active_until"}, Value: next.ActiveUntil},
+			nullableUUIDExpr("site_model_id", next.SiteModelID),
+			nullableUUIDExpr("site_credential_id", next.SiteCredentialID),
+		}}).
+		Find(&items).Error; err != nil {
+		return RouteCooldown{}, false, err
+	}
+	var longest RouteCooldown
+	found := false
+	for _, item := range items {
+		if item.Reason == CooldownReasonUpstreamSubscriptionLimitExceeded && next.Reason != CooldownReasonUpstreamSubscriptionLimitExceeded {
+			continue
+		}
+		if item.ClearedAt.Valid || !item.ActiveUntil.After(next.ActiveUntil) {
+			continue
+		}
+		if !found || item.ActiveUntil.After(longest.ActiveUntil) {
+			longest, found = item, true
+		}
+	}
+	return longest, found, nil
 }
 
 func (r RouteCooldownRepository) clearMatching(ctx context.Context, siteID uuid.UUID, siteModelID uuid.NullUUID, siteCredentialID uuid.NullUUID, source string, protectedReasons []string) error {
