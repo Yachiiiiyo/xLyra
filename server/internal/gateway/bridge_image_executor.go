@@ -188,84 +188,77 @@ func (h Handler) generateImage(ctx context.Context, req ImageGenerationRequest, 
 		ctx := pipelineCtx
 		candidates := append([]routeengine.Candidate{plan.Selected}, plan.Failover...)
 		lastError := "image generation failed"
-		skipModel := false
-		legacyStop := false
+		var served bridgeImageOutcome
+		var servedSite string
 		legacyAmbiguousRetries := 0
-		for _, candidate := range candidates {
-			ambiguousRetries := 0
-			for {
-				if maxAttempts > 0 && totalAttempts >= maxAttempts {
-					break
-				}
-				if ctx.Err() != nil {
-					result.ErrorMessage = ctx.Err().Error()
-					return result
-				}
-				totalAttempts++
-				attemptNumber := totalAttempts
+		recordFailure := func(candidate routeengine.Candidate, message string) {
+			lastError = message
+			result.Attempts = append(result.Attempts, ImageGenerationAttempt{Model: model, SiteName: candidate.Site.Name, Error: message})
+		}
+		outcome := h.runAttemptLoop(ctx, attemptLoop{
+			candidates:       candidates,
+			made:             totalAttempts,
+			maxAttempts:      maxAttempts,
+			stopOnContextEnd: true,
+			run: func(candidate routeengine.Candidate, _ int, number int) candidateRun {
 				protocol, resolveErr := resolver.Resolve(ctx, request, candidate)
 				if resolveErr != nil {
-					lastError = resolveErr.Error()
-					result.Attempts = append(result.Attempts, ImageGenerationAttempt{Model: model, SiteName: candidate.Site.Name, Error: lastError})
-					break
+					recordFailure(candidate, resolveErr.Error())
+					return candidateRun{passed: true}
 				}
 				attemptCtx, cancel := context.WithTimeout(ctx, bridgeImageRequestTimeout)
-				attemptResult := h.forwardGatewayRequest(attemptCtx, newNoopResponseWriter(), req.RequestID, attemptNumber, req.APIKeyID, plan.CanonicalModel.ID, candidate, request, nil, protocol)
-				cancel()
+				defer cancel()
+				attemptResult := h.forwardGatewayRequest(attemptCtx, newNoopResponseWriter(), req.RequestID, number, req.APIKeyID, plan.CanonicalModel.ID, candidate, request, nil, protocol)
+				if !attemptResult.success {
+					recordFailure(candidate, nonEmptyString(attemptResult.errorMessage, attemptResult.errorType))
+				}
+				return candidateRun{result: attemptResult}
+			},
+			settle: func(candidate routeengine.Candidate, attemptResult gatewayAttemptResult, retries int) attemptStep {
 				if attemptResult.success {
-					h.clearCooldownAfterRecovery(ctx, candidate)
-					outcome := bridgeImageOutcomeFromBody(attemptResult.body)
-					if outcome.OK {
-						result.OK = true
-						result.B64 = outcome.B64
-						result.RevisedPrompt = outcome.RevisedPrompt
-						result.Model = model
-						result.SiteName = candidate.Site.Name
-						return result
+					served = bridgeImageOutcomeFromBody(attemptResult.body)
+					if served.OK {
+						servedSite = candidate.Site.Name
+						return attemptAccept
 					}
-					lastError = outcome.ErrorMessage
-					result.Attempts = append(result.Attempts, ImageGenerationAttempt{Model: model, SiteName: candidate.Site.Name, Error: lastError})
-					break
+					recordFailure(candidate, served.ErrorMessage)
+					return attemptNext
 				}
-				lastError = nonEmptyString(attemptResult.errorMessage, attemptResult.errorType)
-				result.Attempts = append(result.Attempts, ImageGenerationAttempt{Model: model, SiteName: candidate.Site.Name, Error: lastError})
-				if ctx.Err() != nil || attemptResult.errorType == "downstream_client_cancelled" {
-					result.ErrorMessage = lastError
-					if ctx.Err() != nil {
-						result.ErrorMessage = ctx.Err().Error()
-					}
-					return result
-				}
-				h.cooldownAfterFailure(ctx, candidate, attemptResult)
-				if maxAttempts == 0 && imageFailureSkipsModel(attemptResult) {
-					skipModel = true
-					break
-				}
+				ambiguous := bridgeImageFailureIsAmbiguous(attemptResult.errorType)
 				if maxAttempts > 0 {
-					if bridgeImageFailureIsAmbiguous(attemptResult.errorType) {
-						if legacyAmbiguousRetries >= bridgeImageMaxAmbiguousRetries {
-							legacyStop = true
-						}
-						legacyAmbiguousRetries++
+					if !ambiguous {
+						return attemptNext
 					}
-					break
+					legacyAmbiguousRetries++
+					if legacyAmbiguousRetries > bridgeImageMaxAmbiguousRetries {
+						return attemptStop
+					}
+					return attemptNext
 				}
-				if bridgeImageFailureIsAmbiguous(attemptResult.errorType) && ambiguousRetries < bridgeImageMaxAmbiguousRetries {
-					ambiguousRetries++
-					continue
+				if imageFailureSkipsModel(attemptResult) {
+					return attemptStop
 				}
-				break
-			}
-			if maxAttempts > 0 && totalAttempts >= maxAttempts {
-				break
-			}
-			if skipModel || legacyStop {
-				break
-			}
+				if ambiguous && retries < bridgeImageMaxAmbiguousRetries {
+					return attemptRetry
+				}
+				return attemptNext
+			},
+		})
+		totalAttempts = outcome.made
+		if outcome.end == attemptsServed {
+			result.OK = true
+			result.B64 = served.B64
+			result.RevisedPrompt = served.RevisedPrompt
+			result.Model = model
+			result.SiteName = servedSite
+			return result
+		}
+		if outcome.end == attemptsCancelled {
+			result.ErrorMessage = lastError
 			if ctx.Err() != nil {
 				result.ErrorMessage = ctx.Err().Error()
-				return result
 			}
+			return result
 		}
 		modelErrors = appendImageModelError(modelErrors, model, lastError)
 	}

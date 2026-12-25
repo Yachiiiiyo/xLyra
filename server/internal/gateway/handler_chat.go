@@ -13,6 +13,7 @@ import (
 	"xlyra/server/internal/auth"
 	"xlyra/server/internal/catalog"
 	"xlyra/server/internal/inflight"
+	"xlyra/server/internal/ratelimit"
 	routeengine "xlyra/server/internal/router"
 	"xlyra/server/internal/store"
 )
@@ -269,130 +270,60 @@ func (h Handler) serveEndpoint(
 
 	var lastFailure *gatewayAttemptResult
 	var retainedRateLimitFailure *gatewayAttemptResult
-	skippedImageUnsupported := false
-	var skippedGrokIncompatible []string
-	var skippedProtocolResolve error
+	var skips chatCandidateSkips
 	for {
 		lastFailure = nil
-		skippedImageUnsupported = false
-		skippedGrokIncompatible = nil
-		skippedProtocolResolve = nil
+		skips = chatCandidateSkips{}
 		waitableRateLimit := true
-		failoverBudgetExceeded := false
-	candidateLoop:
-		for index, candidate := range attempts {
-			if !time.Now().Before(failoverDeadline) {
-				failoverBudgetExceeded = true
-				break candidateLoop
-			}
-			if isGrokSite(candidate.Site.SiteType) {
-				if incompatible := grokIncompatibleRequestParams(request); len(incompatible) > 0 {
-					skippedGrokIncompatible = appendUniqueStrings(skippedGrokIncompatible, incompatible...)
-					continue
-				}
-			}
-			if bridge != nil {
-				bridgeProtocol, bridgeResolveErr := resolver.Resolve(ctx, request, candidate)
-				if grokProtocol, ok := bridgeProtocol.(*grokResponsesProtocolAdapter); bridgeResolveErr == nil && ok {
-					if incompatible := grokProtocol.incompatibleRequestParams(request); len(incompatible) > 0 {
-						skippedGrokIncompatible = appendUniqueStrings(skippedGrokIncompatible, incompatible...)
-						continue
-					}
-				}
-				if bridgeResolveErr == nil && candidateRequiresImageBridge(candidate, bridgeProtocol) {
-					result := h.forwardBridgedResponses(ctx, w, requestID, index+1, apiKey.ID, plan.CanonicalModel.ID, candidate, request, reservation, resolver, bridge)
-					if result.success {
-						actualRateLimitTokens = rateLimitTokenCount(result)
-						inflight.AddTokens(requestID, inflightTokenAmount(result))
-						h.clearCooldownAfterRecovery(ctx, candidate)
-						flowPhase = inflight.PhaseCompleted
-						return
-					}
-					if result.errorType == "downstream_client_cancelled" {
-						flowPhase = inflight.PhaseCancelled
-						return
-					}
-					lastFailure = &result
-					retainedRateLimitFailure = retainUpstreamRateLimitFailure(retainedRateLimitFailure, result)
-					h.cooldownAfterFailure(ctx, candidate, result)
-					if result.responseStarted {
-						return
-					}
-					if !upstreamRateLimitWaitable(candidate, result) {
-						waitableRateLimit = false
-					}
-					continue
-				}
-			}
-
-			attemptRequest, imagePolicyOK := requestForCodexImagePolicy(request, candidate, imageIntent)
-			if !imagePolicyOK {
-				skippedImageUnsupported = true
-				continue
-			}
-			protocol, resolveErr := resolver.Resolve(ctx, attemptRequest, candidate)
-			if resolveErr != nil {
-				// One candidate that cannot speak the requested protocol must not
-				// fail the request while other candidates can still serve it.
-				skippedProtocolResolve = resolveErr
-				if h.logger != nil {
-					h.logger.WarnContext(ctx, "gateway candidate skipped: protocol resolution failed", "scope", "gateway", "request_id", requestID, "site", candidate.Site.Slug, "error", resolveErr)
-				}
-				continue
-			}
-			if grokProtocol, ok := protocol.(*grokResponsesProtocolAdapter); ok {
-				if incompatible := grokProtocol.incompatibleRequestParams(attemptRequest); len(incompatible) > 0 {
-					skippedGrokIncompatible = appendUniqueStrings(skippedGrokIncompatible, incompatible...)
-					continue
-				}
-			}
-
-			result := h.forwardGatewayRequest(withFirstOutputPlan(withFailoverDeadline(withCredentialProtocolResolver(ctx, resolver), failoverDeadline), index+1 < len(attempts)), w, requestID, index+1, apiKey.ID, plan.CanonicalModel.ID, candidate, attemptRequest, reservation, protocol)
-			if result.success {
-				// Settle only the attempt actually served to the client; tokens from
-				// failed attempts retried via failover must not be added on top.
-				actualRateLimitTokens = rateLimitTokenCount(result)
-				inflight.AddTokens(requestID, inflightTokenAmount(result))
-				h.clearCooldownAfterRecovery(ctx, candidate)
-				if !request.Stream {
-					copyUpstreamResponse(w, result)
-				}
-				flowPhase = inflight.PhaseCompleted
-				return
-			}
-			if result.errorType == "downstream_client_cancelled" {
-				h.cooldownAfterClientAbandon(ctx, candidate, result)
-				flowPhase = inflight.PhaseCancelled
-				return
-			}
-
-			if bridge != nil && bridgeRescueEligible(result) {
-				h.logger.InfoContext(ctx, "image bridge rescue after upstream image rejection", "scope", "gateway", "request_id", requestID, "site", candidate.Site.Slug, "upstream_status", result.upstreamStatusCode)
-				result = h.forwardBridgedResponses(ctx, w, requestID, index+1, apiKey.ID, plan.CanonicalModel.ID, candidate, request, reservation, resolver, bridge)
+		outcome := h.runAttemptLoop(ctx, attemptLoop{
+			candidates: attempts,
+			deadline:   failoverDeadline,
+			run: func(candidate routeengine.Candidate, index int, _ int) candidateRun {
+				return h.runChatCandidate(ctx, w, chatCandidateInput{
+					requestID:        requestID,
+					apiKeyID:         apiKey.ID,
+					canonicalModelID: plan.CanonicalModel.ID,
+					request:          request,
+					imageIntent:      imageIntent,
+					reservation:      reservation,
+					resolver:         resolver,
+					bridge:           bridge,
+					failoverDeadline: failoverDeadline,
+					attempt:          index + 1,
+					hasNext:          index+1 < len(attempts),
+				}, candidate, &skips)
+			},
+			settle: func(candidate routeengine.Candidate, result gatewayAttemptResult, _ int) attemptStep {
 				if result.success {
-					actualRateLimitTokens = rateLimitTokenCount(result)
-					inflight.AddTokens(requestID, inflightTokenAmount(result))
-					h.clearCooldownAfterRecovery(ctx, candidate)
-					flowPhase = inflight.PhaseCompleted
-					return
+					return attemptAccept
 				}
-				if result.errorType == "downstream_client_cancelled" {
-					flowPhase = inflight.PhaseCancelled
-					return
+				lastFailure = &result
+				retainedRateLimitFailure = retainUpstreamRateLimitFailure(retainedRateLimitFailure, result)
+				if !upstreamRateLimitWaitable(candidate, result) {
+					waitableRateLimit = false
 				}
+				return attemptNext
+			},
+		})
+		if outcome.end == attemptsServed {
+			// Settle only the attempt actually served to the client; tokens from
+			// failed attempts retried via failover must not be added on top.
+			actualRateLimitTokens = rateLimitTokenCount(outcome.result)
+			inflight.AddTokens(requestID, inflightTokenAmount(outcome.result))
+			if !request.Stream {
+				copyUpstreamResponse(w, outcome.result)
 			}
-
-			lastFailure = &result
-			retainedRateLimitFailure = retainUpstreamRateLimitFailure(retainedRateLimitFailure, result)
-			h.cooldownAfterFailure(ctx, candidate, result)
-			if result.responseStarted {
-				return
-			}
-			if !upstreamRateLimitWaitable(candidate, result) {
-				waitableRateLimit = false
-			}
+			flowPhase = inflight.PhaseCompleted
+			return
 		}
-		if failoverBudgetExceeded {
+		if outcome.end == attemptsCancelled {
+			flowPhase = inflight.PhaseCancelled
+			return
+		}
+		if outcome.end == attemptsResponseStarted {
+			return
+		}
+		if outcome.end == attemptsOverBudget {
 			if h.logger != nil {
 				h.logger.WarnContext(ctx, "gateway failover budget exhausted", "scope", "gateway", "request_id", requestID, "budget", gatewayFailoverBudget(request), "latency_ms", time.Since(startedAt).Milliseconds())
 			}
@@ -400,7 +331,7 @@ func (h Handler) serveEndpoint(
 		}
 
 		if lastFailure == nil || !waitableRateLimit {
-			if (lastFailure != nil || skippedImageUnsupported || len(skippedGrokIncompatible) > 0 || skippedProtocolResolve != nil) && engageSoftFallback() {
+			if (lastFailure != nil || skips.any()) && engageSoftFallback() {
 				continue
 			}
 			break
@@ -420,8 +351,8 @@ func (h Handler) serveEndpoint(
 	}
 
 	lastFailure = preferredFinalGatewayFailure(lastFailure, retainedRateLimitFailure)
-	if lastFailure == nil && len(skippedGrokIncompatible) > 0 {
-		message := "no available upstream route candidate can preserve parameters: " + strings.Join(skippedGrokIncompatible, ", ")
+	if lastFailure == nil && len(skips.grokIncompatible) > 0 {
+		message := "no available upstream route candidate can preserve parameters: " + strings.Join(skips.grokIncompatible, ", ")
 		if bridge != nil && bridge.FailAll("upstream_parameter_not_supported", message) {
 			return
 		}
@@ -439,11 +370,11 @@ func (h Handler) serveEndpoint(
 		return
 	}
 
-	if lastFailure == nil && skippedProtocolResolve != nil && !skippedImageUnsupported {
+	if lastFailure == nil && skips.protocolResolve != nil && !skips.imageUnsupported {
 		h.writeChatFailure(w, r, endpoint.DownstreamPath(), requestID, apiKey.ID, startedAt, chatFailure{
 			status:         http.StatusBadGateway,
 			code:           "protocol_resolution_failed",
-			message:        skippedProtocolResolve.Error(),
+			message:        skips.protocolResolve.Error(),
 			requestedModel: access.ModelKey,
 			stream:         request.Stream,
 			stage:          "protocol_resolve",
@@ -451,7 +382,7 @@ func (h Handler) serveEndpoint(
 		return
 	}
 
-	if lastFailure == nil && skippedImageUnsupported {
+	if lastFailure == nil && skips.imageUnsupported {
 		h.writeChatFailure(w, r, endpoint.DownstreamPath(), requestID, apiKey.ID, startedAt, chatFailure{
 			status:         http.StatusBadRequest,
 			code:           "image_generation_not_supported",
@@ -476,6 +407,93 @@ func (h Handler) serveEndpoint(
 
 	h.logger.WarnContext(r.Context(), "gateway request failed without upstream response", "scope", "gateway", "endpoint", endpoint.DownstreamPath(), "request_id", requestID, "status_code", http.StatusBadGateway, "error_code", "upstream_failed", "latency_ms", time.Since(startedAt).Milliseconds())
 	h.writeGatewayError(w, r, http.StatusBadGateway, "upstream_failed", "all upstream route candidates failed")
+}
+
+type chatCandidateInput struct {
+	requestID        string
+	apiKeyID         uuid.UUID
+	canonicalModelID uuid.UUID
+	request          gatewayRequest
+	imageIntent      codexImageGenerationIntent
+	reservation      *ratelimit.Reservation
+	resolver         upstreamProtocolResolver
+	bridge           *bridgeContext
+	failoverDeadline time.Time
+	attempt          int
+	hasNext          bool
+}
+
+type chatCandidateSkips struct {
+	imageUnsupported bool
+	grokIncompatible []string
+	protocolResolve  error
+}
+
+func (s chatCandidateSkips) any() bool {
+	return s.imageUnsupported || len(s.grokIncompatible) > 0 || s.protocolResolve != nil
+}
+
+func (h Handler) runChatCandidate(
+	ctx context.Context,
+	w http.ResponseWriter,
+	input chatCandidateInput,
+	candidate routeengine.Candidate,
+	skips *chatCandidateSkips,
+) candidateRun {
+	request := input.request
+	bridge := input.bridge
+	passed := candidateRun{passed: true}
+	forwardBridged := func() candidateRun {
+		return candidateRun{result: h.forwardBridgedResponses(ctx, w, input.requestID, input.attempt, input.apiKeyID, input.canonicalModelID, candidate, request, input.reservation, input.resolver, bridge)}
+	}
+
+	if isGrokSite(candidate.Site.SiteType) {
+		if incompatible := grokIncompatibleRequestParams(request); len(incompatible) > 0 {
+			skips.grokIncompatible = appendUniqueStrings(skips.grokIncompatible, incompatible...)
+			return passed
+		}
+	}
+	if bridge != nil {
+		bridgeProtocol, bridgeResolveErr := input.resolver.Resolve(ctx, request, candidate)
+		if grokProtocol, ok := bridgeProtocol.(*grokResponsesProtocolAdapter); bridgeResolveErr == nil && ok {
+			if incompatible := grokProtocol.incompatibleRequestParams(request); len(incompatible) > 0 {
+				skips.grokIncompatible = appendUniqueStrings(skips.grokIncompatible, incompatible...)
+				return passed
+			}
+		}
+		if bridgeResolveErr == nil && candidateRequiresImageBridge(candidate, bridgeProtocol) {
+			return forwardBridged()
+		}
+	}
+
+	attemptRequest, imagePolicyOK := requestForCodexImagePolicy(request, candidate, input.imageIntent)
+	if !imagePolicyOK {
+		skips.imageUnsupported = true
+		return passed
+	}
+	protocol, resolveErr := input.resolver.Resolve(ctx, attemptRequest, candidate)
+	if resolveErr != nil {
+		// One candidate that cannot speak the requested protocol must not
+		// fail the request while other candidates can still serve it.
+		skips.protocolResolve = resolveErr
+		if h.logger != nil {
+			h.logger.WarnContext(ctx, "gateway candidate skipped: protocol resolution failed", "scope", "gateway", "request_id", input.requestID, "site", candidate.Site.Slug, "error", resolveErr)
+		}
+		return passed
+	}
+	if grokProtocol, ok := protocol.(*grokResponsesProtocolAdapter); ok {
+		if incompatible := grokProtocol.incompatibleRequestParams(attemptRequest); len(incompatible) > 0 {
+			skips.grokIncompatible = appendUniqueStrings(skips.grokIncompatible, incompatible...)
+			return passed
+		}
+	}
+
+	result := h.forwardGatewayRequest(withFirstOutputPlan(withFailoverDeadline(withCredentialProtocolResolver(ctx, input.resolver), input.failoverDeadline), input.hasNext), w, input.requestID, input.attempt, input.apiKeyID, input.canonicalModelID, candidate, attemptRequest, input.reservation, protocol)
+	if bridge != nil && result.errorType != "downstream_client_cancelled" && bridgeRescueEligible(result) {
+		h.logger.InfoContext(ctx, "image bridge rescue after upstream image rejection", "scope", "gateway", "request_id", input.requestID, "site", candidate.Site.Slug, "upstream_status", result.upstreamStatusCode)
+		return forwardBridged()
+	}
+	return candidateRun{result: result, countAbandon: true}
 }
 
 func upstreamModelUnavailableFailure(result gatewayAttemptResult) bool {
