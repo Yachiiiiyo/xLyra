@@ -378,6 +378,8 @@ var builtinOpSpecs = []OpSpec{
 	{Resource: "route", Action: "traces", Domain: DomainRoute, Verb: VerbRead, Tier: Tier1ReadOnly, Implemented: true, MCPName: "xlyra_route_traces", Summary: "查看近期路由决策轨迹"},
 	{Resource: "route", Action: "get", Domain: DomainRoute, Verb: VerbRead, Tier: Tier1ReadOnly, Implemented: true, MCPName: "xlyra_route_get", Summary: "查看指定模型的路由候选明细（candidates 别名）"},
 	{Resource: "route", Action: "test", Domain: DomainRoute, Verb: VerbRead, Tier: Tier1ReadOnly, Implemented: true, MCPName: "xlyra_route_test", Summary: "模拟路由候选排序诊断（candidates 别名）"},
+	{Resource: "route", Action: "groups", Domain: DomainRoute, Verb: VerbRead, Tier: Tier1ReadOnly, Implemented: true, MCPName: "xlyra_route_groups", Summary: "列出路由组及其成员"},
+	{Resource: "route", Action: "group", Domain: DomainRoute, Verb: VerbRead, Tier: Tier1ReadOnly, Implemented: true, MCPName: "xlyra_route_group", Summary: "查看单个路由组（按 ID 或模型名）"},
 	{Resource: "route", Action: "create", Domain: DomainRoute, Verb: VerbWrite, Tier: Tier2Managed, Implemented: false, MCPName: "xlyra_route_create", Summary: "创建路由规则"},
 	{Resource: "route", Action: "update", Domain: DomainRoute, Verb: VerbWrite, Tier: Tier2Managed, Implemented: false, MCPName: "xlyra_route_update", Summary: "更新路由规则"},
 	{Resource: "route", Action: "delete", Domain: DomainRoute, Verb: VerbDelete, Tier: Tier3HighRisk, Implemented: false, MCPName: "xlyra_route_delete", Summary: "删除路由规则"},

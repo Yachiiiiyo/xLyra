@@ -141,12 +141,7 @@ func isCodexRemoteCompactionV2Request(request gatewayRequest, candidate routeeng
 }
 
 func codexRemoteCompactionV2Model(request gatewayRequest, candidate routeengine.Candidate) bool {
-	for _, model := range []string{
-		candidate.Model.UpstreamName,
-		candidate.Model.DisplayName,
-		request.RequestedModel,
-		stringFromPayloadModel(request.Payload),
-	} {
+	for _, model := range impersonationModelNames(request, candidate) {
 		if isGPTModelName(model) {
 			return true
 		}

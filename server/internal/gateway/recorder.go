@@ -50,6 +50,8 @@ type GatewayRequestRecord struct {
 	SkipHealthSnapshot         bool
 	Internal                   bool
 	ParentRequestLogID         uuid.UUID
+	RouteGroupID               uuid.UUID
+	RouteGroupMemberID         uuid.UUID
 }
 
 func NewRecorder(db *store.Store, logger *slog.Logger, timeZones ...config.TimeZone) Recorder {
@@ -104,6 +106,8 @@ func (r Recorder) RecordGatewayRequest(ctx context.Context, record GatewayReques
 			APIKeyID:           nullableUUID(record.APIKeyID),
 			SiteID:             nullableUUID(record.SiteID),
 			CanonicalModelID:   nullableUUID(record.CanonicalModelID),
+			RouteGroupID:       nullableUUID(record.RouteGroupID),
+			RouteGroupMemberID: nullableUUID(record.RouteGroupMemberID),
 			SiteModelID:        nullableUUID(record.SiteModelID),
 			Endpoint:           stringValue(&record.Endpoint, gatewayEndpointChatCompletions),
 			StatusCode:         record.StatusCode,

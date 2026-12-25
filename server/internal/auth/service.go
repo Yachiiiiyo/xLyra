@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -122,6 +123,7 @@ type CreateAPIKeyInput struct {
 	SitePolicy           string
 	SiteIDs              []uuid.UUID
 	SiteGroupIDs         []uuid.UUID
+	RouteGroupIDs        []uuid.UUID
 	ModelRules           []store.APIKeyModelRule
 	ImageToolBridge      *ImageToolBridgeInput
 	BillingMultiplier    *float64
@@ -143,6 +145,7 @@ type UpdateAPIKeyInput struct {
 	SitePolicy           string
 	SiteIDs              []uuid.UUID
 	SiteGroupIDs         []uuid.UUID
+	RouteGroupIDs        []uuid.UUID
 	ModelRules           []store.APIKeyModelRule
 	ImageToolBridge      *ImageToolBridgeInput
 	BillingMultiplier    *float64
@@ -211,6 +214,7 @@ type APIKeyRouteAccess struct {
 	CanonicalModel      store.CanonicalModel
 	AllowedSiteIDs      []uuid.UUID
 	AllowedSiteModelIDs []uuid.UUID
+	RouteGroup          *store.RouteGroup
 }
 
 func NewService(db *gorm.DB, masterKey string, confFiles ...*config.ConfigFile) *Service {
@@ -766,7 +770,12 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, adm
 	siteIDs := input.SiteIDs
 	siteGroupIDs := normalizeUUIDs(input.SiteGroupIDs)
 
-	modelRules, err := s.validateModelRules(ctx, input.ModelRules, modelPolicy, siteModelIDs)
+	routeGroupIDs := normalizeUUIDs(input.RouteGroupIDs)
+	if err := s.checkRouteGroupIDs(ctx, routeGroupIDs); err != nil {
+		return CreateAPIKeyResult{}, err
+	}
+	ruleGroups := s.modelRuleGroupAccess(ctx, uuid.Nil, modelPolicy, sitePolicy, routeGroupIDs)
+	modelRules, err := s.validateModelRules(ctx, input.ModelRules, modelPolicy, siteModelIDs, ruleGroups)
 	if err != nil {
 		return CreateAPIKeyResult{}, err
 	}
@@ -822,6 +831,11 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, adm
 		}
 		if err := accessRepo.SetSiteGroupPermissions(ctx, apiKey.ID, siteGroupIDs); err != nil {
 			return err
+		}
+		if len(routeGroupIDs) > 0 {
+			if err := store.NewRouteGroupRepository(tx).SetAPIKeyGroups(ctx, apiKey.ID, routeGroupIDs); err != nil {
+				return err
+			}
 		}
 		if len(siteIDs) > 0 {
 			if err := apiKeyRepo.SetSitePermissions(ctx, apiKey.ID, siteIDs); err != nil {
@@ -1093,6 +1107,14 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id uuid.UUID, input UpdateAP
 		siteGroupIDs = normalizeUUIDs(siteGroupIDs)
 	}
 
+	var routeGroupIDs []uuid.UUID
+	if input.RouteGroupIDs != nil {
+		routeGroupIDs = append([]uuid.UUID{}, normalizeUUIDs(input.RouteGroupIDs)...)
+		if err := s.checkRouteGroupIDs(ctx, routeGroupIDs); err != nil {
+			return store.APIKey{}, err
+		}
+	}
+
 	var modelRules any
 	if input.ModelRules != nil {
 		var allowedSiteModelIDs []uuid.UUID
@@ -1106,7 +1128,11 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id uuid.UUID, input UpdateAP
 				}
 			}
 		}
-		validated, err := s.validateModelRules(ctx, input.ModelRules, modelPolicy, allowedSiteModelIDs)
+		var ruleGroups modelRuleGroupAccess
+		if len(input.ModelRules) > 0 {
+			ruleGroups = s.modelRuleGroupAccess(ctx, id, modelPolicy, sitePolicy, routeGroupIDs)
+		}
+		validated, err := s.validateModelRules(ctx, input.ModelRules, modelPolicy, allowedSiteModelIDs, ruleGroups)
 		if err != nil {
 			return store.APIKey{}, err
 		}
@@ -1153,6 +1179,11 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id uuid.UUID, input UpdateAP
 		}
 		if input.SiteGroupIDs != nil {
 			if err := accessRepo.SetSiteGroupPermissions(ctx, id, siteGroupIDs); err != nil {
+				return err
+			}
+		}
+		if input.RouteGroupIDs != nil {
+			if err := store.NewRouteGroupRepository(tx).SetAPIKeyGroups(ctx, id, routeGroupIDs); err != nil {
 				return err
 			}
 		}
@@ -1444,6 +1475,14 @@ func (s *Service) ResolveAPIKeyRouteAccess(ctx context.Context, apiKeyID uuid.UU
 		return APIKeyRouteAccess{}, err
 	}
 
+	groupAccess, decided, err := s.routeGroupAccess(ctx, apiKey, modelKey)
+	if err != nil || decided {
+		return groupAccess, err
+	}
+	return s.canonicalRouteAccess(ctx, apiKey, modelKey)
+}
+
+func (s *Service) canonicalRouteAccess(ctx context.Context, apiKey store.APIKey, modelKey string) (APIKeyRouteAccess, error) {
 	canonical, err := s.resolveCanonicalModel(ctx, modelKey)
 	if err != nil {
 		return APIKeyRouteAccess{}, err
@@ -1593,7 +1632,11 @@ func (s *Service) SetAPIKeyModelMappings(ctx context.Context, id uuid.UUID, rule
 			return store.APIKey{}, err
 		}
 	}
-	modelRules, err := s.validateModelRules(ctx, rules, current.ModelPolicy, allowedSiteModelIDs)
+	var ruleGroups modelRuleGroupAccess
+	if len(rules) > 0 {
+		ruleGroups = s.modelRuleGroupAccess(ctx, id, current.ModelPolicy, current.SitePolicy, nil)
+	}
+	modelRules, err := s.validateModelRules(ctx, rules, current.ModelPolicy, allowedSiteModelIDs, ruleGroups)
 	if err != nil {
 		return store.APIKey{}, err
 	}
@@ -1673,7 +1716,7 @@ func validateModelRuleShapes(rules []store.APIKeyModelRule) error {
 	return nil
 }
 
-func (s *Service) validateModelRules(ctx context.Context, rules []store.APIKeyModelRule, modelPolicy string, allowedSiteModelIDs []uuid.UUID) ([]store.APIKeyModelRule, error) {
+func (s *Service) validateModelRules(ctx context.Context, rules []store.APIKeyModelRule, modelPolicy string, allowedSiteModelIDs []uuid.UUID, groupAccess ...modelRuleGroupAccess) ([]store.APIKeyModelRule, error) {
 	if len(rules) == 0 {
 		return []store.APIKeyModelRule{}, nil
 	}
@@ -1688,10 +1731,23 @@ func (s *Service) validateModelRules(ctx context.Context, rules []store.APIKeyMo
 			return nil, err
 		}
 	}
+	groups := modelRuleGroupAccess{}
+	if len(groupAccess) > 0 {
+		groups = groupAccess[0]
+	}
 	normalized := make([]store.APIKeyModelRule, 0, len(rules))
 	for _, rule := range rules {
 		pattern := strings.TrimSpace(rule.Pattern)
 		target := strings.TrimSpace(rule.Target)
+		group, found, groupErr := s.enabledRouteGroup(ctx, target)
+		if groupErr == nil && found && RouteGroupUsable(group, groups.restricted, slices.Contains(groups.selected, group.ID)) {
+			normalized = append(normalized, store.APIKeyModelRule{
+				Pattern: pattern,
+				Target:  group.ModelName,
+				Mode:    store.NormalizeAPIKeyModelRuleMode(rule.Mode),
+			})
+			continue
+		}
 		canonical, err := s.canonicalModels.GetByKey(ctx, target)
 		if err != nil {
 			return nil, fmt.Errorf("mapped model %q is not a valid canonical model", target)

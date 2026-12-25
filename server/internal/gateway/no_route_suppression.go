@@ -21,6 +21,7 @@ type routeAccessForNoRoute struct {
 	ModelKey            string
 	AllowedSiteIDs      []uuid.UUID
 	AllowedSiteModelIDs []uuid.UUID
+	Group               *store.RouteGroup
 }
 
 type noRouteSuppressionKey struct {
@@ -30,6 +31,7 @@ type noRouteSuppressionKey struct {
 	AllowedSiteIDs      []uuid.UUID
 	AllowedSiteModelIDs []uuid.UUID
 	Code                string
+	RouteGroupID        uuid.UUID
 }
 
 type noRouteSuppressionCache struct {
@@ -113,14 +115,18 @@ func (c *noRouteSuppressionCache) deleteExpired(now time.Time) {
 }
 
 func (k noRouteSuppressionKey) cacheKey() string {
-	return strings.Join([]string{
+	parts := []string{
 		k.APIKeyID.String(),
 		strings.TrimSpace(k.Endpoint),
 		strings.TrimSpace(k.ModelKey),
 		joinSortedUUIDs(k.AllowedSiteIDs),
 		joinSortedUUIDs(k.AllowedSiteModelIDs),
 		strings.TrimSpace(k.Code),
-	}, "|")
+	}
+	if k.RouteGroupID != uuid.Nil {
+		parts = append(parts, k.RouteGroupID.String())
+	}
+	return strings.Join(parts, "|")
 }
 
 func (h Handler) noRouteRetryAfterSeconds(ctx context.Context, access routeAccessForNoRoute) int64 {

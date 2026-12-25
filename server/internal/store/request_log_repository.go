@@ -35,6 +35,8 @@ type RequestLog struct {
 	Internal           bool          `gorm:"default:false;not null"`
 	ParentRequestLogID uuid.NullUUID `gorm:"type:uuid;index:request_logs_parent_request_log_id_idx"`
 	CreatedAt          time.Time     `gorm:"index:request_logs_cache_observation_lookup_idx,priority:3"`
+	RouteGroupID       uuid.NullUUID `gorm:"type:uuid"`
+	RouteGroupMemberID uuid.NullUUID `gorm:"type:uuid"`
 }
 
 type CreateRequestLogParams struct {
@@ -55,6 +57,8 @@ type CreateRequestLogParams struct {
 	Metadata           JSON
 	Internal           bool
 	ParentRequestLogID any
+	RouteGroupID       any
+	RouteGroupMemberID any
 }
 
 type ListRequestLogsParams struct {
@@ -157,6 +161,8 @@ func (r RequestLogRepository) Create(ctx context.Context, params CreateRequestLo
 		Metadata:           jsonDefault(params.Metadata, "{}"),
 		Internal:           params.Internal,
 		ParentRequestLogID: nullUUIDFromAny(params.ParentRequestLogID),
+		RouteGroupID:       nullUUIDFromAny(params.RouteGroupID),
+		RouteGroupMemberID: nullUUIDFromAny(params.RouteGroupMemberID),
 	}
 	if err := r.db.WithContext(ctx).Create(&item).Error; err != nil {
 		return RequestLog{}, fmt.Errorf("create request log: %w", err)

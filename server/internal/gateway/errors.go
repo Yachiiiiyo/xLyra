@@ -164,6 +164,10 @@ func (h Handler) writeNoRouteFailure(
 		AllowedSiteModelIDs: access.AllowedSiteModelIDs,
 		Code:                "no_route_candidates",
 	}
+	if access.Group != nil {
+		key.RouteGroupID = access.Group.ID
+		r = r.WithContext(withRouteGroup(r.Context(), access.Group, nil))
+	}
 	retryAfter, skipRecord := h.cachedNoRouteRetryAfter(key)
 	if !skipRecord {
 		retryAfter = h.noRouteRetryAfterSeconds(r.Context(), access)

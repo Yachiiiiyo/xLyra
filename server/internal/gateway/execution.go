@@ -403,7 +403,7 @@ credentialLoop:
 				return result
 			}
 			ctx = withFirstOutputTimeout(ctx, streamFirstOutputTimeout(
-				siteConfig,
+				routeGroupGatewayConfig(siteConfig, candidate),
 				firstOutputPlanFromContext(ctx),
 				upstreamStream,
 				upstreamProfileRequest.ImageGeneration || firstOutputExemptEndpoint(request.DownstreamPath),
@@ -1171,6 +1171,23 @@ func streamErrorMessageFromEndReason(endReason string) string {
 }
 
 func (h Handler) gatewayCredentials(ctx context.Context, candidate routeengine.Candidate) ([]store.GatewayCredential, error) {
+	credentials, err := h.siteModelCredentials(ctx, candidate)
+	if err != nil || candidate.Group == nil {
+		return credentials, err
+	}
+	allowed := make([]store.GatewayCredential, 0, len(credentials))
+	for _, item := range credentials {
+		if candidate.AllowsCredential(item.Credential.ID) {
+			allowed = append(allowed, item)
+		}
+	}
+	if len(allowed) == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return allowed, nil
+}
+
+func (h Handler) siteModelCredentials(ctx context.Context, candidate routeengine.Candidate) ([]store.GatewayCredential, error) {
 	repo := store.NewGatewayRepository(h.db.DB())
 	credentialRecords, err := repo.ListCredentialsForSiteModelWithEndpointTypes(ctx, candidate.Site.ID, candidate.Model.SiteModelID, candidate.Model.SupportedEndpointTypes)
 	if err == nil && len(credentialRecords) > 0 {

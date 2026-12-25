@@ -22,12 +22,13 @@ const (
 )
 
 type ExcludedCandidate struct {
-	SiteID            uuid.UUID `json:"site_id"`
-	SiteName          string    `json:"site_name"`
-	SiteSlug          string    `json:"site_slug"`
-	SiteModelID       uuid.UUID `json:"site_model_id"`
-	UpstreamModelName string    `json:"upstream_model_name"`
-	Reason            string    `json:"reason"`
+	SiteID            uuid.UUID   `json:"site_id"`
+	SiteName          string      `json:"site_name"`
+	SiteSlug          string      `json:"site_slug"`
+	SiteModelID       uuid.UUID   `json:"site_model_id"`
+	UpstreamModelName string      `json:"upstream_model_name"`
+	Reason            string      `json:"reason"`
+	Member            *SeatMember `json:"member,omitempty"`
 }
 
 type planInput struct {
@@ -44,6 +45,7 @@ type planResult struct {
 	Pick           RoutePick
 	Excluded       []ExcludedCandidate
 	ExpectedShares map[uuid.UUID]float64
+	Group          *store.RouteGroup
 }
 
 func planCandidates(input planInput) planResult {
@@ -58,36 +60,14 @@ func planCandidates(input planInput) planResult {
 	candidates := make([]Candidate, 0, len(input.Rows))
 	for _, row := range input.Rows {
 		availableAPIKeys, totalAPIKeys := routeKeyCounts(row)
-		reason := ""
-		switch {
-		case !row.SiteEnabled || row.SiteStatus != "active":
-			reason = ExcludedSiteDisabled
-		case input.SiteTypeAllowed != nil && !input.SiteTypeAllowed(row.SiteType):
-			reason = ExcludedSiteType
-		case row.SiteModelStatus != "active":
-			reason = ExcludedModelInactive
-		case !routeCandidateSupportsEndpoint(row, query.EndpointType):
-			reason = ExcludedEndpoint
-		case query.ImageGeneration && sitepkg.ResponsesToolDisabled(siteGatewayConfig(row.SiteMeta), sitepkg.ResponsesHostedToolImageGeneration):
-			reason = ExcludedImageToolDisabled
-		case availableAPIKeys <= 0:
-			reason = ExcludedNoKey
-		case !allowedBy(allowedSites, row.SiteID) || !allowedBy(allowedModels, row.SiteModelID):
-			reason = ExcludedNotAllowed
-		case contains(excludedSites, row.SiteID) || contains(excludedModels, row.SiteModelID):
-			reason = ExcludedByRequest
-		case contains(cooldownState.sites, row.SiteID) || contains(cooldownState.models, row.SiteModelID):
-			reason = ExcludedCoolingHard
-		}
+		reason := rowExclusion(row, availableAPIKeys, input.SiteTypeAllowed, query, cooldownState, planSets{
+			allowedSites:   allowedSites,
+			allowedModels:  allowedModels,
+			excludedSites:  excludedSites,
+			excludedModels: excludedModels,
+		})
 		if reason != "" {
-			result.Excluded = append(result.Excluded, ExcludedCandidate{
-				SiteID:            row.SiteID,
-				SiteName:          row.SiteName,
-				SiteSlug:          row.SiteSlug,
-				SiteModelID:       row.SiteModelID,
-				UpstreamModelName: row.UpstreamModelName,
-				Reason:            reason,
-			})
+			result.Excluded = append(result.Excluded, excludedCandidate(row, reason))
 			continue
 		}
 		candidates = append(candidates, newCandidate(row, cooldownState, availableAPIKeys, totalAPIKeys))
@@ -113,6 +93,48 @@ func planCandidates(input planInput) planResult {
 		result.Items = result.Items[:limit]
 	}
 	return result
+}
+
+type planSets struct {
+	allowedSites   map[uuid.UUID]struct{}
+	allowedModels  map[uuid.UUID]struct{}
+	excludedSites  map[uuid.UUID]struct{}
+	excludedModels map[uuid.UUID]struct{}
+}
+
+func rowExclusion(row store.RouteCandidateRow, availableAPIKeys int, siteTypeAllowed func(string) bool, query CandidateQuery, cooldownState cooldownIndex, sets planSets) string {
+	switch {
+	case !row.SiteEnabled || row.SiteStatus != "active":
+		return ExcludedSiteDisabled
+	case siteTypeAllowed != nil && !siteTypeAllowed(row.SiteType):
+		return ExcludedSiteType
+	case row.SiteModelStatus != "active":
+		return ExcludedModelInactive
+	case !routeCandidateSupportsEndpoint(row, query.EndpointType):
+		return ExcludedEndpoint
+	case query.ImageGeneration && sitepkg.ResponsesToolDisabled(siteGatewayConfig(row.SiteMeta), sitepkg.ResponsesHostedToolImageGeneration):
+		return ExcludedImageToolDisabled
+	case availableAPIKeys <= 0:
+		return ExcludedNoKey
+	case !allowedBy(sets.allowedSites, row.SiteID) || !allowedBy(sets.allowedModels, row.SiteModelID):
+		return ExcludedNotAllowed
+	case contains(sets.excludedSites, row.SiteID) || contains(sets.excludedModels, row.SiteModelID):
+		return ExcludedByRequest
+	case contains(cooldownState.sites, row.SiteID) || contains(cooldownState.models, row.SiteModelID):
+		return ExcludedCoolingHard
+	}
+	return ""
+}
+
+func excludedCandidate(row store.RouteCandidateRow, reason string) ExcludedCandidate {
+	return ExcludedCandidate{
+		SiteID:            row.SiteID,
+		SiteName:          row.SiteName,
+		SiteSlug:          row.SiteSlug,
+		SiteModelID:       row.SiteModelID,
+		UpstreamModelName: row.UpstreamModelName,
+		Reason:            reason,
+	}
 }
 
 func allowedBy(set map[uuid.UUID]struct{}, id uuid.UUID) bool {

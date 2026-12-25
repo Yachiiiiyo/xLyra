@@ -843,6 +843,9 @@ func cleanupDeletedSiteRelations(ctx context.Context, tx store.Tx, siteID uuid.U
 		if err := tx.WithContext(ctx).Where(map[string]any{"site_model_id": modelIDs}).Delete(&store.APIKeySiteModelPermission{}).Error; err != nil {
 			return fmt.Errorf("clear deleted site model permissions: %w", err)
 		}
+		if err := store.NewRouteGroupRepository(tx).DeleteMembersBySiteModels(ctx, modelIDs); err != nil {
+			return err
+		}
 	}
 	if err := tx.WithContext(ctx).Where(&store.RouteCooldown{SiteID: siteID}).Delete(&store.RouteCooldown{}).Error; err != nil {
 		return fmt.Errorf("clear deleted site cooldowns: %w", err)

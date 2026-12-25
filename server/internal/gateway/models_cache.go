@@ -260,10 +260,19 @@ func (h Handler) modelsPayloadForAPIKey(ctx context.Context, apiKey store.APIKey
 }
 
 func (h Handler) buildModelsPayloadForAccess(ctx context.Context, access auth.APIKeyAccessSets) (map[string]any, error) {
-	if access.APIKey.SitePolicy == "allow_list" && len(access.AllowedSiteIDs) == 0 {
-		return emptyModelsPayload(), nil
+	groups, err := h.usableRouteGroups(ctx, access.APIKey)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if h.logger != nil {
+			h.logger.WarnContext(ctx, "models list built without route groups", "scope", "gateway", "api_key_id", access.APIKey.ID, "error", err)
+		}
+		groups = listedRouteGroups{}
 	}
-	if access.APIKey.ModelPolicy == "allow_list" && len(access.AllowedSiteModelIDs) == 0 {
+	deniesModels := (access.APIKey.SitePolicy == "allow_list" && len(access.AllowedSiteIDs) == 0) ||
+		(access.APIKey.ModelPolicy == "allow_list" && len(access.AllowedSiteModelIDs) == 0)
+	if deniesModels && len(groups.groups) == 0 {
 		return emptyModelsPayload(), nil
 	}
 
@@ -316,6 +325,14 @@ func (h Handler) buildModelsPayloadForAccess(ctx context.Context, access auth.AP
 	modelCredentialBindingCounts := gatewayModelCredentialBindingCounts(apiKeyModels)
 	allowedSites := gatewayUUIDSet(access.AllowedSiteIDs)
 	allowedModels := gatewayUUIDSet(access.AllowedSiteModelIDs)
+	view := modelsCatalogView{
+		apiKeyModels:        apiKeyModels,
+		credentials:         credentials,
+		states:              keyStatesByCredentialID,
+		cooldowns:           cooldowns,
+		modelBindingCounts:  modelCredentialBindingCounts,
+		pinnedKeyUsableMemo: map[store.RouteSeatKey]bool{},
+	}
 
 	itemsByModelKey := map[string]map[string]any{}
 	endpointTypesByModelKey := map[string]map[string]struct{}{}
@@ -323,11 +340,6 @@ func (h Handler) buildModelsPayloadForAccess(ctx context.Context, access auth.AP
 	for _, siteModel := range siteModels {
 		if siteModel.Status != "active" || !siteModel.CanonicalID.Valid {
 			continue
-		}
-		if access.APIKey.ModelPolicy == "allow_list" {
-			if _, ok := allowedModels[siteModel.ID]; !ok {
-				continue
-			}
 		}
 		if _, ok := modelCooldowns[siteModel.ID]; ok {
 			continue
@@ -343,11 +355,6 @@ func (h Handler) buildModelsPayloadForAccess(ctx context.Context, access auth.AP
 		if h.router != nil && !h.router.SiteTypeAllowed(site.SiteType) {
 			continue
 		}
-		if access.APIKey.SitePolicy == "allow_list" {
-			if _, ok := allowedSites[site.ID]; !ok {
-				continue
-			}
-		}
 		if _, ok := siteCooldowns[site.ID]; ok {
 			continue
 		}
@@ -359,6 +366,17 @@ func (h Handler) buildModelsPayloadForAccess(ctx context.Context, access auth.AP
 		}
 		if availableKeys <= 0 {
 			continue
+		}
+		view.siteModels = append(view.siteModels, routableSiteModel{model: siteModel, canonical: canonical, site: site})
+		if access.APIKey.ModelPolicy == "allow_list" {
+			if _, ok := allowedModels[siteModel.ID]; !ok {
+				continue
+			}
+		}
+		if access.APIKey.SitePolicy == "allow_list" {
+			if _, ok := allowedSites[site.ID]; !ok {
+				continue
+			}
 		}
 		endpointSet, ok := endpointTypesByModelKey[canonical.ModelKey]
 		if !ok {
@@ -397,6 +415,7 @@ func (h Handler) buildModelsPayloadForAccess(ctx context.Context, access auth.AP
 		}
 		data = append(data, item)
 	}
+	data = applyRouteGroupModels(data, itemsByModelKey, groups, view)
 	data = append(data, modelRuleAliasPayloads(access.APIKey.ModelRules(), itemsByModelKey)...)
 	return map[string]any{
 		"object": "list",

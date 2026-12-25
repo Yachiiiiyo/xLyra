@@ -189,6 +189,8 @@ func TestResolveAPIKeyRouteAccessRejectsEmptySiteAndModelSetsOffline(t *testing.
 		case *[]store.APIKeySiteGroupPermission:
 			*dest = nil
 			tx.Statement.RowsAffected = 0
+		case *[]store.RouteGroup:
+			tx.Statement.RowsAffected = 0
 		default:
 			tx.AddError(errors.New("unexpected route site query destination"))
 		}
@@ -214,6 +216,8 @@ func TestResolveAPIKeyRouteAccessRejectsEmptySiteAndModelSetsOffline(t *testing.
 			tx.AddError(gorm.ErrRecordNotFound)
 		case *[]store.APIKeySiteModelPermission:
 			*dest = nil
+			tx.Statement.RowsAffected = 0
+		case *[]store.RouteGroup:
 			tx.Statement.RowsAffected = 0
 		default:
 			tx.AddError(errors.New("unexpected route model query destination"))

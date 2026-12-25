@@ -174,6 +174,7 @@ type newAPIUserSummaryRequest struct {
 
 type routeSelectionRequest struct {
 	ModelKey            string      `json:"model_key"`
+	RouteGroupID        uuid.UUID   `json:"route_group_id"`
 	Debug               bool        `json:"debug"`
 	ExcludeSiteIDs      []uuid.UUID `json:"exclude_site_ids"`
 	ExcludeSiteModelIDs []uuid.UUID `json:"exclude_site_model_ids"`
@@ -489,12 +490,13 @@ func (h Handler) decodeRouteSelectionRequest(w http.ResponseWriter, r *http.Requ
 }
 
 func (r routeSelectionRequest) toCandidateQuery() (routeengine.CandidateQuery, error) {
-	if strings.TrimSpace(r.ModelKey) == "" {
+	if strings.TrimSpace(r.ModelKey) == "" && r.RouteGroupID == uuid.Nil {
 		return routeengine.CandidateQuery{}, fmt.Errorf("model_key is required")
 	}
 
 	query := routeengine.CandidateQuery{
 		ModelKey:            r.ModelKey,
+		GroupID:             r.RouteGroupID,
 		Debug:               r.Debug,
 		ExcludeSiteIDs:      append([]uuid.UUID(nil), r.ExcludeSiteIDs...),
 		ExcludeSiteModelIDs: append([]uuid.UUID(nil), r.ExcludeSiteModelIDs...),

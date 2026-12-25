@@ -29,6 +29,7 @@ type Service struct {
 
 type CandidateQuery struct {
 	ModelKey            string
+	GroupID             uuid.UUID
 	EndpointType        string
 	ImageGeneration     bool
 	Debug               bool
@@ -61,6 +62,7 @@ type Candidate struct {
 	Credential     CandidateCredential
 	Pricing        CandidatePricing
 	ScoreBreakdown map[string]float64
+	Group          *GroupSeat
 }
 
 type Selection struct {
@@ -73,6 +75,7 @@ type SelectionPlan struct {
 	Selected       Candidate
 	Failover       []Candidate
 	Pick           RoutePick
+	Group          *store.RouteGroup
 }
 
 type CandidateSite struct {
@@ -192,6 +195,9 @@ func (s *Service) Candidates(ctx context.Context, query CandidateQuery) (Candida
 }
 
 func (s *Service) route(ctx context.Context, query CandidateQuery) (routeResult, error) {
+	if query.GroupID != uuid.Nil {
+		return s.groupRoute(ctx, query, false)
+	}
 	switch s.plannerMode {
 	case PlannerLegacy:
 		return s.legacyRoute(ctx, query)
@@ -207,6 +213,9 @@ func (s *Service) route(ctx context.Context, query CandidateQuery) (routeResult,
 }
 
 func (s *Service) currentRoute(ctx context.Context, query CandidateQuery, preview bool) (routeResult, error) {
+	if query.GroupID != uuid.Nil {
+		return s.groupRoute(ctx, query, preview)
+	}
 	return s.resolveRoute(ctx, query, func(canonicalModel store.CanonicalModel) (planResult, error) {
 		rows, cooldowns, err := s.db.RouteCandidates(ctx, canonicalModel.ID)
 		if err != nil {
@@ -371,6 +380,9 @@ func selectionPlan(result routeResult, failoverLimit int) (SelectionPlan, error)
 
 	if failoverLimit <= 0 {
 		failoverLimit = 3
+		if result.Group != nil {
+			failoverLimit = groupAttemptCap - 1
+		}
 	}
 
 	failoverCapacity := failoverLimit
@@ -390,6 +402,7 @@ func selectionPlan(result routeResult, failoverLimit int) (SelectionPlan, error)
 		Selected:       result.Items[0],
 		Failover:       failover,
 		Pick:           result.Pick,
+		Group:          result.Group,
 	}, nil
 }
 

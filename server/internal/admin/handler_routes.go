@@ -154,7 +154,16 @@ func (h Handler) ListRouteCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 
 	modelKey := strings.TrimSpace(r.URL.Query().Get("model_key"))
-	if modelKey == "" {
+	groupID := uuid.Nil
+	if raw := strings.TrimSpace(r.URL.Query().Get("group_id")); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			h.writeError(w, r, http.StatusBadRequest, "invalid_route_group_id", "group_id must be a valid uuid")
+			return
+		}
+		groupID = parsed
+	}
+	if modelKey == "" && groupID == uuid.Nil {
 		h.writeError(w, r, http.StatusBadRequest, "invalid_model_key", "model_key is required")
 		return
 	}
@@ -162,6 +171,7 @@ func (h Handler) ListRouteCandidates(w http.ResponseWriter, r *http.Request) {
 	debug := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("debug")), "true")
 	result, err := h.router.Preview(r.Context(), routeengine.CandidateQuery{
 		ModelKey:   modelKey,
+		GroupID:    groupID,
 		Debug:      debug,
 		SpreadSeed: r.URL.Query().Get("session"),
 	})
@@ -172,7 +182,7 @@ func (h Handler) ListRouteCandidates(w http.ResponseWriter, r *http.Request) {
 
 	items := routePreviewPayloads(result, result.Items, debug)
 
-	h.writePayload(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"canonical_model": canonicalModelPayload(result.CanonicalModel),
 		"items":           items,
 		"excluded":        result.Excluded,
@@ -180,7 +190,9 @@ func (h Handler) ListRouteCandidates(w http.ResponseWriter, r *http.Request) {
 			"count": len(items),
 			"debug": debug,
 		},
-	})
+	}
+	addRouteGroupPreview(response, result, result.CanonicalModel)
+	h.writePayload(w, http.StatusOK, response)
 }
 
 func (h Handler) SelectRoute(w http.ResponseWriter, r *http.Request) {
@@ -431,13 +443,36 @@ func routePreviewPlanPayload(preview routeengine.Preview, plan routeengine.Selec
 	response["selected"] = routePreviewPayload(preview, plan.Selected, debug)
 	response["failover"] = routePreviewPayloads(preview, plan.Failover, debug)
 	response["excluded"] = preview.Excluded
+	addRouteGroupPreview(response, preview, plan.CanonicalModel)
 	return response
 }
 
 func routePreviewPayload(preview routeengine.Preview, item routeengine.Candidate, debug bool) map[string]any {
 	payload := routeCandidatePayload(item, debug)
-	payload["expected_share"] = preview.Share(item.Model.SiteModelID)
+	payload["expected_share"] = preview.WithShare(item).ExpectedShare
+	payload["cooling"] = item.Cooling
+	if seat := item.Group; seat != nil {
+		payload["member"] = routeengine.SeatMember{ID: seat.MemberID, Tier: seat.Tier, Weight: seat.Weight}
+		payload["credential_pinned"] = seat.PinnedCredentialID != nil
+		payload["canonical_model"] = map[string]any{"id": seat.CanonicalModel.ID.String(), "model_key": seat.CanonicalModel.ModelKey}
+	}
 	return payload
+}
+
+func addRouteGroupPreview(response map[string]any, preview routeengine.Preview, canonical store.CanonicalModel) {
+	group := preview.Group()
+	if group == nil {
+		return
+	}
+	response["route_group"] = map[string]any{
+		"id":         group.ID.String(),
+		"name":       group.Name,
+		"model_name": group.ModelName,
+		"strategy":   group.Strategy,
+	}
+	if canonical.ID == uuid.Nil {
+		response["canonical_model"] = nil
+	}
 }
 
 func routePreviewPayloads(preview routeengine.Preview, items []routeengine.Candidate, debug bool) []map[string]any {

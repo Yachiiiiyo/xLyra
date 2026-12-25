@@ -1,0 +1,104 @@
+package backup
+
+import (
+	"archive/zip"
+	"io"
+	"path"
+	"slices"
+	"testing"
+	"time"
+)
+
+func TestManifestWithoutRouteGroupTablesStillValid(t *testing.T) {
+	sections := []string{sectionGatewaySites, sectionGatewayKeys}
+	old := slices.DeleteFunc(TablesOf(sections), isRouteGroupTable)
+	value := manifest{App: backupAppName, Payload: backupPayload, FormatVersion: 4, Sections: sections, Tables: old}
+	if err := validateManifest(value); err != nil {
+		t.Fatalf("old archive: %v", err)
+	}
+	value.Tables = TablesOf(sections)
+	if err := validateManifest(value); err != nil {
+		t.Fatalf("current archive: %v", err)
+	}
+	value.Tables = append(slices.Clone(old), "route_groups")
+	if err := validateManifest(value); err == nil {
+		t.Fatal("partial route group tables accepted")
+	}
+}
+
+func TestRouteGroupRowsSkipMissingParents(t *testing.T) {
+	tables := map[string][]map[string]any{
+		"route_groups":     {{"id": "g"}},
+		"canonical_models": {{"id": "c"}},
+		"site_models":      {{"id": "s"}},
+		"site_credentials": {{"id": "k"}},
+		"api_keys":         {{"id": "a"}},
+	}
+	members := routeGroupRowsWithParents("route_group_members", []map[string]any{
+		{"id": "1", "group_id": "g", "canonical_model_id": "c"},
+		{"id": "2", "group_id": "g", "site_model_id": "s", "site_credential_id": "k"},
+		{"id": "3", "group_id": "missing", "canonical_model_id": "c"},
+		{"id": "4", "group_id": "g", "canonical_model_id": "missing"},
+		{"id": "5", "group_id": "g", "site_model_id": "s", "site_credential_id": "missing"},
+	}, tables)
+	if len(members) != 2 || members[0]["id"] != "1" || members[1]["id"] != "2" {
+		t.Fatalf("members = %v", members)
+	}
+	permissions := routeGroupRowsWithParents("api_key_route_group_permissions", []map[string]any{
+		{"api_key_id": "a", "route_group_id": "g"},
+		{"api_key_id": "missing", "route_group_id": "g"},
+		{"api_key_id": "a", "route_group_id": "missing"},
+	}, tables)
+	if len(permissions) != 1 {
+		t.Fatalf("permissions = %v", permissions)
+	}
+}
+
+func TestParseArchiveRouteGroups(t *testing.T) {
+	t.Parallel()
+
+	sections := []string{sectionGatewaySites, sectionGatewayKeys}
+	write := func(tables []string) string {
+		return writeArchiveFixture(t, func(zw *zip.Writer) {
+			if err := writeArchiveJSONFile(zw, "manifest.json", manifest{FormatVersion: currentFormatVersion, App: backupAppName, Payload: backupPayload, CreatedAt: time.Now().UTC(), Sections: sections, Tables: tables}); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeArchiveJSONFile(zw, "config.json", map[string]any{}); err != nil {
+				t.Fatal(err)
+			}
+			for _, table := range tables {
+				file, err := zw.Create(path.Join("database", table+".jsonl"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if table == "route_groups" {
+					if _, err := io.WriteString(file, "{\"id\":\"g\",\"model_name\":\"team-model\"}\n"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		tables []string
+		rows   int
+	}{
+		{name: "current archive", tables: TablesOf(sections), rows: 1},
+		{name: "archive from before route groups", tables: slices.DeleteFunc(TablesOf(sections), isRouteGroupTable)},
+	} {
+		payload, dump, err := parseArchive(write(tc.tables))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if err := validateManifest(payload.Manifest); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if err := validateDumpTables(dump); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if len(dump.Tables["route_groups"]) != tc.rows {
+			t.Fatalf("%s: route groups = %v", tc.name, dump.Tables["route_groups"])
+		}
+	}
+}

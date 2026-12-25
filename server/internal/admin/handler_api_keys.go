@@ -94,12 +94,17 @@ func (h Handler) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, http.StatusInternalServerError, "api_key_list_failed", "failed to list api keys")
 		return
 	}
+	routeGroupIDs, routeGroupErr := h.auth.AllAPIKeyRouteGroupIDs(r.Context())
 	payloadItems := make([]map[string]any, 0, len(items))
 	for _, item := range items {
 		if item.APIKey.KeyKind == store.APIKeyKindAgentInternal && !includeInternal {
 			continue
 		}
-		payloadItems = append(payloadItems, h.apiKeyPayloadWithRateLimit(item.APIKey, item.Models, item.Sites, item.Groups, false, item.RateLimit))
+		payload := h.apiKeyPayloadWithRateLimit(item.APIKey, item.Models, item.Sites, item.Groups, false, item.RateLimit)
+		if routeGroupErr == nil {
+			payload["route_group_ids"] = uuidStrings(routeGroupIDs[item.APIKey.ID])
+		}
+		payloadItems = append(payloadItems, payload)
 	}
 	h.writeItems(w, http.StatusOK, payloadItems, map[string]any{"count": len(payloadItems)})
 }
@@ -477,6 +482,7 @@ type apiKeyRequest struct {
 	SitePolicy           string                  `json:"site_policy"`
 	SiteIDs              []string                `json:"site_ids"`
 	SiteGroupIDs         []string                `json:"site_group_ids"`
+	RouteGroupIDs        []string                `json:"route_group_ids"`
 	ModelMappings        []modelRuleRequest      `json:"model_mappings"`
 	ImageToolBridge      *imageToolBridgeRequest `json:"image_tool_bridge"`
 	BillingMultiplier    *float64                `json:"billing_multiplier"`
@@ -584,6 +590,10 @@ func apiKeyInputFromRequest(w http.ResponseWriter, r *http.Request, payload apiK
 	if !ok {
 		return auth.CreateAPIKeyInput{}, false
 	}
+	routeGroupIDs, ok := parseRouteGroupIDs(w, r, payload.RouteGroupIDs)
+	if !ok {
+		return auth.CreateAPIKeyInput{}, false
+	}
 	imageToolBridge, ok := authImageToolBridgeInput(w, r, payload.ImageToolBridge)
 	if !ok {
 		return auth.CreateAPIKeyInput{}, false
@@ -597,6 +607,7 @@ func apiKeyInputFromRequest(w http.ResponseWriter, r *http.Request, payload apiK
 		SitePolicy:           payload.SitePolicy,
 		SiteIDs:              siteIDs,
 		SiteGroupIDs:         siteGroupIDs,
+		RouteGroupIDs:        routeGroupIDs,
 		ModelRules:           authModelRules(payload.ModelMappings),
 		ImageToolBridge:      imageToolBridge,
 		BillingMultiplier:    payload.BillingMultiplier,
@@ -671,6 +682,11 @@ func apiKeyUpdateInputFromRequest(w http.ResponseWriter, r *http.Request, payloa
 		}
 	}
 
+	routeGroupIDs, ok := parseRouteGroupIDs(w, r, payload.RouteGroupIDs)
+	if !ok {
+		return auth.UpdateAPIKeyInput{}, false
+	}
+
 	imageToolBridge, ok := authImageToolBridgeInput(w, r, payload.ImageToolBridge)
 	if !ok {
 		return auth.UpdateAPIKeyInput{}, false
@@ -684,6 +700,7 @@ func apiKeyUpdateInputFromRequest(w http.ResponseWriter, r *http.Request, payloa
 		SitePolicy:           payload.SitePolicy,
 		SiteIDs:              siteIDs,
 		SiteGroupIDs:         siteGroupIDs,
+		RouteGroupIDs:        routeGroupIDs,
 		ModelRules:           authModelRules(payload.ModelMappings),
 		ImageToolBridge:      imageToolBridge,
 		BillingMultiplier:    payload.BillingMultiplier,
@@ -696,6 +713,17 @@ func apiKeyUpdateInputFromRequest(w http.ResponseWriter, r *http.Request, payloa
 		ExpiresAt:            expiresAt,
 		RateLimit:            authRateLimitInput(payload.RateLimit),
 	}, true
+}
+
+func parseRouteGroupIDs(w http.ResponseWriter, r *http.Request, values []string) ([]uuid.UUID, bool) {
+	if values == nil {
+		return nil, true
+	}
+	ids, ok := parseUUIDList(w, r, values, "invalid_route_group_id", "route_group_id")
+	if ok && ids == nil {
+		ids = []uuid.UUID{}
+	}
+	return ids, ok
 }
 
 func authImageToolBridgeInput(w http.ResponseWriter, r *http.Request, input *imageToolBridgeRequest) (*auth.ImageToolBridgeInput, bool) {
@@ -751,7 +779,13 @@ func parseOptionalTime(w http.ResponseWriter, r *http.Request, raw json.RawMessa
 }
 
 func (h Handler) apiKeyPayload(ctx context.Context, item store.APIKey, models []store.APIKeySiteModelPermissionDetail, sites []store.APIKeySitePermission, groups []store.APIKeySiteGroupPermission, includePlaintext bool) map[string]any {
-	return h.apiKeyPayloadWithRateLimit(item, models, sites, groups, includePlaintext, h.apiKeyRateLimit(ctx, item.ID))
+	payload := h.apiKeyPayloadWithRateLimit(item, models, sites, groups, includePlaintext, h.apiKeyRateLimit(ctx, item.ID))
+	if h.auth != nil {
+		if ids, err := h.auth.APIKeyRouteGroupIDs(ctx, item.ID); err == nil {
+			payload["route_group_ids"] = uuidStrings(ids)
+		}
+	}
+	return payload
 }
 
 func (h Handler) apiKeyPayloadWithRateLimit(item store.APIKey, models []store.APIKeySiteModelPermissionDetail, sites []store.APIKeySitePermission, groups []store.APIKeySiteGroupPermission, includePlaintext bool, rateLimit auth.RateLimitInput) map[string]any {

@@ -6,6 +6,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"sort"
+
+	"github.com/google/uuid"
 )
 
 // RoutePick describes how the first candidate of a plan was chosen, so request
@@ -98,6 +100,10 @@ func (t *tierByKey) Swap(i, j int) {
 // spreadUniform returns a number in (0,1): derived from the seed and the
 // candidate when there is a seed, random otherwise.
 func spreadUniform(seed string, candidate Candidate, random func() float64) float64 {
+	return seededUniform(seed, candidate.Model.SiteModelID, random)
+}
+
+func seededUniform(seed string, id uuid.UUID, random func() float64) float64 {
 	if seed == "" {
 		u := random()
 		if u <= 0 || u >= 1 {
@@ -105,7 +111,7 @@ func spreadUniform(seed string, candidate Candidate, random func() float64) floa
 		}
 		return u
 	}
-	sum := sha256.Sum256([]byte(seed + "\x00" + candidate.Model.SiteModelID.String()))
+	sum := sha256.Sum256([]byte(seed + "\x00" + id.String()))
 	bits := binary.BigEndian.Uint64(sum[:8]) >> 11 // 53 bits
 	return (float64(bits) + 0.5) / (1 << 53)
 }

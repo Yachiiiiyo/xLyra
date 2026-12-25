@@ -551,6 +551,9 @@ func validateManifest(value manifest) error {
 			return err
 		}
 		want := TablesOf(value.Sections)
+		if !slices.ContainsFunc(value.Tables, isRouteGroupTable) {
+			want = slices.DeleteFunc(want, isRouteGroupTable)
+		}
 		if len(value.Tables) != len(want) {
 			return fmt.Errorf("backup table list mismatch")
 		}
@@ -589,6 +592,10 @@ func validateManifest(value manifest) error {
 		}
 	}
 	return nil
+}
+
+func isRouteGroupTable(table string) bool {
+	return table == "route_groups" || table == "route_group_members" || table == "api_key_route_group_permissions"
 }
 
 // legacyPlaygroundTables 是 playground 功能废弃前备份包含的四张表;旧备份

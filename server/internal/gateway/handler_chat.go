@@ -177,6 +177,7 @@ func (h Handler) serveEndpoint(
 	access := setup.access
 	plan := setup.plan
 	ctx = withRoutePick(ctx, plan.Pick)
+	ctx = withRouteGroup(ctx, plan.Group, append([]routeengine.Candidate{plan.Selected}, plan.Failover...))
 	r = r.WithContext(ctx)
 
 	reservation, limitErr, limitAcquireErr := h.acquireRateLimit(ctx, apiKey.ID, endpoint, request, startedAt)
@@ -195,8 +196,10 @@ func (h Handler) serveEndpoint(
 		h.writeRateLimitFailure(w, r, endpoint.DownstreamPath(), requestID, apiKey.ID, startedAt, request, *limitErr)
 		return
 	}
-	ctx = h.withCacheObservation(ctx, apiKey.ID, plan.CanonicalModel.ID, request)
-	ctx = h.withCacheShadowAffinity(ctx, apiKey.ID, plan.CanonicalModel.ID, request, plan, resolver)
+	if plan.Group == nil {
+		ctx = h.withCacheObservation(ctx, apiKey.ID, plan.CanonicalModel.ID, request)
+		ctx = h.withCacheShadowAffinity(ctx, apiKey.ID, plan.CanonicalModel.ID, request, plan, resolver)
+	}
 	r = r.WithContext(ctx)
 	actualRateLimitTokens := int64(0)
 	if reservation != nil {
@@ -257,8 +260,11 @@ func (h Handler) serveEndpoint(
 		access = fallbackSetup.access
 		plan = fallbackSetup.plan
 		ctx = withRoutePick(ctx, plan.Pick)
-		ctx = h.withCacheObservation(ctx, apiKey.ID, plan.CanonicalModel.ID, request)
-		ctx = h.withCacheShadowAffinity(ctx, apiKey.ID, plan.CanonicalModel.ID, request, plan, resolver)
+		ctx = withRouteGroup(ctx, plan.Group, append([]routeengine.Candidate{plan.Selected}, plan.Failover...))
+		if plan.Group == nil {
+			ctx = h.withCacheObservation(ctx, apiKey.ID, plan.CanonicalModel.ID, request)
+			ctx = h.withCacheShadowAffinity(ctx, apiKey.ID, plan.CanonicalModel.ID, request, plan, resolver)
+		}
 		r = r.WithContext(ctx)
 		attempts = append([]routeengine.Candidate{plan.Selected}, plan.Failover...)
 		inflight.SetModel(requestID, plan.CanonicalModel.ModelKey, plan.CanonicalModel.Provider)
@@ -279,11 +285,19 @@ func (h Handler) serveEndpoint(
 			candidates: attempts,
 			deadline:   failoverDeadline,
 			run: func(candidate routeengine.Candidate, index int, _ int) candidateRun {
-				return h.runChatCandidate(ctx, w, chatCandidateInput{
+				candidateCtx, candidateRequest := ctx, request
+				if candidate.Group != nil {
+					canonical := candidate.Group.CanonicalModel
+					candidateRequest = isolatedCandidateRequest(request)
+					candidateCtx = h.withCacheObservation(ctx, apiKey.ID, canonical.ID, candidateRequest)
+					candidateCtx = h.withCacheShadowAffinity(candidateCtx, apiKey.ID, canonical.ID, candidateRequest, planForCanonicalModel(plan, canonical.ID), resolver)
+					inflight.SetModel(requestID, canonical.ModelKey, canonical.Provider)
+				}
+				return h.runChatCandidate(candidateCtx, w, chatCandidateInput{
 					requestID:        requestID,
 					apiKeyID:         apiKey.ID,
-					canonicalModelID: plan.CanonicalModel.ID,
-					request:          request,
+					canonicalModelID: candidate.CanonicalModelID(plan.CanonicalModel.ID),
+					request:          candidateRequest,
 					imageIntent:      imageIntent,
 					reservation:      reservation,
 					resolver:         resolver,
@@ -521,6 +535,22 @@ func preferredFinalGatewayFailure(lastFailure *gatewayAttemptResult, retainedRat
 	return lastFailure
 }
 
+func planForCanonicalModel(plan routeengine.SelectionPlan, canonicalModelID uuid.UUID) routeengine.SelectionPlan {
+	result := routeengine.SelectionPlan{Pick: plan.Pick}
+	for _, candidate := range append([]routeengine.Candidate{plan.Selected}, plan.Failover...) {
+		if candidate.CanonicalModelID(uuid.Nil) != canonicalModelID {
+			continue
+		}
+		if result.Selected.Group == nil {
+			result.CanonicalModel = candidate.Group.CanonicalModel
+			result.Selected = candidate
+			continue
+		}
+		result.Failover = append(result.Failover, candidate)
+	}
+	return result
+}
+
 func (h Handler) resolveModelMapping(apiKey store.APIKey, requestedModel string) (store.APIKeyModelRule, bool) {
 	rule, ok := matchModelRule(apiKey.ModelRules(), requestedModel)
 	if !ok {
@@ -583,13 +613,18 @@ func (h Handler) setupRoute(
 	if request.Canonical != nil && request.Canonical.Image != nil {
 		endpointType = "gemini-image"
 	}
+	groupID, failoverLimit := uuid.Nil, 3
+	if access.RouteGroup != nil {
+		groupID, failoverLimit = access.RouteGroup.ID, 0
+	}
 	plan, err := h.router.Plan(ctx, routeengine.CandidateQuery{
 		ModelKey:            access.ModelKey,
+		GroupID:             groupID,
 		EndpointType:        endpointType,
 		ImageGeneration:     imageIntent == codexImageIntentExplicit && !bridged,
 		AllowedSiteIDs:      access.AllowedSiteIDs,
 		AllowedSiteModelIDs: access.AllowedSiteModelIDs,
-		FailoverLimit:       3,
+		FailoverLimit:       failoverLimit,
 		Spread:              true,
 		SpreadSeed:          routeAffinitySeed(request),
 	})
@@ -605,6 +640,12 @@ func (h Handler) setupRoute(
 					stage:          "route_plan",
 				}}
 			}
+			allowedSiteModelIDs := access.AllowedSiteModelIDs
+			if access.RouteGroup != nil {
+				if ids, idsErr := h.router.GroupSiteModelIDs(ctx, groupID); idsErr == nil {
+					allowedSiteModelIDs = ids
+				}
+			}
 			return routeSetup{
 				failure: &chatFailure{
 					status:         http.StatusServiceUnavailable,
@@ -617,7 +658,8 @@ func (h Handler) setupRoute(
 				noRoute: &routeAccessForNoRoute{
 					ModelKey:            access.ModelKey,
 					AllowedSiteIDs:      access.AllowedSiteIDs,
-					AllowedSiteModelIDs: access.AllowedSiteModelIDs,
+					AllowedSiteModelIDs: allowedSiteModelIDs,
+					Group:               access.RouteGroup,
 				},
 			}
 		}

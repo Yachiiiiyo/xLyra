@@ -21,7 +21,7 @@ const (
 	routeSnapshotMaxEntries  = 4096
 )
 
-var routeSnapshotTables = regexp.MustCompile(`\b(canonical_models|site_models|sites|site_api_key_models|site_credentials|site_model_pricings|site_model_endpoint_overrides)\b`)
+var routeSnapshotTables = regexp.MustCompile(`\b(canonical_models|site_models|sites|site_api_key_models|site_credentials|site_model_pricings|site_model_endpoint_overrides|route_groups|route_group_members)\b`)
 
 type routeSnapshot struct {
 	revision atomic.Uint64
@@ -33,7 +33,7 @@ type routeSnapshot struct {
 }
 
 type routeSnapshotEntry struct {
-	data     routeStatic
+	data     any
 	revision uint64
 	loadedAt time.Time
 }
@@ -49,7 +49,7 @@ func (s *Store) RouteCandidates(ctx context.Context, canonicalModelID uuid.UUID)
 	if s.routes == nil {
 		static, err = repo.loadStatic(ctx, canonicalModelID)
 	} else {
-		static, err = s.routes.load(ctx, canonicalModelID, repo.loadStatic)
+		static, err = loadSnapshot(ctx, s.routes, canonicalModelID, repo.loadStatic)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -65,17 +65,32 @@ func (s *Store) RouteCandidates(ctx context.Context, canonicalModelID uuid.UUID)
 	return rows, dynamic.cooldowns, nil
 }
 
-func (c *routeSnapshot) lookup(id uuid.UUID, revision uint64) (routeStatic, bool) {
+func loadSnapshot[T any](ctx context.Context, cache *routeSnapshot, id uuid.UUID, loader func(context.Context, uuid.UUID) (T, error)) (T, error) {
+	var zero T
+	value, err := cache.load(ctx, id, func(ctx context.Context, id uuid.UUID) (any, error) {
+		return loader(ctx, id)
+	})
+	if err != nil {
+		return zero, err
+	}
+	data, ok := value.(T)
+	if !ok {
+		return zero, fmt.Errorf("load route snapshot: unexpected entry %T", value)
+	}
+	return data, nil
+}
+
+func (c *routeSnapshot) lookup(id uuid.UUID, revision uint64) (any, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.entries[id]
 	if !ok || entry.revision != revision || c.now().Sub(entry.loadedAt) >= routeSnapshotTTL {
-		return routeStatic{}, false
+		return nil, false
 	}
 	return entry.data, true
 }
 
-func (c *routeSnapshot) load(ctx context.Context, id uuid.UUID, loader func(context.Context, uuid.UUID) (routeStatic, error)) (routeStatic, error) {
+func (c *routeSnapshot) load(ctx context.Context, id uuid.UUID, loader func(context.Context, uuid.UUID) (any, error)) (any, error) {
 	revision := c.revision.Load()
 	if data, ok := c.lookup(id, revision); ok {
 		return data, nil
@@ -101,12 +116,12 @@ func (c *routeSnapshot) load(ctx context.Context, id uuid.UUID, loader func(cont
 	})
 	select {
 	case <-ctx.Done():
-		return routeStatic{}, fmt.Errorf("list route candidates: %w", ctx.Err())
+		return nil, fmt.Errorf("list route candidates: %w", ctx.Err())
 	case loaded := <-result:
 		if loaded.Err != nil {
-			return routeStatic{}, loaded.Err
+			return nil, loaded.Err
 		}
-		return loaded.Val.(routeStatic), nil
+		return loaded.Val, nil
 	}
 }
 

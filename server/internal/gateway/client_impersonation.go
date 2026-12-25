@@ -111,12 +111,7 @@ func applyGatewayClientImpersonationPayloadForAccount(payload map[string]any, cf
 }
 
 func gatewayClientImpersonationKindForRequest(protocol gatewayProtocolAdapter, request gatewayRequest, candidate routeengine.Candidate) gatewayClientImpersonationKind {
-	for _, model := range []string{
-		candidate.Model.UpstreamName,
-		candidate.Model.DisplayName,
-		request.RequestedModel,
-		stringFromPayloadModel(request.Payload),
-	} {
+	for _, model := range impersonationModelNames(request, candidate) {
 		if kind := gatewayClientImpersonationKindForModel(model); kind != gatewayClientImpersonationNone {
 			return kind
 		}

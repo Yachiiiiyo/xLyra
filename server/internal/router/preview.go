@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+
+	"xlyra/server/internal/store"
 )
 
 type Preview struct {
@@ -42,7 +44,14 @@ func (p Preview) Share(siteModelID uuid.UUID) float64 {
 	return p.result.ExpectedShares[siteModelID]
 }
 
+func (p Preview) Group() *store.RouteGroup {
+	return p.result.Group
+}
+
 func (p Preview) WithShare(item Candidate) PreviewCandidate {
+	if item.Group != nil {
+		return PreviewCandidate{Candidate: item, ExpectedShare: item.Group.ExpectedShare}
+	}
 	return PreviewCandidate{Candidate: item, ExpectedShare: p.Share(item.Model.SiteModelID)}
 }
 

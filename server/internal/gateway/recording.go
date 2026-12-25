@@ -24,11 +24,14 @@ func (h Handler) recordAttempt(
 	recordCtx, cancel := detachedRecordingContext(ctx)
 	defer cancel()
 
+	canonicalModelID = candidate.CanonicalModelID(canonicalModelID)
 	attemptRequestID := fmt.Sprintf("%s:%d:%s", requestID, result.attempt, uuid.NewString())
 	metadata := attemptMetadata(ctx, attemptRequestID, requestID, apiKeyID, canonicalModelID, candidate, result)
 	mergeInternalRequestMetadata(metadata, ctx)
 	mergeGatewayPipelineMetadata(metadata, ctx)
 	h.appendCacheObservationMetadata(ctx, metadata, candidate, result)
+	mergeRouteGroupMetadata(metadata, ctx, &candidate)
+	routeGroupID, routeGroupMemberID := routeGroupRecordIDs(ctx, &candidate)
 	internal, parentLogID := bridgeRecordingFromContext(ctx)
 	requestLog, _, err := h.recorder.RecordGatewayRequest(recordCtx, GatewayRequestRecord{
 		RequestID:                  attemptRequestID,
@@ -61,6 +64,8 @@ func (h Handler) recordAttempt(
 		SkipHealthSnapshot:         result.diagnostic,
 		Internal:                   internal,
 		ParentRequestLogID:         parentLogID,
+		RouteGroupID:               routeGroupID,
+		RouteGroupMemberID:         routeGroupMemberID,
 	})
 	if err != nil {
 		h.logger.WarnContext(ctx, "failed to record gateway attempt", "scope", "gateway", "endpoint", result.downstreamPath, "error", err, "request_id", attemptRequestID, "status_code", result.statusCode, "error_code", result.errorType)
@@ -95,6 +100,8 @@ func (h Handler) recordRequestFailure(
 	metadata := requestFailureMetadata(ctx, requestID, apiKeyID, statusCode, errorType, errorMessage, requestedModel, stream, stage, endpoint)
 	mergeInternalRequestMetadata(metadata, ctx)
 	mergeGatewayPipelineMetadata(metadata, ctx)
+	mergeRouteGroupMetadata(metadata, ctx, nil)
+	routeGroupID, _ := routeGroupRecordIDs(ctx, nil)
 	failureRequestID := fmt.Sprintf("%s:gateway:%s", requestID, uuid.NewString())
 	if _, _, err := recorder.RecordGatewayRequest(recordCtx, GatewayRequestRecord{
 		RequestID:       failureRequestID,
@@ -108,6 +115,7 @@ func (h Handler) recordRequestFailure(
 		LatencyMS:       time.Since(startedAt).Milliseconds(),
 		Currency:        "USD",
 		Metadata:        metadata,
+		RouteGroupID:    routeGroupID,
 	}); err != nil {
 		h.logger.WarnContext(ctx, "failed to record gateway request failure", "scope", "gateway", "endpoint", endpoint, "error", err, "request_id", failureRequestID, "status_code", statusCode, "error_code", errorType)
 	}

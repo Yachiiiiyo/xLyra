@@ -1018,6 +1018,9 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 		return callResult{}, newCallError(http.StatusServiceUnavailable, ErrCodeInternal, "router service is unavailable")
 	}
 	switch action {
+	case "groups", "group":
+		return e.handleRouteGroups(ctx, action, req)
+
 	case "overview", "list":
 		windowHours := 24
 		if h, ok := toInt(req.Params["window_hours"]); ok && h > 0 && h <= 24*30 {
@@ -1069,7 +1072,11 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 		if modelKey == "" {
 			modelKey = strings.TrimSpace(stringParam(req.Params, "model"))
 		}
-		if modelKey == "" {
+		groupID, ce := e.routeGroupQueryID(ctx, req)
+		if ce != nil {
+			return callResult{}, ce
+		}
+		if modelKey == "" && groupID == uuid.Nil {
 			return callResult{}, newCallError(http.StatusBadRequest, ErrCodeInvalidArgument,
 				"model key is required for route inspection").withField("target")
 		}
@@ -1082,6 +1089,7 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 		session, _ := req.Params["session"].(string)
 		candidates, err := routerSvc.Preview(ctx, routeengine.CandidateQuery{
 			ModelKey:     modelKey,
+			GroupID:      groupID,
 			EndpointType: stringParam(req.Params, "endpoint_type"),
 			Debug:        debug,
 			SpreadSeed:   session,
@@ -1125,16 +1133,21 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 		if modelKey == "" {
 			modelKey = strings.TrimSpace(req.Target)
 		}
-		if modelKey == "" {
+		groupID, ce := e.routeGroupQueryID(ctx, req)
+		if ce != nil {
+			return callResult{}, ce
+		}
+		if modelKey == "" && groupID == uuid.Nil {
 			return callResult{}, newCallError(http.StatusBadRequest, ErrCodeInvalidArgument, "model is required").withField("model")
 		}
 		query := routeengine.CandidateQuery{
 			ModelKey:     modelKey,
+			GroupID:      groupID,
 			EndpointType: stringParam(req.Params, "endpoint_type"),
 			Debug:        boolParam(req.Params, "debug", false),
 		}
 		query.SpreadSeed, _ = req.Params["session"].(string)
-		if rawKey := strings.TrimSpace(stringParam(req.Params, "api_key")); rawKey != "" {
+		if rawKey := strings.TrimSpace(stringParam(req.Params, "api_key")); rawKey != "" && groupID == uuid.Nil {
 			if e.Deps().Auth == nil {
 				return callResult{}, newCallError(http.StatusServiceUnavailable, ErrCodeInternal, "auth service is unavailable")
 			}
@@ -1149,6 +1162,9 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 			query.ModelKey = access.ModelKey
 			query.AllowedSiteIDs = access.AllowedSiteIDs
 			query.AllowedSiteModelIDs = access.AllowedSiteModelIDs
+			if access.RouteGroup != nil {
+				query.GroupID = access.RouteGroup.ID
+			}
 		}
 		preview, err := routerSvc.Preview(ctx, query)
 		if err != nil {
@@ -1171,7 +1187,11 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 		if modelKey == "" {
 			modelKey = strings.TrimSpace(req.Target)
 		}
-		if modelKey == "" {
+		groupID, ce := e.routeGroupQueryID(ctx, req)
+		if ce != nil {
+			return callResult{}, ce
+		}
+		if modelKey == "" && groupID == uuid.Nil {
 			return callResult{}, newCallError(http.StatusBadRequest, ErrCodeInvalidArgument, "model is required").withField("model")
 		}
 		rawFailed := stringSliceParam(req.Params, "failed_site_ids")
@@ -1189,6 +1209,7 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 		session, _ := req.Params["session"].(string)
 		preview, err := routerSvc.Preview(ctx, routeengine.CandidateQuery{
 			ModelKey:       modelKey,
+			GroupID:        groupID,
 			EndpointType:   stringParam(req.Params, "endpoint_type"),
 			ExcludeSiteIDs: excludedSites,
 			Debug:          boolParam(req.Params, "debug", false),

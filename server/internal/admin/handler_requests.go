@@ -352,6 +352,7 @@ func requestLogPayload(item store.RequestLogDetail, includeMetadata bool) map[st
 		"cost_calculation": metadataMap(metadata, "cost_calculation"),
 		"rate_limit":       metadataMap(metadata, "rate_limit"),
 		"created_at":       timeString(item.CreatedAt),
+		"route_group":      requestLogRouteGroupProjection(metadata),
 	}
 
 	if !item.Success {
@@ -363,6 +364,14 @@ func requestLogPayload(item store.RequestLogDetail, includeMetadata bool) map[st
 	}
 
 	return payload
+}
+
+func requestLogRouteGroupProjection(metadata map[string]any) any {
+	group, ok := metadata["route_group"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	return map[string]any{"id": group["id"], "name": group["name"]}
 }
 
 func requestLogParentRequestID(item store.RequestLogDetail) string {
