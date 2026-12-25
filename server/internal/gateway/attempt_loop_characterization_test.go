@@ -41,6 +41,7 @@ type attemptSite struct {
 	replies     []attemptReply
 	meta        string
 	extraKeys   []string
+	equalKeys   bool
 }
 
 type attemptFixture struct {
@@ -202,6 +203,11 @@ func newAttemptFixture(t *testing.T, sites ...attemptSite) *attemptFixture {
 		}
 		credentialType := "api_key"
 		harness.credentials[site.ID] = store.SiteCredential{ID: uuid.New(), SiteID: site.ID, CredentialType: credentialType, EncryptedSecret: encrypted, MaskedSecret: masked}
+		if len(spec.extraKeys) > 0 && !spec.equalKeys {
+			primary := harness.credentials[site.ID]
+			primary.RoutingPriority = 2
+			harness.credentials[site.ID] = primary
+		}
 		for position, extra := range spec.extraKeys {
 			value := extra
 			if value == "" {

@@ -38,6 +38,10 @@ func routeAffinitySeed(request gatewayRequest) string {
 	if key := strings.TrimSpace(anyString(request.Payload["prompt_cache_key"])); key != "" {
 		return "cache-key:" + key
 	}
+	return lineageAffinitySeed(request)
+}
+
+func lineageAffinitySeed(request gatewayRequest) string {
 	if root, messages, ok := cacheObservationCanonicalLineage(request); ok {
 		sum := sha256.New()
 		sum.Write(root)

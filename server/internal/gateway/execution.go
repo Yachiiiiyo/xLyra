@@ -1216,8 +1216,11 @@ func streamErrorMessageFromEndReason(endReason string) string {
 
 func (h Handler) gatewayCredentials(ctx context.Context, candidate routeengine.Candidate) ([]store.GatewayCredential, error) {
 	credentials, err := h.siteModelCredentials(ctx, candidate)
-	if err != nil || candidate.Group == nil {
+	if err != nil {
 		return credentials, err
+	}
+	if candidate.Group == nil {
+		return spreadCredentials(ctx, credentials), nil
 	}
 	allowed := make([]store.GatewayCredential, 0, len(credentials))
 	for _, item := range credentials {
@@ -1228,7 +1231,7 @@ func (h Handler) gatewayCredentials(ctx context.Context, candidate routeengine.C
 	if len(allowed) == 0 {
 		return nil, gorm.ErrRecordNotFound
 	}
-	return allowed, nil
+	return spreadCredentials(ctx, allowed), nil
 }
 
 func (h Handler) siteModelCredentials(ctx context.Context, candidate routeengine.Candidate) ([]store.GatewayCredential, error) {

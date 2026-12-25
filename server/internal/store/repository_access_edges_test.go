@@ -373,7 +373,7 @@ func TestCanonicalModelRepositoryMatrixOnlyFallsBackWithoutCredentialBindingsOff
 	}
 }
 
-func TestGatewayRepositoryListsCredentialsByQuotaAndSelectsRequestedPricingOffline(t *testing.T) {
+func TestGatewayRepositoryListsCredentialsByAgeAndSelectsRequestedPricingOffline(t *testing.T) {
 	t.Parallel()
 
 	siteID := uuid.New()
@@ -422,8 +422,8 @@ func TestGatewayRepositoryListsCredentialsByQuotaAndSelectsRequestedPricingOffli
 	if err != nil {
 		t.Fatalf("GetPricingForSiteModel returned error: %v", err)
 	}
-	if len(credentials) != 2 || credentials[0].Credential.ID != credentialFast || credentials[0].GroupName.String != "fast" {
-		t.Fatalf("credentials=%#v, want highest quota first", credentials)
+	if len(credentials) != 2 || credentials[0].Credential.ID != credentialSlow || credentials[0].GroupName.String != "slow" {
+		t.Fatalf("credentials=%#v, want oldest credential first", credentials)
 	}
 	hasBindings, err := repo.HasCredentialBindingsForSiteModel(context.Background(), siteID, modelID)
 	if err != nil {

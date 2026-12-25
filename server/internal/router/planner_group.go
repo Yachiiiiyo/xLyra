@@ -366,7 +366,7 @@ func weightedStrategy(seats []Candidate, options strategyOptions) []Candidate {
 	} else {
 		keys := map[uuid.UUID]float64{}
 		for _, id := range order {
-			keys[id] = -math.Log(seededUniform(options.seed, id, options.random)) / weights[id]
+			keys[id] = -math.Log(SeededUniform(options.seed, id, options.random)) / weights[id]
 		}
 		sort.SliceStable(order, func(i, j int) bool { return keys[order[i]] < keys[order[j]] })
 	}

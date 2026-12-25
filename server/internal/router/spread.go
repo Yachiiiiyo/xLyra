@@ -100,10 +100,10 @@ func (t *tierByKey) Swap(i, j int) {
 // spreadUniform returns a number in (0,1): derived from the seed and the
 // candidate when there is a seed, random otherwise.
 func spreadUniform(seed string, candidate Candidate, random func() float64) float64 {
-	return seededUniform(seed, candidate.Model.SiteModelID, random)
+	return SeededUniform(seed, candidate.Model.SiteModelID, random)
 }
 
-func seededUniform(seed string, id uuid.UUID, random func() float64) float64 {
+func SeededUniform(seed string, id uuid.UUID, random func() float64) float64 {
 	if seed == "" {
 		u := random()
 		if u <= 0 || u >= 1 {

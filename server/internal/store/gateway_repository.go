@@ -465,16 +465,9 @@ func SortGatewayCredentials(items []GatewayCredential) {
 		if leftPriority != rightPriority {
 			return leftPriority > rightPriority
 		}
-		leftQuotaRank, leftRemaining := gatewayCredentialQuotaRank(left.State)
-		rightQuotaRank, rightRemaining := gatewayCredentialQuotaRank(right.State)
-		if leftQuotaRank != rightQuotaRank {
-			return leftQuotaRank > rightQuotaRank
-		}
-		if leftRemaining != rightRemaining {
-			return leftRemaining > rightRemaining
-		}
-		if !left.ModelUpdatedAt.Equal(right.ModelUpdatedAt) {
-			return left.ModelUpdatedAt.After(right.ModelUpdatedAt)
+		leftAvailable := GatewayCredentialQuotaAvailable(left.State)
+		if leftAvailable != GatewayCredentialQuotaAvailable(right.State) {
+			return leftAvailable
 		}
 		if !left.Credential.CreatedAt.Equal(right.Credential.CreatedAt) {
 			return left.Credential.CreatedAt.Before(right.Credential.CreatedAt)
@@ -483,17 +476,8 @@ func SortGatewayCredentials(items []GatewayCredential) {
 	})
 }
 
-func gatewayCredentialQuotaRank(state SiteAPIKeyState) (int, int64) {
-	if state.SiteCredentialID == uuid.Nil {
-		return 1, 0
-	}
-	if state.UnlimitedQuota {
-		return 3, 0
-	}
-	if state.RemainQuota.Valid {
-		return 2, state.RemainQuota.Int64
-	}
-	return 1, 0
+func GatewayCredentialQuotaAvailable(state SiteAPIKeyState) bool {
+	return state.SiteCredentialID == uuid.Nil || state.UnlimitedQuota || !state.RemainQuota.Valid || state.RemainQuota.Int64 > 0
 }
 
 func credentialStatePermanentAuthFailure(message string) bool {

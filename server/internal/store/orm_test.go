@@ -68,7 +68,7 @@ func TestSortGatewayCredentialsUsesPriorityQuotaAndStableTies(t *testing.T) {
 	}
 
 	SortGatewayCredentials(items)
-	want := []uuid.UUID{highPriorityID, unlimitedID, positiveID, stableID, unknownID}
+	want := []uuid.UUID{highPriorityID, stableID, unknownID, positiveID, unlimitedID}
 	for index, id := range want {
 		if items[index].Credential.ID != id {
 			t.Fatalf("sorted credential %d = %s, want %s", index, items[index].Credential.ID, id)

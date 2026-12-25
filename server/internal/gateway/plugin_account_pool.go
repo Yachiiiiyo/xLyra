@@ -313,7 +313,7 @@ type pluginQuotaWeight struct {
 }
 
 func (h Handler) preparePluginAccountCredentials(ctx context.Context, candidate routeengine.Candidate, credentials []store.GatewayCredential) ([]store.GatewayCredential, error) {
-	ordered, cooled, ok := arrangePluginAccountCredentials(candidate.Site.SiteType, credentials, time.Now())
+	ordered, cooled, ok := arrangePluginAccountCredentials(candidate.Site.SiteType, orderPoolAccounts(candidate.Site.SiteType, credentials), time.Now())
 	if !ok {
 		return credentials, nil
 	}
@@ -334,6 +334,58 @@ func (h Handler) activateQuotaExhaustedCooldown(ctx context.Context, siteID uuid
 	if _, err := h.router.ActivateCooldown(ctx, input); err != nil && h.logger != nil {
 		h.logger.WarnContext(ctx, "failed to activate quota cooldown", "scope", "gateway", "site_id", siteID, "site_credential_id", item.CredentialID, "error", err)
 	}
+}
+
+func orderPoolAccounts(siteType string, credentials []store.GatewayCredential) []store.GatewayCredential {
+	slots := []int{}
+	accounts := []store.GatewayCredential{}
+	for index, credential := range credentials {
+		if store.IsAccountCredentialTypeOf(credential.Credential.CredentialType, siteType) {
+			slots = append(slots, index)
+			accounts = append(accounts, credential)
+		}
+	}
+	sort.SliceStable(accounts, func(i, j int) bool { return poolAccountPrecedes(accounts[i], accounts[j]) })
+	ordered := append([]store.GatewayCredential(nil), credentials...)
+	for index, slot := range slots {
+		ordered[slot] = accounts[index]
+	}
+	return ordered
+}
+
+func poolAccountPrecedes(left, right store.GatewayCredential) bool {
+	leftPriority := store.SiteCredentialRoutingPriority(left.Credential)
+	rightPriority := store.SiteCredentialRoutingPriority(right.Credential)
+	if leftPriority != rightPriority {
+		return leftPriority > rightPriority
+	}
+	leftRank, leftRemaining := poolAccountQuotaRank(left.State)
+	rightRank, rightRemaining := poolAccountQuotaRank(right.State)
+	if leftRank != rightRank {
+		return leftRank > rightRank
+	}
+	if leftRemaining != rightRemaining {
+		return leftRemaining > rightRemaining
+	}
+	if !left.ModelUpdatedAt.Equal(right.ModelUpdatedAt) {
+		return left.ModelUpdatedAt.After(right.ModelUpdatedAt)
+	}
+	if !left.Credential.CreatedAt.Equal(right.Credential.CreatedAt) {
+		return left.Credential.CreatedAt.Before(right.Credential.CreatedAt)
+	}
+	return left.Credential.ID.String() < right.Credential.ID.String()
+}
+
+func poolAccountQuotaRank(state store.SiteAPIKeyState) (int, int64) {
+	switch {
+	case state.SiteCredentialID == uuid.Nil:
+		return 1, 0
+	case state.UnlimitedQuota:
+		return 3, 0
+	case state.RemainQuota.Valid:
+		return 2, state.RemainQuota.Int64
+	}
+	return 1, 0
 }
 
 func arrangePluginAccountCredentials(siteType string, credentials []store.GatewayCredential, now time.Time) ([]store.GatewayCredential, []quotaExhaustedAccount, bool) {

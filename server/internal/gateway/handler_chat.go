@@ -123,6 +123,7 @@ func (h Handler) serveEndpoint(
 	request.OriginalModel = request.RequestedModel
 	ctx := withRequestedModel(r.Context(), request.OriginalModel)
 	ctx = withReasoningEffort(ctx, reasoningEffortFromPayload(request.Payload))
+	ctx = withCredentialSeed(ctx, request)
 	r = r.WithContext(ctx)
 	originalModel := request.RequestedModel
 	mappingRule, hasMapping := h.resolveModelMapping(apiKey, request.RequestedModel)

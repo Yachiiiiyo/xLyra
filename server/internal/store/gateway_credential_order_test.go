@@ -28,9 +28,10 @@ func TestSortGatewayCredentialsGoldenOrder(t *testing.T) {
 		want []string
 	}{
 		{"priority beats quota", []key{{name: "a", priority: 1, unlimited: true}, {name: "b", priority: 2, remain: 1}}, []string{"b", "a"}},
-		{"quota tier", []key{{name: "none", noState: true}, {name: "known", remain: 5}, {name: "unlimited", unlimited: true}, {name: "unknown", remain: -1}}, []string{"unlimited", "known", "none", "unknown"}},
-		{"remaining quota", []key{{name: "a", remain: 5}, {name: "b", remain: 50}, {name: "c", remain: 0}}, []string{"b", "a", "c"}},
-		{"newest model binding", []key{{name: "a", updated: 1}, {name: "b", updated: 2, created: 9}}, []string{"b", "a"}},
+		{"unlimited, positive, missing and unknown are equally available", []key{{name: "unknown", remain: -1, created: 4}, {name: "unlimited", unlimited: true, created: 3}, {name: "known", remain: 5, created: 2}, {name: "none", noState: true, created: 1}}, []string{"none", "known", "unlimited", "unknown"}},
+		{"exhausted goes last", []key{{name: "a", remain: 0}, {name: "b", remain: 5, created: 1}, {name: "c", unlimited: true, created: 2}}, []string{"b", "c", "a"}},
+		{"remaining amount is ignored", []key{{name: "a", remain: 5}, {name: "b", remain: 50, created: 1}}, []string{"a", "b"}},
+		{"model binding time is ignored", []key{{name: "a", updated: 1}, {name: "b", updated: 2, created: 9}}, []string{"a", "b"}},
 		{"oldest credential", []key{{name: "a", created: 2}, {name: "b", created: 1}}, []string{"b", "a"}},
 		{"id breaks the last tie", []key{{name: "b"}, {name: "a"}}, []string{"a", "b"}},
 	}

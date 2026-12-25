@@ -81,6 +81,7 @@ func (h Handler) executeBridgeImageGeneration(
 	prompt string,
 	spec bridgeImageToolSpec,
 ) bridgeImageOutcome {
+	ctx = withoutCredentialSeed(ctx)
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		return bridgeImageOutcome{ErrorMessage: "the generate_image call did not include a prompt"}

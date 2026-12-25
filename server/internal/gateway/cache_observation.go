@@ -408,13 +408,20 @@ func promptCacheKeyHint(payload map[string]any) string {
 }
 
 func gatewayRequestConversationHint(request gatewayRequest) string {
+	if hint := gatewaySessionHeaderHint(request); hint != "" {
+		return hint
+	}
+	if value := strings.TrimSpace(anyString(request.Payload["previous_response_id"])); value != "" {
+		return "previous_response_id:" + value
+	}
+	return ""
+}
+
+func gatewaySessionHeaderHint(request gatewayRequest) string {
 	for _, header := range []string{codexGatewayThreadHeader, codexGatewaySessionHeader, "X-Codex-Parent-Thread-Id", claudeCodeGatewaySessionHeader} {
 		if value := strings.TrimSpace(request.DownstreamHeaders.Get(header)); value != "" {
 			return header + ":" + value
 		}
-	}
-	if value := strings.TrimSpace(anyString(request.Payload["previous_response_id"])); value != "" {
-		return "previous_response_id:" + value
 	}
 	return ""
 }
