@@ -170,7 +170,8 @@
       "perRequestUnit": "{{price}}/回"
     },
     "longContext": "長文脈課金",
-    "longContextApplied": "長文脈レートを適用"
+    "longContextApplied": "長文脈レートを適用",
+    "routeGroup": "ルートグループ"
   },
   "modelMapping": {
     "responseNamespace": "上流の応答モデルはプロバイダーの接頭辞のみ異なります：{{model}}",

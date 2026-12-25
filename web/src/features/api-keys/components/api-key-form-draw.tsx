@@ -11,6 +11,7 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from '@/lib/toast'
 import type { APIKeyUpsertInput, DownstreamAPIKey, ModelRule } from '@/features/api-keys/api/api-keys'
+import { RouteGroupAccessField } from '@/features/api-keys/components/route-group-access-field'
 import { SiteModelScopePicker, type SiteModelScopePatch } from '@/features/api-keys/components/site-model-scope-picker'
 import { useSiteModelScope } from '@/features/api-keys/lib/use-site-model-scope'
 import {
@@ -19,6 +20,8 @@ import {
   formValuesFromAPIKey,
 } from '@/features/api-keys/lib/api-key-utils'
 import type { APIKeyFormValues } from '@/features/api-keys/lib/types'
+import { mappingTargetGroupNames } from '@/features/api-keys/lib/api-key-route-groups'
+import type { RouteGroup } from '@/features/routes/api/route-groups'
 import type {
   CanonicalModelItem,
   Site,
@@ -67,6 +70,8 @@ export function APIKeyFormDraw({
   sitesLoading,
   siteGroups,
   siteGroupsLoading,
+  routeGroups = [],
+  routeGroupsLoading = false,
   pending,
   onOpenChange,
   onSubmit,
@@ -79,6 +84,8 @@ export function APIKeyFormDraw({
   sitesLoading: boolean
   siteGroups: SiteGroup[]
   siteGroupsLoading: boolean
+  routeGroups?: RouteGroup[]
+  routeGroupsLoading?: boolean
   pending: boolean
   onOpenChange: (open: boolean) => void
   onSubmit: (input: APIKeyUpsertInput) => void
@@ -166,6 +173,9 @@ export function APIKeyFormDraw({
       mappingEntries.map((rule) => rule.target),
     )
   }, [canonicalModels, mappingEntries, selectedSiteModelIds, siteModelRows])
+
+  const mappingGroupNames = mappingTargetGroupNames(routeGroups, values)
+    .filter((name) => !mappingModelKeys.includes(name))
 
   function handleScopeChange(patch: SiteModelScopePatch) {
     setValues((current) => ({ ...current, ...patch }))
@@ -290,6 +300,7 @@ export function APIKeyFormDraw({
       siteGroupIds: values.sitePolicy === 'allow_list' ? values.siteGroupIds : [],
       modelPolicy: effectiveModelPolicy,
       siteModelIds: submittedSiteModelIds,
+      routeGroupIds: values.routeGroupIds,
       modelMappings,
       imageToolBridge: {
         enabled: values.imageBridgeEnabled,
@@ -380,6 +391,12 @@ onOpenAutoFocus={(event) => event.preventDefault()}
               siteGroupIds={values.siteGroupIds}
               siteModelIds={values.siteModelIds}
               onChange={handleScopeChange}
+            />
+            <RouteGroupAccessField
+              groups={routeGroups}
+              loading={routeGroupsLoading}
+              values={values}
+              onChange={(routeGroupIds) => setValues((current) => ({ ...current, routeGroupIds }))}
             />
           </FormSection>
 
@@ -518,8 +535,8 @@ onOpenAutoFocus={(event) => event.preventDefault()}
                                   <SelectContent>
                                     {mappingModelsLoading ? (
                                       <SelectItem value="__mapping_loading" disabled>{t('form.advanced.modelMappingLoading')}</SelectItem>
-                                    ) : mappingModelKeys.length ? (
-                                      mappingModelKeys.map((modelKey) => (
+                                    ) : mappingModelKeys.length || mappingGroupNames.length ? (
+                                      [...mappingModelKeys, ...mappingGroupNames].map((modelKey) => (
                                         <SelectItem key={modelKey} value={modelKey}>{modelKey}</SelectItem>
                                       ))
                                     ) : (

@@ -109,6 +109,7 @@ export type DownstreamAPIKey = {
   site_models?: DownstreamAPIKeyModel[]
   sites: DownstreamAPIKeySite[]
   site_groups?: DownstreamAPIKeySiteGroup[]
+  route_group_ids?: string[] | null
   created_at: string
   updated_at: string
 }
@@ -133,6 +134,7 @@ export type APIKeyUpsertInput = {
   quotaWeeklyUnlimited: boolean
   rateLimit?: RateLimitConfig
   expiresAt?: string | null
+  routeGroupIds?: string[]
 }
 
 export const downstreamAPIKeyQueryKeys = {
@@ -308,5 +310,6 @@ function apiKeyUpsertBody(input: APIKeyUpsertInput) {
     quota_weekly_unlimited: input.quotaWeeklyUnlimited,
     rate_limit: input.rateLimit,
     expires_at: input.expiresAt ?? null,
+    route_group_ids: input.routeGroupIds,
   }
 }

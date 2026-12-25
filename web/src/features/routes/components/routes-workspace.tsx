@@ -7,6 +7,7 @@ import { ErrorState } from '@/components/common/error-state'
 import { PageHeader } from '@/components/common/page-header'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from '@/lib/toast'
 import {
   listCanonicalModels,
@@ -37,6 +38,7 @@ import { FilterColumn, SortColumn } from '@/features/routes/components/route-fil
 import { MobileRoutesFilterBar } from '@/features/routes/components/mobile-routes-filter-bar'
 import { MobileRoutesList } from '@/features/routes/components/mobile-routes-list'
 import { RouteModelCard } from '@/features/routes/components/route-model-card'
+import { RouteGroupsView } from '@/features/routes/components/route-groups-view'
 import { RouteModelDetails } from '@/features/routes/components/route-model-details'
 import { RoutesWorkspaceSkeleton } from '@/features/routes/components/routes-workspace-skeleton'
 import { isNewAPISite } from '@/features/routes/lib/route-format'
@@ -77,6 +79,7 @@ export function RoutesWorkspace({ initialSearch = '' }: { initialSearch?: string
   const [selectedSite, setSelectedSite] = useState<string | null>(initialURLFilters.siteId || null)
   const [sortMode, setSortMode] = useState<SortMode>('default')
   const [expandedModelKey, setExpandedModelKey] = useState<string | null>(initialURLFilters.modelKey || null)
+  const [view, setView] = useState<'models' | 'groups'>('models')
 
   const overviewQuery = useQuery({
     queryKey: routeQueryKeys.overview({ windowHours: 24 }),
@@ -308,6 +311,33 @@ export function RoutesWorkspace({ initialSearch = '' }: { initialSearch?: string
     )
   }
 
+  const pageHeader = (
+    <PageHeader
+      eyebrow={t('workspace.eyebrow')}
+      title={t('workspace.title')}
+      description={t('workspace.description')}
+      actions={(
+        <Tabs value={view} onValueChange={(value) => setView(value === 'groups' ? 'groups' : 'models')}>
+          <TabsList className="w-64">
+            <TabsTrigger value="models">{t('views.models')}</TabsTrigger>
+            <TabsTrigger value="groups">{t('views.groups')}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      )}
+    />
+  )
+
+  if (view === 'groups') {
+    return (
+      <div className={isMobile ? 'relative space-y-4 pb-2' : 'flex h-full flex-col gap-6'}>
+        {pageHeader}
+        <section className={isMobile ? undefined : 'min-h-0 flex-1 overflow-y-auto pr-1'}>
+          <RouteGroupsView canonicalModels={canonicalModels} />
+        </section>
+      </div>
+    )
+  }
+
   if (overviewQuery.isLoading || sitesQuery.isLoading || modelsMapQuery.isLoading || apiKeysMapQuery.isLoading) {
     return <RoutesWorkspaceSkeleton />
   }
@@ -331,11 +361,7 @@ export function RoutesWorkspace({ initialSearch = '' }: { initialSearch?: string
     return (
       <div className="relative space-y-4 pb-2">
         <div>
-          <PageHeader
-            eyebrow={t('workspace.eyebrow')}
-            title={t('workspace.title')}
-            description={t('workspace.description')}
-          />
+          {pageHeader}
         </div>
 
         <MobileRoutesFilterBar
@@ -372,11 +398,7 @@ export function RoutesWorkspace({ initialSearch = '' }: { initialSearch?: string
 
   return (
     <div className="flex h-full flex-col gap-6">
-      <PageHeader
-        eyebrow={t('workspace.eyebrow')}
-        title={t('workspace.title')}
-        description={t('workspace.description')}
-      />
+      {pageHeader}
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="relative w-72 shrink-0">

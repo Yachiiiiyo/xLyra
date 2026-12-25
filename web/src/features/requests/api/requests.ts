@@ -146,6 +146,7 @@ export type RequestLogItem = {
   stage?: string | null
   is_test?: boolean | null
   requested_model?: string | null
+  route_group?: { id: string; name: string } | null
   upstream_response_model?: string | null
   original_model?: string | null
   mapped_model?: string | null

@@ -121,6 +121,7 @@ export function RequestDetailContent({ item }: { item: RequestLogItem }) {
       <DetailRow label={t('detail.request')}>
         <InlineItem label={t('detail.downstreamModel')} value={requestModelName(detail)} tone="badge" />
         <InlineItem label={t('detail.upstreamModel')} value={mappedModel} tone="badge" />
+        <InlineItem label={t('detail.routeGroup')} value={detail.route_group?.name} tone="badge" />
         {detail.upstream_response_model?.trim() ? (
           <InlineItem label={t('detail.responseModel')}>
             <RequestResponseModelBadge item={detail} showMatching />

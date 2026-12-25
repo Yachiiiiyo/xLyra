@@ -263,6 +263,17 @@
       "expiresPast": "到期时间必须晚于当前时间",
       "mappingDuplicate": "映射规则「{{key}}」重复",
       "imageBridgeModelRequired": "启用生图桥接时必须选择生图模型"
+    },
+    "routeGroups": {
+      "label": "可用路由组",
+      "placeholder": "选择路由组",
+      "search": "搜索路由组",
+      "empty": "暂无路由组",
+      "disabled": "已停用",
+      "unrestricted": "对所有 Key 开放的已启用路由组会自动包含。",
+      "automatic": "已自动包含：{{names}}",
+      "restricted": "该密钥只能使用这里选中的路由组。",
+      "onlyGroups": "未选择模型，该密钥只能使用选中的路由组。"
     }
   }
 }

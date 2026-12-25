@@ -263,6 +263,17 @@
       "expiresPast": "Expiration must be in the future",
       "mappingDuplicate": "Duplicate mapping rule \"{{key}}\"",
       "imageBridgeModelRequired": "An image model is required when the image bridge is enabled"
+    },
+    "routeGroups": {
+      "label": "Available route groups",
+      "placeholder": "Select route groups",
+      "search": "Search route groups",
+      "empty": "No route groups",
+      "disabled": "Disabled",
+      "unrestricted": "Enabled groups open to all keys are included automatically.",
+      "automatic": "Included automatically: {{names}}",
+      "restricted": "This key can only use the route groups selected here.",
+      "onlyGroups": "No models selected: this key can only use the selected route groups."
     }
   }
 }

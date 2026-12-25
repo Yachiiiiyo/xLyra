@@ -73,7 +73,8 @@
       "protocols": "Protocols",
       "group": "Group",
       "keys": "Keys",
-      "priority": "Priority"
+      "priority": "Priority",
+      "expectedShare": "Expected share"
     },
     "traces": {
       "title": "Recent traces",
@@ -139,5 +140,168 @@
     "pricePerRequest": "{{price}}/req",
     "priceOriginalTokens": "Was input {{input}} · output {{output}}",
     "priceOriginalPerRequest": "Was {{price}}/req"
+  },
+  "views": {
+    "models": "Models",
+    "groups": "Route groups"
+  },
+  "excluded": {
+    "title": "Not used",
+    "reasons": {
+      "site_disabled": "Site disabled",
+      "site_type": "Site type not supported",
+      "model_inactive": "Model disabled",
+      "endpoint": "Protocol not supported",
+      "image_tool_disabled": "Image tool turned off for this site",
+      "no_key": "No usable key",
+      "not_allowed": "Not in the allowed range",
+      "excluded": "Excluded this time",
+      "cooling_hard": "Cooling down",
+      "other": "Other reason"
+    }
+  },
+  "groups": {
+    "createTitle": "New route group",
+    "editTitle": "Edit route group",
+    "loadFailed": "Failed to load route groups",
+    "tier": "Tier {{tier}}",
+    "allSites": "all sites",
+    "more": "and {{count}} more",
+    "overridesModel": "Takes over same-named model",
+    "empty": {
+      "title": "No route groups yet",
+      "description": "A route group is one public model name backed by several sites or models. Requests to that name are shared out in the order and proportions you set."
+    },
+    "actions": {
+      "create": "New route group",
+      "edit": "Edit {{name}}",
+      "delete": "Delete {{name}}",
+      "details": "Show details of {{name}}",
+      "enable": "Enable {{name}}",
+      "save": "Save",
+      "cancel": "Cancel"
+    },
+    "fields": {
+      "name": "Name",
+      "modelName": "Public model name",
+      "modelNameHint": "Clients send requests using this name.",
+      "takesOver": "A model with this name already exists: keys allowed to use the group will be routed through it instead of the plain model.",
+      "description": "Description",
+      "enabled": "Enabled",
+      "strategy": "Strategy",
+      "timeout": "First output timeout (seconds)",
+      "timeoutHint": "Optional. Leave empty to use the site setting.",
+      "members": "Members",
+      "access": "Availability",
+      "keys": "Selected keys",
+      "keysPlaceholder": "Select keys",
+      "keysSearch": "Search keys",
+      "noKeys": "No keys",
+      "restrictedKey": "Restricted key",
+      "unrestrictedKey": "Unrestricted key"
+    },
+    "strategies": {
+      "weighted": {
+        "label": "Weighted",
+        "hint": "Requests in the same tier are split by weight."
+      },
+      "ordered": {
+        "label": "In order",
+        "hint": "Uses the list order and moves on when one is unavailable."
+      },
+      "cheapest": {
+        "label": "Cheapest first",
+        "hint": "Prefers the lowest price within the same tier."
+      }
+    },
+    "access": {
+      "all": {
+        "label": "All keys",
+        "hint": "Unrestricted keys can use it automatically; restricted keys must be selected below."
+      },
+      "selected": {
+        "label": "Selected keys only",
+        "hint": "Only the keys selected below can use it."
+      }
+    },
+    "members": {
+      "hint": "Tier 1 is used first; the next tier only when tier 1 is unavailable.",
+      "drag": "Drag to reorder {{name}}, or use the up and down arrow keys",
+      "up": "Move {{name}} up",
+      "down": "Move {{name}} down",
+      "remove": "Remove {{name}}",
+      "tier": "Tier",
+      "tierFor": "Tier of {{name}}",
+      "weight": "Weight",
+      "weightFor": "Weight of {{name}}",
+      "share": "{{share}} share",
+      "enableFor": "Enable {{name}}"
+    },
+    "add": {
+      "kind": "Member type",
+      "kinds": {
+        "model": "Model (all sites)",
+        "site_model": "Model on one site",
+        "credential": "Model on one site with one key"
+      },
+      "model": "Model",
+      "selectModel": "Select a model",
+      "siteModel": "Site",
+      "selectSiteModel": "Select a site",
+      "noSiteModels": "No site offers this model",
+      "credential": "Upstream key",
+      "selectCredential": "Select an upstream key",
+      "noCredentials": "No keys to choose",
+      "loadFailed": "Failed to load",
+      "action": "Add member"
+    },
+    "validation": {
+      "nameRequired": "Enter a name",
+      "modelNameRequired": "Enter a public model name",
+      "timeoutRange": "Enter 1 to 600 seconds, or leave empty",
+      "membersRequired": "Add at least one member",
+      "membersTooMany": "Up to 50 members",
+      "weightRange": "Weight must be a whole number from 1 to 100",
+      "tierRange": "Tier must be 1 to 100",
+      "duplicateMember": "This member is already added"
+    },
+    "errors": {
+      "route_group_invalid": "The route group is not valid. Check the members and settings.",
+      "route_group_name_taken": "The name or public model name is already in use",
+      "route_group_alias_conflict": "The public model name matches a model alias. Choose another."
+    },
+    "affected": {
+      "title": "Usable range will change",
+      "description": "These restricted keys use this group. After saving, the models they can reach change with the members: {{names}}"
+    },
+    "delete": {
+      "title": "Delete route group",
+      "description": "After deleting \"{{name}}\", requests for this name no longer use the group. If a model has the same name, requests go back to that model. This cannot be undone.",
+      "confirm": "Delete"
+    },
+    "toast": {
+      "created": "Route group created",
+      "updated": "Route group saved",
+      "deleted": "Route group deleted",
+      "saveFailed": "Failed to save",
+      "statusFailed": "Failed to update status",
+      "deleteFailed": "Failed to delete"
+    },
+    "preview": {
+      "title": "Current assignment",
+      "sessionPlaceholder": "Session ID (optional)",
+      "run": "Preview",
+      "loadFailed": "Failed to load preview",
+      "empty": "No channel is available right now",
+      "expectedShare": "Expected {{share}}"
+    },
+    "usage": {
+      "title": "Share over 24 hours",
+      "hint": "Based on successful requests, compared within each tier. With few requests it can differ a lot from the configured share.",
+      "loadFailed": "Failed to load shares",
+      "total": "Successful requests: {{count}}",
+      "configured": "Configured {{share}}",
+      "actual": "Actual {{share}} ({{count}})"
+    }
   }
 }

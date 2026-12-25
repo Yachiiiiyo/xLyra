@@ -20,6 +20,8 @@ import {
 } from '@/features/routes/api/routes'
 import { getCanonicalModelMatrix, sitesQueryKeys, type Site, type SiteAPIKey, type SiteModel } from '@/features/sites/api/sites'
 import { findCurrentRouteChannel, routeChannelRowsFromMatrix, routeChannelStatus, routeChannelSwitchDisabledReason } from '@/features/routes/lib/route-channels'
+import { RouteExcludedList } from '@/features/routes/components/route-excluded-list'
+import { formatShare } from '@/features/routes/lib/route-group-form'
 import { formatEndpointTypeLabel } from '@/features/models/lib/model-helpers'
 import {
   formatCooldownScope,
@@ -122,6 +124,7 @@ export function RouteModelDetails({
               onToggleChannel={onToggleChannel}
               t={t}
             />
+            <RouteExcludedList items={selectionQuery.data?.excluded ?? []} />
           </div>
         </TabsContent>
         <TabsContent value="traces">
@@ -266,6 +269,9 @@ function RouteChannelLine({
       primary={`${row.siteName} → ${row.upstreamName}`}
       meta={compactMeta([
         { label: t('details.meta.health'), value: <HealthValue detail={health} /> },
+        row.kind === 'site_model' && row.candidate?.expected_share != null
+          ? { label: t('details.meta.expectedShare'), value: formatShare(row.candidate.expected_share) }
+          : undefined,
         pricing ? { label: t('details.meta.price'), value: <PricingValue detail={pricing} /> } : undefined,
         endpointTypes.length ? { label: t('details.meta.protocols'), value: <EndpointTypesValue types={endpointTypes} /> } : undefined,
         row.groupName ? { label: t('details.meta.group'), value: row.groupName } : undefined,

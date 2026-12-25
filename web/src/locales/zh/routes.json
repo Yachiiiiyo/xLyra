@@ -73,7 +73,8 @@
       "protocols": "协议",
       "group": "分组",
       "keys": "Key 数",
-      "priority": "优先级"
+      "priority": "优先级",
+      "expectedShare": "预期占比"
     },
     "traces": {
       "title": "最近请求",
@@ -139,5 +140,168 @@
     "pricePerRequest": "{{price}}/次",
     "priceOriginalTokens": "原价 输入 {{input}} · 输出 {{output}}",
     "priceOriginalPerRequest": "原价 {{price}}/次"
+  },
+  "views": {
+    "models": "模型",
+    "groups": "路由组"
+  },
+  "excluded": {
+    "title": "未参与",
+    "reasons": {
+      "site_disabled": "站点已停用",
+      "site_type": "站点类型不支持",
+      "model_inactive": "模型已停用",
+      "endpoint": "不支持该协议",
+      "image_tool_disabled": "站点已关闭生图工具",
+      "no_key": "没有可用的 Key",
+      "not_allowed": "不在可用范围内",
+      "excluded": "本次已排除",
+      "cooling_hard": "冷却中",
+      "other": "其他原因"
+    }
+  },
+  "groups": {
+    "createTitle": "新建路由组",
+    "editTitle": "编辑路由组",
+    "loadFailed": "路由组读取失败",
+    "tier": "第 {{tier}} 层",
+    "allSites": "全部站点",
+    "more": "等另外 {{count}} 个",
+    "overridesModel": "接管同名模型",
+    "empty": {
+      "title": "还没有路由组",
+      "description": "路由组是一个对外的模型名，背后可以放多个站点或模型。请求这个名称时，按你设定的顺序和比例分配。"
+    },
+    "actions": {
+      "create": "新建路由组",
+      "edit": "编辑 {{name}}",
+      "delete": "删除 {{name}}",
+      "details": "查看 {{name}} 的详情",
+      "enable": "启用 {{name}}",
+      "save": "保存",
+      "cancel": "取消"
+    },
+    "fields": {
+      "name": "名称",
+      "modelName": "对外模型名",
+      "modelNameHint": "客户端用这个名称发请求。",
+      "takesOver": "这是已有模型的名称：有权使用该组的 Key 请求它时会走本组，不再走原来的模型。",
+      "description": "说明",
+      "enabled": "启用",
+      "strategy": "策略",
+      "timeout": "首次输出超时（秒）",
+      "timeoutHint": "可不填；留空则沿用站点设置。",
+      "members": "成员",
+      "access": "可用范围",
+      "keys": "选定的 Key",
+      "keysPlaceholder": "选择 Key",
+      "keysSearch": "搜索 Key",
+      "noKeys": "暂无 Key",
+      "restrictedKey": "受限 Key",
+      "unrestrictedKey": "不受限 Key"
+    },
+    "strategies": {
+      "weighted": {
+        "label": "按权重",
+        "hint": "同一层内按权重分配请求。"
+      },
+      "ordered": {
+        "label": "按顺序",
+        "hint": "按列表顺序使用，前一个不可用时换下一个。"
+      },
+      "cheapest": {
+        "label": "价格优先",
+        "hint": "同一层内优先使用价格最低的。"
+      }
+    },
+    "access": {
+      "all": {
+        "label": "所有 Key",
+        "hint": "不受限的 Key 自动可用；受限的 Key 需要在下面选中。"
+      },
+      "selected": {
+        "label": "仅指定 Key",
+        "hint": "只有下面选中的 Key 可用。"
+      }
+    },
+    "members": {
+      "hint": "先用第 1 层；第 1 层都不可用时才用下一层。",
+      "drag": "拖动排序 {{name}}，也可用上下方向键",
+      "up": "上移 {{name}}",
+      "down": "下移 {{name}}",
+      "remove": "移除 {{name}}",
+      "tier": "层级",
+      "tierFor": "{{name}} 的层级",
+      "weight": "权重",
+      "weightFor": "{{name}} 的权重",
+      "share": "占 {{share}}",
+      "enableFor": "启用 {{name}}"
+    },
+    "add": {
+      "kind": "添加方式",
+      "kinds": {
+        "model": "模型（全部站点）",
+        "site_model": "指定站点的模型",
+        "credential": "指定站点的模型和 Key"
+      },
+      "model": "模型",
+      "selectModel": "选择模型",
+      "siteModel": "站点",
+      "selectSiteModel": "选择站点",
+      "noSiteModels": "没有站点提供这个模型",
+      "credential": "上游 Key",
+      "selectCredential": "选择上游 Key",
+      "noCredentials": "没有可选的 Key",
+      "loadFailed": "读取失败",
+      "action": "添加成员"
+    },
+    "validation": {
+      "nameRequired": "请输入名称",
+      "modelNameRequired": "请输入对外模型名",
+      "timeoutRange": "请输入 1 到 600 秒，或留空",
+      "membersRequired": "至少添加一个成员",
+      "membersTooMany": "最多 50 个成员",
+      "weightRange": "权重需为 1 到 100 的整数",
+      "tierRange": "层级需为 1 到 100",
+      "duplicateMember": "这个成员已经添加过"
+    },
+    "errors": {
+      "route_group_invalid": "路由组配置无效，请检查成员和设置",
+      "route_group_name_taken": "名称或对外模型名已被使用",
+      "route_group_alias_conflict": "对外模型名与某个模型别名相同，请换一个"
+    },
+    "affected": {
+      "title": "可用范围将改变",
+      "description": "这些受限 Key 正在使用本组，保存后它们能用到的模型会随成员改变：{{names}}"
+    },
+    "delete": {
+      "title": "删除路由组",
+      "description": "删除「{{name}}」后，请求这个名称不再走本组；若有同名模型，会恢复走原来的模型。此操作无法撤销。",
+      "confirm": "删除"
+    },
+    "toast": {
+      "created": "路由组已创建",
+      "updated": "路由组已保存",
+      "deleted": "路由组已删除",
+      "saveFailed": "保存失败",
+      "statusFailed": "状态更新失败",
+      "deleteFailed": "删除失败"
+    },
+    "preview": {
+      "title": "当前分配",
+      "sessionPlaceholder": "会话标识（可不填）",
+      "run": "预览",
+      "loadFailed": "预览读取失败",
+      "empty": "当前没有可用的通道",
+      "expectedShare": "预期 {{share}}"
+    },
+    "usage": {
+      "title": "近 24 小时占比",
+      "hint": "按成功请求计算，在同一层内比较。请求少时与配置偏差会较大。",
+      "loadFailed": "占比读取失败",
+      "total": "共 {{count}} 次成功请求",
+      "configured": "配置 {{share}}",
+      "actual": "实际 {{share}}（{{count}} 次）"
+    }
   }
 }

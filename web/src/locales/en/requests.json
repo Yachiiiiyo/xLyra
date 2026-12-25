@@ -172,7 +172,8 @@
       "perRequestUnit": "{{price}}/req"
     },
     "longContext": "Long context billing",
-    "longContextApplied": "Long-context tier applied"
+    "longContextApplied": "Long-context tier applied",
+    "routeGroup": "Route group"
   },
   "modelMapping": {
     "responseNamespace": "Upstream response model differs only by provider namespace: {{model}}",

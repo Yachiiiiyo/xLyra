@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/http'
+import type { RouteExcludedCandidate } from '@/features/routes/api/route-groups'
 
 type RouteCanonicalModel = {
   id: string
@@ -101,6 +102,8 @@ export type RouteCandidateItem = {
   }
   pricing: RouteCandidatePricing
   score_breakdown?: Record<string, number>
+  expected_share?: number
+  cooling?: boolean
 }
 
 export type RouteCandidateResponse = {
@@ -116,6 +119,7 @@ export type RouteSelectionResponse = {
   canonical_model: RouteCanonicalModel
   selected: RouteCandidateItem
   failover: RouteCandidateItem[]
+  excluded?: RouteExcludedCandidate[]
   meta: {
     debug: boolean
     failover_count: number

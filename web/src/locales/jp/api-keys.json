@@ -263,6 +263,17 @@
       "expiresPast": "有効期限は未来の日付にしてください",
       "mappingDuplicate": "マッピングルール「{{key}}」が重複しています",
       "imageBridgeModelRequired": "画像ブリッジを有効にする場合、画像モデルの選択が必要です"
+    },
+    "routeGroups": {
+      "label": "利用できるルートグループ",
+      "placeholder": "ルートグループを選択",
+      "search": "ルートグループを検索",
+      "empty": "ルートグループがありません",
+      "disabled": "無効",
+      "unrestricted": "すべての Key に公開された有効なグループは自動で含まれます。",
+      "automatic": "自動で含まれるグループ：{{names}}",
+      "restricted": "この Key は、ここで選択したルートグループだけを使えます。",
+      "onlyGroups": "モデルが未選択のため、この Key は選択したルートグループだけを使えます。"
     }
   }
 }

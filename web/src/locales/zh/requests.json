@@ -172,7 +172,8 @@
       "perRequestUnit": "{{price}}/次"
     },
     "longContext": "长上下文计价",
-    "longContextApplied": "已按长上下文档计价"
+    "longContextApplied": "已按长上下文档计价",
+    "routeGroup": "路由组"
   },
   "modelMapping": {
     "responseNamespace": "上游响应模型仅厂商前缀不同：{{model}}",

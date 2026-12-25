@@ -21,6 +21,18 @@ export function RequestModelMapping(props: RequestModelMappingProps) {
     <span className={cn('flex min-w-0 gap-1', props.inline ? 'flex-wrap items-center gap-x-2' : 'flex-col items-start')}>
       <RequestRouteModelMapping {...props} />
       <RequestResponseModelBadge item={props.item} />
+      <RequestRouteGroupName item={props.item} />
+    </span>
+  )
+}
+
+function RequestRouteGroupName({ item }: { item: RequestLogItem }) {
+  const { t } = useTranslation('requests')
+  const name = item.route_group?.name
+  if (!name) return null
+  return (
+    <span className="max-w-full truncate text-footnote font-normal text-label-3" title={`${t('detail.routeGroup')}: ${name}`}>
+      {name}
     </span>
   )
 }

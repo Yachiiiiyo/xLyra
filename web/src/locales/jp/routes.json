@@ -73,7 +73,8 @@
       "protocols": "プロトコル",
       "group": "グループ",
       "keys": "Key 数",
-      "priority": "優先度"
+      "priority": "優先度",
+      "expectedShare": "予想比率"
     },
     "traces": {
       "title": "最近のトレース",
@@ -139,5 +140,168 @@
     "pricePerRequest": "{{price}}/回",
     "priceOriginalTokens": "元価格 入力 {{input}} · 出力 {{output}}",
     "priceOriginalPerRequest": "元価格 {{price}}/回"
+  },
+  "views": {
+    "models": "モデル",
+    "groups": "ルートグループ"
+  },
+  "excluded": {
+    "title": "対象外",
+    "reasons": {
+      "site_disabled": "サイトが無効",
+      "site_type": "サイト種別が非対応",
+      "model_inactive": "モデルが無効",
+      "endpoint": "プロトコルが非対応",
+      "image_tool_disabled": "サイトで画像生成ツールがオフ",
+      "no_key": "使える Key がありません",
+      "not_allowed": "利用範囲外",
+      "excluded": "今回は除外",
+      "cooling_hard": "クールダウン中",
+      "other": "その他の理由"
+    }
+  },
+  "groups": {
+    "createTitle": "ルートグループを作成",
+    "editTitle": "ルートグループを編集",
+    "loadFailed": "ルートグループを読み込めませんでした",
+    "tier": "第 {{tier}} 層",
+    "allSites": "全サイト",
+    "more": "ほか {{count}} 件",
+    "overridesModel": "同名モデルを引き継ぐ",
+    "empty": {
+      "title": "ルートグループはまだありません",
+      "description": "ルートグループは、複数のサイトやモデルをまとめた公開モデル名です。この名前へのリクエストは、設定した順序と比率で振り分けられます。"
+    },
+    "actions": {
+      "create": "ルートグループを作成",
+      "edit": "{{name}} を編集",
+      "delete": "{{name}} を削除",
+      "details": "{{name}} の詳細を表示",
+      "enable": "{{name}} を有効にする",
+      "save": "保存",
+      "cancel": "キャンセル"
+    },
+    "fields": {
+      "name": "名前",
+      "modelName": "公開モデル名",
+      "modelNameHint": "クライアントはこの名前でリクエストします。",
+      "takesOver": "同じ名前のモデルがあります。このグループを使える Key は、元のモデルではなくこのグループ経由になります。",
+      "description": "説明",
+      "enabled": "有効",
+      "strategy": "方式",
+      "timeout": "最初の出力のタイムアウト（秒）",
+      "timeoutHint": "任意。空欄ならサイトの設定を使います。",
+      "members": "メンバー",
+      "access": "利用範囲",
+      "keys": "選択した Key",
+      "keysPlaceholder": "Key を選択",
+      "keysSearch": "Key を検索",
+      "noKeys": "Key がありません",
+      "restrictedKey": "制限付き Key",
+      "unrestrictedKey": "制限なし Key"
+    },
+    "strategies": {
+      "weighted": {
+        "label": "重み付け",
+        "hint": "同じ層の中で重みに応じて振り分けます。"
+      },
+      "ordered": {
+        "label": "順番",
+        "hint": "一覧の順に使い、使えなければ次に切り替えます。"
+      },
+      "cheapest": {
+        "label": "価格優先",
+        "hint": "同じ層の中で最も安いものを優先します。"
+      }
+    },
+    "access": {
+      "all": {
+        "label": "すべての Key",
+        "hint": "制限なしの Key は自動で使えます。制限付きの Key は下で選択してください。"
+      },
+      "selected": {
+        "label": "指定した Key のみ",
+        "hint": "下で選択した Key だけが使えます。"
+      }
+    },
+    "members": {
+      "hint": "まず第 1 層を使い、すべて使えない場合のみ次の層を使います。",
+      "drag": "{{name}} をドラッグして並べ替え（上下の矢印キーも使えます）",
+      "up": "{{name}} を上へ",
+      "down": "{{name}} を下へ",
+      "remove": "{{name}} を削除",
+      "tier": "層",
+      "tierFor": "{{name}} の層",
+      "weight": "重み",
+      "weightFor": "{{name}} の重み",
+      "share": "比率 {{share}}",
+      "enableFor": "{{name}} を有効にする"
+    },
+    "add": {
+      "kind": "追加方法",
+      "kinds": {
+        "model": "モデル（全サイト）",
+        "site_model": "特定サイトのモデル",
+        "credential": "特定サイトのモデルと Key"
+      },
+      "model": "モデル",
+      "selectModel": "モデルを選択",
+      "siteModel": "サイト",
+      "selectSiteModel": "サイトを選択",
+      "noSiteModels": "このモデルを提供するサイトがありません",
+      "credential": "上流 Key",
+      "selectCredential": "上流 Key を選択",
+      "noCredentials": "選択できる Key がありません",
+      "loadFailed": "読み込めませんでした",
+      "action": "メンバーを追加"
+    },
+    "validation": {
+      "nameRequired": "名前を入力してください",
+      "modelNameRequired": "公開モデル名を入力してください",
+      "timeoutRange": "1～600 秒で入力するか、空欄にしてください",
+      "membersRequired": "メンバーを 1 つ以上追加してください",
+      "membersTooMany": "メンバーは 50 件までです",
+      "weightRange": "重みは 1～100 の整数にしてください",
+      "tierRange": "層は 1～100 にしてください",
+      "duplicateMember": "このメンバーは追加済みです"
+    },
+    "errors": {
+      "route_group_invalid": "ルートグループの設定が正しくありません。メンバーと設定を確認してください",
+      "route_group_name_taken": "名前または公開モデル名はすでに使われています",
+      "route_group_alias_conflict": "公開モデル名がモデルの別名と同じです。別の名前にしてください"
+    },
+    "affected": {
+      "title": "利用範囲が変わります",
+      "description": "次の制限付き Key がこのグループを使っています。保存すると、使えるモデルがメンバーに合わせて変わります：{{names}}"
+    },
+    "delete": {
+      "title": "ルートグループを削除",
+      "description": "「{{name}}」を削除すると、この名前へのリクエストはグループを使わなくなります。同名のモデルがある場合は、元のモデルに戻ります。この操作は元に戻せません。",
+      "confirm": "削除"
+    },
+    "toast": {
+      "created": "ルートグループを作成しました",
+      "updated": "ルートグループを保存しました",
+      "deleted": "ルートグループを削除しました",
+      "saveFailed": "保存できませんでした",
+      "statusFailed": "状態を更新できませんでした",
+      "deleteFailed": "削除できませんでした"
+    },
+    "preview": {
+      "title": "現在の振り分け",
+      "sessionPlaceholder": "セッション ID（任意）",
+      "run": "プレビュー",
+      "loadFailed": "プレビューを読み込めませんでした",
+      "empty": "現在使える経路がありません",
+      "expectedShare": "予想 {{share}}"
+    },
+    "usage": {
+      "title": "直近 24 時間の比率",
+      "hint": "成功したリクエストを層ごとに比較します。件数が少ないと設定との差が大きくなります。",
+      "loadFailed": "比率を読み込めませんでした",
+      "total": "成功したリクエスト：{{count}} 件",
+      "configured": "設定 {{share}}",
+      "actual": "実績 {{share}}（{{count}} 件）"
+    }
   }
 }

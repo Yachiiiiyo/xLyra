@@ -65,6 +65,7 @@ import {
   type CanonicalModelItem,
   type Site,
 } from '@/features/sites/api/sites'
+import { listRouteGroups, routeGroupQueryKeys, type RouteGroup } from '@/features/routes/api/route-groups'
 import { listSiteGroups, siteGroupQueryKeys, type SiteGroup } from '@/features/settings/api/site-groups'
 import { useMobileLayout } from '@/hooks/use-media-query'
 
@@ -72,6 +73,7 @@ const EMPTY_API_KEYS: DownstreamAPIKey[] = []
 const EMPTY_MODELS: CanonicalModelItem[] = []
 const EMPTY_SITES: Site[] = []
 const EMPTY_SITE_GROUPS: SiteGroup[] = []
+const EMPTY_ROUTE_GROUPS: RouteGroup[] = []
 
 export function DownstreamAPIKeysWorkspace() {
   const { t } = useTranslation('api-keys')
@@ -113,6 +115,11 @@ export function DownstreamAPIKeysWorkspace() {
   const siteGroupsQuery = useQuery({
     queryKey: siteGroupQueryKeys.list(),
     queryFn: listSiteGroups,
+  })
+
+  const routeGroupsQuery = useQuery({
+    queryKey: routeGroupQueryKeys.list(),
+    queryFn: listRouteGroups,
   })
 
   const apiKeys = apiKeysQuery.data?.items ?? EMPTY_API_KEYS
@@ -159,6 +166,7 @@ export function DownstreamAPIKeysWorkspace() {
         },
       )
       await queryClient.invalidateQueries({ queryKey: downstreamAPIKeyQueryKeys.list() })
+      await queryClient.invalidateQueries({ queryKey: routeGroupQueryKeys.all })
       setFormOpen(false)
       setEditingKey(null)
       toast.success(variables.id ? t('workspace.toast.keyUpdated') : t('workspace.toast.keyCreated'))
@@ -285,6 +293,8 @@ export function DownstreamAPIKeysWorkspace() {
     sitesLoading: sitesQuery.isLoading,
     siteGroups,
     siteGroupsLoading: siteGroupsQuery.isLoading,
+    routeGroups: routeGroupsQuery.data?.items ?? EMPTY_ROUTE_GROUPS,
+    routeGroupsLoading: routeGroupsQuery.isLoading,
     pending: saveMutation.isPending && (saveMutation.variables?.id ?? null) === (editingKey?.id ?? null),
     onOpenChange: (open: boolean) => {
       if (!open && !saveMutation.isPending) {

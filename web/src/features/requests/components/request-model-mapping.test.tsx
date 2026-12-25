@@ -106,4 +106,9 @@ describe('response model mismatch badge', () => {
     expect(markup).toMatch(/items-baseline[^>]*><span[^>]*>requested-model<\/span><span[^>]*text-\[10px\][^>]*font-normal[^>]*text-label-2[^>]*>high<\/span>/)
     expect(markup).toContain('title="推理强度: high"')
   })
+
+  it.each([false, true])('shows the route group only when present (inline=%s)', (inline) => {
+    expect(renderModel({ route_group: { id: 'group-1', name: 'Coding' } }, inline)).toContain('>Coding</span>')
+    expect(renderModel({ route_group: null }, inline)).not.toContain('路由组')
+  })
 })
