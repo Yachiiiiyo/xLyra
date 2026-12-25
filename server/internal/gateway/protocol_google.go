@@ -136,7 +136,7 @@ func (g *googleProtocolAdapter) ProxyStream(ctx context.Context, w http.Response
 		return proxyGoogleGeminiStreamAsOpenAIImages(ctx, w, resp, startedAt)
 	}
 	if target == canonicalProtocolGoogleGemini {
-		return proxyUpstreamStreamWithInspector(ctx, w, resp, startedAt, func(line []byte, capture *streamCaptureState) {
+		return proxyUpstreamStreamSanitized(ctx, w, resp, startedAt, canonicalProtocolGoogleGemini, func(line []byte, capture *streamCaptureState) {
 			data, _, ok := sseDataFromLine(line)
 			if !ok || strings.TrimSpace(data) == "" {
 				return
@@ -153,7 +153,7 @@ func (g *googleProtocolAdapter) ProxyStream(ctx context.Context, w http.Response
 				capture.streamCompleted = true
 				capture.sawDone = true
 			}
-		})
+		}, nil)
 	}
 	if target == "" {
 		target = canonicalProtocolOpenAIChat

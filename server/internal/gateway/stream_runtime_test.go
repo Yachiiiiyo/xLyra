@@ -164,7 +164,7 @@ func TestProxyUpstreamStreamTreatsLateReadErrorAfterDoneAsComplete(t *testing.T)
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-		Body:       &lateReadErrorBody{data: []byte("data: [DONE]\n\n")},
+		Body:       &lateReadErrorBody{data: []byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n")},
 	}
 	rec := httptest.NewRecorder()
 	capture, started, err := proxyUpstreamStream(context.Background(), rec, resp, time.Now())

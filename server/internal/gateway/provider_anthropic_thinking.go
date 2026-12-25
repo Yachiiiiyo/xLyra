@@ -463,6 +463,12 @@ func proxyProviderAnthropicMessagesStream(ctx context.Context, w http.ResponseWr
 		headersWritten = true
 	}
 
+	replay, holdErr := holdUpstreamPreOutput(ctx, reader, canonicalProtocolAnthropicMessages, &capture, startedAt, inspector.inspect)
+	if replay == nil {
+		return capture, false, holdErr
+	}
+	reader = replay
+
 	for {
 		if err := ctx.Err(); err != nil {
 			if capture.endReason == "" {
@@ -475,7 +481,7 @@ func proxyProviderAnthropicMessagesStream(ctx context.Context, w http.ResponseWr
 		if len(line) > 0 {
 			observeUpstreamStreamModel(line, &capture)
 			if !headersWritten {
-				capture.firstByteLatency = time.Since(startedAt).Milliseconds()
+				capture.firstByteLatency = firstNonZero(capture.firstByteLatency, time.Since(startedAt).Milliseconds())
 				writeHeaders()
 			}
 			if writeErr := client.Write(line); writeErr != nil {

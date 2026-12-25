@@ -200,7 +200,7 @@ func (a anthropicMessagesProtocolAdapter) ProxyStream(ctx context.Context, w htt
 	if a.downstreamProtocol != "" && a.downstreamProtocol != canonicalProtocolAnthropicMessages {
 		return proxyCanonicalStream(ctx, w, resp, startedAt, canonicalProtocolAnthropicMessages, a.downstreamProtocol, canonicalStreamOptions{IncludeUsage: true, RequireUsage: true, Candidate: candidate, ResponseTools: a.responseTools()})
 	}
-	return proxyUpstreamStreamSanitized(withSSESanitizeMeta(ctx, candidate), w, resp, startedAt, inspectAnthropicMessagesStreamLine, sanitizeAnthropicEventBlock)
+	return proxyUpstreamStreamSanitized(withSSESanitizeMeta(ctx, candidate), w, resp, startedAt, canonicalProtocolAnthropicMessages, inspectAnthropicMessagesStreamLine, sanitizeAnthropicEventBlock)
 }
 
 func (a anthropicMessagesProtocolAdapter) responseTools() map[string]responsesToolIdentity {

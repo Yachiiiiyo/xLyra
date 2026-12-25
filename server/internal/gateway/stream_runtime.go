@@ -37,7 +37,7 @@ func proxyUpstreamStream(
 	resp *http.Response,
 	startedAt time.Time,
 ) (streamCaptureState, bool, error) {
-	return proxyUpstreamStreamSanitized(ctx, w, resp, startedAt, inspectOpenAIChatStreamLine, sanitizeChatEventBlock)
+	return proxyUpstreamStreamSanitized(ctx, w, resp, startedAt, canonicalProtocolOpenAIChat, inspectOpenAIChatStreamLine, sanitizeChatEventBlock)
 }
 
 func proxyUpstreamStreamWithInspector(
@@ -47,7 +47,7 @@ func proxyUpstreamStreamWithInspector(
 	startedAt time.Time,
 	inspectLine func([]byte, *streamCaptureState),
 ) (streamCaptureState, bool, error) {
-	return proxyUpstreamStreamSanitized(ctx, w, resp, startedAt, inspectLine, nil)
+	return proxyUpstreamStreamSanitized(ctx, w, resp, startedAt, "", inspectLine, nil)
 }
 
 func proxyUpstreamStreamSanitized(
@@ -55,6 +55,7 @@ func proxyUpstreamStreamSanitized(
 	w http.ResponseWriter,
 	resp *http.Response,
 	startedAt time.Time,
+	protocol canonicalProtocol,
 	inspectLine func([]byte, *streamCaptureState),
 	sanitize func([]byte) ([]byte, []string),
 ) (streamCaptureState, bool, error) {
@@ -95,6 +96,14 @@ func proxyUpstreamStreamSanitized(
 		return nil
 	}
 
+	if holdsPreOutput(protocol) {
+		replay, err := holdUpstreamPreOutput(ctx, reader, protocol, &capture, startedAt, inspectLine)
+		if replay == nil {
+			return capture, false, err
+		}
+		reader = replay
+	}
+
 	for {
 		if err := ctx.Err(); err != nil {
 			if capture.endReason == "" {
@@ -110,7 +119,7 @@ func proxyUpstreamStreamSanitized(
 		if len(line) > 0 {
 			observeUpstreamStreamModel(line, &capture)
 			if !headersWritten {
-				capture.firstByteLatency = time.Since(startedAt).Milliseconds()
+				capture.firstByteLatency = firstNonZero(capture.firstByteLatency, time.Since(startedAt).Milliseconds())
 				writeHeaders()
 			}
 			if writeErr := writeChunk(line); writeErr != nil {

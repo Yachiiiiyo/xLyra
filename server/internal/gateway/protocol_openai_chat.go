@@ -166,7 +166,7 @@ func (a openAIChatProtocolAdapter) ProxyStream(ctx context.Context, w http.Respo
 	}
 	inspector := newChatThinkingStreamInspector()
 	defer inspector.flush()
-	return proxyUpstreamStreamSanitized(withSSESanitizeMeta(ctx, candidate), w, resp, startedAt, inspector.inspect, sanitizeChatEventBlock)
+	return proxyUpstreamStreamSanitized(withSSESanitizeMeta(ctx, candidate), w, resp, startedAt, canonicalProtocolOpenAIChat, inspector.inspect, sanitizeChatEventBlock)
 }
 
 type openAIChatUpstreamResolver struct{}

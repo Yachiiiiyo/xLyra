@@ -766,7 +766,7 @@ func TestProxyProviderAnthropicStreamPreservesDoneOnPostStopReadError(t *testing
 	t.Parallel()
 
 	body := &readErrAfterDataBody{
-		data: []byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"),
+		data: []byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"),
 		err:  context.Canceled,
 	}
 	resp := &http.Response{

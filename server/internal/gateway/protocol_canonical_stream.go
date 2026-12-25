@@ -231,6 +231,13 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 		return encodeFiltered(events)
 	}
 	reader := bufio.NewReader(resp.Body)
+	if holdsPreOutput(from) {
+		replay, err := holdUpstreamPreOutput(ctx, reader, from, &capture, startedAt, options.UpstreamLineInspect)
+		if replay == nil {
+			return capture, false, err
+		}
+		reader = replay
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			if capture.endReason == "" {
@@ -395,8 +402,10 @@ func proxyCanonicalStream(ctx context.Context, w http.ResponseWriter, resp *http
 		if capture.endReason == "" {
 			capture.endReason = "upstream_stream_read_failed"
 		}
-		if flushErr := flushPreOutput(); flushErr != nil {
-			return capture, headersWritten, flushErr
+		if headersWritten {
+			if flushErr := flushPreOutput(); flushErr != nil {
+				return capture, headersWritten, flushErr
+			}
 		}
 		return capture, headersWritten, err
 	}

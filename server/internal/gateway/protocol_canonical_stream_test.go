@@ -1095,10 +1095,10 @@ func TestProxyCanonicalStreamGoogleGeminiErrorAndMaxTokens(t *testing.T) {
 	_, errorCapture, started, err := proxyCanonicalStreamTest(t,
 		"data: {\"error\":{\"code\":\"permission_denied\",\"message\":\"blocked\"}}\n\n",
 		canonicalProtocolGoogleGemini, canonicalProtocolOpenAIChat, canonicalStreamOptions{})
-	if err == nil {
-		t.Fatal("expected Google Gemini error event to fail")
+	if err != nil || errorCapture.semanticFailure == nil {
+		t.Fatalf("expected a deferred Google Gemini failure, err=%v capture=%+v", err, errorCapture)
 	}
-	if !started || errorCapture.endReason != "upstream_stream_error" {
+	if started || errorCapture.endReason != "upstream_stream_error" {
 		t.Fatalf("expected upstream_stream_error, started=%v capture=%+v err=%v", started, errorCapture, err)
 	}
 

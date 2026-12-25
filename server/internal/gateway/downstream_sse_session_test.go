@@ -195,7 +195,7 @@ func TestDownstreamSSEHeartbeatDoesNotMarkEmptyUpstreamAsStarted(t *testing.T) {
 		t.Fatalf("empty upstream started=%t endReason=%q", started, capture.endReason)
 	}
 
-	capture, started, err = proxyUpstreamStream(ctx, session, gatewayStreamTestResponse("data: [DONE]\n\n"), time.Now())
+	capture, started, err = proxyUpstreamStream(ctx, session, gatewayStreamTestResponse("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n"), time.Now())
 	if err != nil {
 		t.Fatalf("proxy fallback upstream: %v", err)
 	}
