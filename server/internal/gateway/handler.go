@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"time"
@@ -39,6 +40,7 @@ type Handler struct {
 	usage                *usage.Service
 	timeZone             config.TimeZone
 	cacheObservationKey  []byte
+	sleep                func(context.Context, time.Duration) bool
 }
 
 // WithPluginAccountRefresher installs the plugin account-pool token refresher.

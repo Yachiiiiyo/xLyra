@@ -39,6 +39,7 @@ type attemptLoop struct {
 	made        int
 	maxAttempts int
 	run         func(candidate routeengine.Candidate, index int, number int) candidateRun
+	retryDelay  func(candidate routeengine.Candidate, result gatewayAttemptResult, index int) (time.Duration, bool)
 	settle      func(candidate routeengine.Candidate, result gatewayAttemptResult, retries int) attemptStep
 }
 
@@ -54,6 +55,7 @@ func (h Handler) runAttemptLoop(ctx context.Context, loop attemptLoop) attemptOu
 	contextEnded := func() bool { return ctx.Err() != nil }
 
 	for index, candidate := range loop.candidates {
+		var unsettled *gatewayAttemptResult
 		for retries := 0; ; retries++ {
 			if capped() {
 				return attemptOutcome{end: attemptsExhausted, made: made}
@@ -67,6 +69,10 @@ func (h Handler) runAttemptLoop(ctx context.Context, loop attemptLoop) attemptOu
 			made++
 			run := loop.run(candidate, index, made)
 			if run.passed {
+				if unsettled != nil {
+					h.cooldownAfterFailure(ctx, candidate, *unsettled)
+					loop.settle(candidate, *unsettled, retries)
+				}
 				break
 			}
 			result := run.result
@@ -78,6 +84,15 @@ func (h Handler) runAttemptLoop(ctx context.Context, loop attemptLoop) attemptOu
 				}
 				return attemptOutcome{end: attemptsCancelled, made: made, result: result}
 			} else {
+				if loop.retryDelay != nil && retries == 0 && !result.responseStarted {
+					if delay, ok := loop.retryDelay(candidate, result, index); ok {
+						if !h.pause(ctx, delay) {
+							return attemptOutcome{end: attemptsCancelled, made: made, result: result}
+						}
+						unsettled = &result
+						continue
+					}
+				}
 				h.cooldownAfterFailure(ctx, candidate, result)
 				if result.responseStarted {
 					return attemptOutcome{end: attemptsResponseStarted, made: made, result: result}

@@ -54,6 +54,43 @@ type attemptFixture struct {
 	names     map[uuid.UUID]string
 	abandoned []store.RequestLog
 	arrived   chan string
+	waits     []time.Duration
+	onWait    func(context.Context) bool
+	persist   bool
+	written   []store.RouteCooldown
+	keysGone  bool
+}
+
+func (f *attemptFixture) writtenFor(tx *gorm.DB) []store.RouteCooldown {
+	named := map[uuid.UUID]bool{}
+	for _, value := range tx.Statement.Vars {
+		if id, ok := value.(uuid.UUID); ok {
+			if _, site := f.names[id]; site {
+				named[id] = true
+			}
+		}
+	}
+	items := []store.RouteCooldown{}
+	for _, item := range f.written {
+		if len(named) == 0 || named[item.SiteID] {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+func (f *attemptFixture) pause(ctx context.Context, delay time.Duration) bool {
+	f.mu.Lock()
+	f.waits = append(f.waits, delay)
+	for index := range f.written {
+		f.written[index].ActiveUntil = f.written[index].ActiveUntil.Add(-delay)
+	}
+	hook := f.onWait
+	f.mu.Unlock()
+	if hook != nil {
+		return hook(ctx)
+	}
+	return ctx.Err() == nil
 }
 
 func (f *attemptFixture) record(format string, args ...any) {
@@ -199,6 +236,7 @@ func newAttemptFixture(t *testing.T, sites ...attemptSite) *attemptFixture {
 	}
 
 	f.handler = newSoftMappingHandler(t, harness)
+	f.handler.sleep = f.pause
 	db := f.handler.db.DB()
 	if err := db.Callback().Query().After("gorm:query").Register("attempt:extra", func(tx *gorm.DB) {
 		switch dest := tx.Statement.Dest.(type) {
@@ -207,6 +245,10 @@ func newAttemptFixture(t *testing.T, sites ...attemptSite) *attemptFixture {
 				*dest = append(*dest, extraKeys[(*dest)[0].SiteID]...)
 				tx.Statement.RowsAffected = int64(len(*dest))
 			}
+			if f.keysGone {
+				*dest = nil
+				tx.Statement.RowsAffected = 0
+			}
 			for _, id := range vanished {
 				if len(*dest) == 1 && (*dest)[0].SiteID == id {
 					*dest = nil
@@ -214,7 +256,9 @@ func newAttemptFixture(t *testing.T, sites ...attemptSite) *attemptFixture {
 				}
 			}
 		case *[]store.RouteCooldown:
-			*dest = append([]store.RouteCooldown(nil), cooldowns...)
+			f.mu.Lock()
+			*dest = append(append([]store.RouteCooldown(nil), cooldowns...), f.writtenFor(tx)...)
+			f.mu.Unlock()
 		case *[]store.RequestLog:
 			*dest = append([]store.RequestLog(nil), f.abandoned...)
 		}
@@ -228,6 +272,11 @@ func newAttemptFixture(t *testing.T, sites ...attemptSite) *attemptFixture {
 			_ = json.Unmarshal(item.Metadata, &metadata)
 			f.record("log %s attempt=%v status=%d ok=%v error=%s", f.siteName(item.SiteID.UUID), metadata["attempt"], item.StatusCode, item.Success, item.ErrorType.String)
 		case *store.RouteCooldown:
+			if f.persist {
+				f.mu.Lock()
+				f.written = append(f.written, *item)
+				f.mu.Unlock()
+			}
 			kind := "model"
 			if item.SiteCredentialID.Valid {
 				kind = "credential"
@@ -398,17 +447,17 @@ func TestAttemptLoopChatWaitsWhenEveryCandidateIsRateLimited(t *testing.T) {
 	t.Parallel()
 
 	f := newAttemptFixture(t, chatSite("a", rateLimited("1"), attemptReply{body: attemptChatOK}), chatSite("b", rateLimited("1")))
-	startedAt := time.Now()
+	f.persist = true
 	recorder := f.chat(attemptChatBody)
 
-	if elapsed := time.Since(startedAt); elapsed < time.Second {
-		t.Errorf("elapsed = %s, want a wait of at least 1s", elapsed)
+	if len(f.waits) != 1 || f.waits[0] < 4*time.Second || f.waits[0] > 7*time.Second {
+		t.Errorf("waits = %v, want one wait past the 5s cooldown", f.waits)
 	}
 	assertAttemptResponse(t, recorder, 200, attemptChatOK)
 	assertAttemptTrace(t, f)
 }
 
-func TestAttemptLoopChatDoesNotWaitWhenOneFailureIsNotRateLimit(t *testing.T) {
+func TestAttemptLoopChatReplansAfterMixedFailures(t *testing.T) {
 	t.Parallel()
 
 	for name, order := range map[string][]attemptReply{
@@ -417,9 +466,9 @@ func TestAttemptLoopChatDoesNotWaitWhenOneFailureIsNotRateLimit(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newAttemptFixture(t, chatSite("a", order[0]), chatSite("b", order[1]))
+			f.persist = true
 			recorder := f.chat(attemptChatBody)
-			last := order[1]
-			assertAttemptResponse(t, recorder, last.status, last.body)
+			assertAttemptResponse(t, recorder, 500, attemptServerError)
 			assertAttemptTrace(t, f)
 		})
 	}
@@ -756,28 +805,58 @@ var attemptTraceGoldens = map[string][]string{
 		"log a attempt=1 status=400 ok=false error=upstream_http_error",
 		"call a m-a@a sk-test-a",
 		"log a attempt=1 status=500 ok=false error=upstream_http_error",
+		"call a m-a@a sk-test-a",
+		"log a attempt=2 status=500 ok=false error=upstream_http_error",
 		"clear a",
 		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
 		"call b m-a@b sk-test-b",
-		"log b attempt=2 status=200 ok=true error=",
+		"log b attempt=3 status=200 ok=true error=",
 	},
 	"TestAttemptLoopBridge/bridged_all_fail": {
 		"call a m-a@a sk-test-a",
 		"log a attempt=1 status=500 ok=false error=upstream_http_error",
+		"call a m-a@a sk-test-a",
+		"log a attempt=2 status=500 ok=false error=upstream_http_error",
 		"clear a",
 		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
 		"call b m-a@b sk-test-b",
-		"log b attempt=2 status=500 ok=false error=upstream_http_error",
+		"log b attempt=3 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call a m-a@a sk-test-a",
+		"log a attempt=4 status=500 ok=false error=upstream_http_error",
+		"clear a",
+		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-a@b sk-test-b",
+		"log b attempt=5 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call a m-a@a sk-test-a",
+		"log a attempt=6 status=500 ok=false error=upstream_http_error",
+		"clear a",
+		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-a@b sk-test-b",
+		"log b attempt=7 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call a m-a@a sk-test-a",
+		"log a attempt=8 status=500 ok=false error=upstream_http_error",
+		"clear a",
+		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-a@b sk-test-b",
+		"log b attempt=9 status=500 ok=false error=upstream_http_error",
 		"clear b",
 		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
 	},
 	"TestAttemptLoopBridge/bridged_failover": {
 		"call a m-a@a sk-test-a",
 		"log a attempt=1 status=500 ok=false error=upstream_http_error",
+		"call a m-a@a sk-test-a",
+		"log a attempt=2 status=500 ok=false error=upstream_http_error",
 		"clear a",
 		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
 		"call b m-a@b sk-test-b",
-		"log b attempt=2 status=200 ok=true error=",
+		"log b attempt=3 status=200 ok=true error=",
 	},
 	"TestAttemptLoopBridge/bridged_image_call": {
 		"call a m-a@a sk-test-a",
@@ -800,7 +879,7 @@ var attemptTraceGoldens = map[string][]string{
 		"call a m-a@a sk-test-a",
 		"log a attempt=1 status=499 ok=false error=downstream_client_cancelled",
 	},
-	"TestAttemptLoopChatDoesNotWaitWhenOneFailureIsNotRateLimit/rate_limit_first": {
+	"TestAttemptLoopChatReplansAfterMixedFailures/rate_limit_first": {
 		"call a m-a@a sk-test-a",
 		"log a attempt=1 status=429 ok=false error=upstream_credential_limited",
 		"clear a",
@@ -809,24 +888,68 @@ var attemptTraceGoldens = map[string][]string{
 		"log b attempt=2 status=500 ok=false error=upstream_http_error",
 		"clear b",
 		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-a@b sk-test-b",
+		"log b attempt=3 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call a m-a@a sk-test-a",
+		"log a attempt=4 status=429 ok=false error=upstream_credential_limited",
+		"clear a",
+		"cooldown a scope=credential target=credential reason=upstream_credential_limited for=5s",
+		"call b m-a@b sk-test-b",
+		"log b attempt=5 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call a m-a@a sk-test-a",
+		"log a attempt=6 status=429 ok=false error=upstream_credential_limited",
+		"clear a",
+		"cooldown a scope=credential target=credential reason=upstream_credential_limited for=5s",
+		"call b m-a@b sk-test-b",
+		"log b attempt=7 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
 	},
-	"TestAttemptLoopChatDoesNotWaitWhenOneFailureIsNotRateLimit/rate_limit_last": {
+	"TestAttemptLoopChatReplansAfterMixedFailures/rate_limit_last": {
 		"call a m-a@a sk-test-a",
 		"log a attempt=1 status=500 ok=false error=upstream_http_error",
+		"call a m-a@a sk-test-a",
+		"log a attempt=2 status=500 ok=false error=upstream_http_error",
 		"clear a",
 		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
 		"call b m-a@b sk-test-b",
-		"log b attempt=2 status=429 ok=false error=upstream_credential_limited",
+		"log b attempt=3 status=429 ok=false error=upstream_credential_limited",
 		"clear b",
 		"cooldown b scope=credential target=credential reason=upstream_credential_limited for=5s",
+		"call a m-a@a sk-test-a",
+		"log a attempt=4 status=500 ok=false error=upstream_http_error",
+		"clear a",
+		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-a@b sk-test-b",
+		"log b attempt=5 status=429 ok=false error=upstream_credential_limited",
+		"clear b",
+		"cooldown b scope=credential target=credential reason=upstream_credential_limited for=5s",
+		"call a m-a@a sk-test-a",
+		"log a attempt=6 status=500 ok=false error=upstream_http_error",
+		"clear a",
+		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-a@b sk-test-b",
+		"log b attempt=7 status=429 ok=false error=upstream_credential_limited",
+		"clear b",
+		"cooldown b scope=credential target=credential reason=upstream_credential_limited for=5s",
+		"call a m-a@a sk-test-a",
+		"log a attempt=8 status=500 ok=false error=upstream_http_error",
+		"clear a",
+		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
 	},
 	"TestAttemptLoopChatFailsOverToNextCandidate": {
 		"call a m-a@a sk-test-a",
 		"log a attempt=1 status=500 ok=false error=upstream_http_error",
+		"call a m-a@a sk-test-a",
+		"log a attempt=2 status=500 ok=false error=upstream_http_error",
 		"clear a",
 		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
 		"call b m-a@b sk-test-b",
-		"log b attempt=2 status=200 ok=true error=",
+		"log b attempt=3 status=200 ok=true error=",
 	},
 	"TestAttemptLoopChatImagePolicySkip/next_candidate_serves": {
 		"call b m-a@b sk-test-b",
@@ -848,18 +971,68 @@ var attemptTraceGoldens = map[string][]string{
 	"TestAttemptLoopChatPassesThroughLastUpstreamFailureAtAttemptCap": {
 		"call a m-a@a sk-test-a",
 		"log a attempt=1 status=500 ok=false error=upstream_http_error",
+		"call a m-a@a sk-test-a",
+		"log a attempt=2 status=500 ok=false error=upstream_http_error",
 		"clear a",
 		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
 		"call b m-a@b sk-test-b",
-		"log b attempt=2 status=500 ok=false error=upstream_http_error",
+		"log b attempt=3 status=500 ok=false error=upstream_http_error",
 		"clear b",
 		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
 		"call c m-a@c sk-test-c",
-		"log c attempt=3 status=500 ok=false error=upstream_http_error",
+		"log c attempt=4 status=500 ok=false error=upstream_http_error",
 		"clear c",
 		"cooldown c scope=model target=model reason=upstream_http_error for=30s",
 		"call d m-a@d sk-test-d",
-		"log d attempt=4 status=500 ok=false error=upstream_http_error",
+		"log d attempt=5 status=500 ok=false error=upstream_http_error",
+		"clear d",
+		"cooldown d scope=model target=model reason=upstream_http_error for=30s",
+		"call a m-a@a sk-test-a",
+		"log a attempt=6 status=500 ok=false error=upstream_http_error",
+		"clear a",
+		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-a@b sk-test-b",
+		"log b attempt=7 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call c m-a@c sk-test-c",
+		"log c attempt=8 status=500 ok=false error=upstream_http_error",
+		"clear c",
+		"cooldown c scope=model target=model reason=upstream_http_error for=30s",
+		"call d m-a@d sk-test-d",
+		"log d attempt=9 status=500 ok=false error=upstream_http_error",
+		"clear d",
+		"cooldown d scope=model target=model reason=upstream_http_error for=30s",
+		"call a m-a@a sk-test-a",
+		"log a attempt=10 status=500 ok=false error=upstream_http_error",
+		"clear a",
+		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-a@b sk-test-b",
+		"log b attempt=11 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call c m-a@c sk-test-c",
+		"log c attempt=12 status=500 ok=false error=upstream_http_error",
+		"clear c",
+		"cooldown c scope=model target=model reason=upstream_http_error for=30s",
+		"call d m-a@d sk-test-d",
+		"log d attempt=13 status=500 ok=false error=upstream_http_error",
+		"clear d",
+		"cooldown d scope=model target=model reason=upstream_http_error for=30s",
+		"call a m-a@a sk-test-a",
+		"log a attempt=14 status=500 ok=false error=upstream_http_error",
+		"clear a",
+		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-a@b sk-test-b",
+		"log b attempt=15 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call c m-a@c sk-test-c",
+		"log c attempt=16 status=500 ok=false error=upstream_http_error",
+		"clear c",
+		"cooldown c scope=model target=model reason=upstream_http_error for=30s",
+		"call d m-a@d sk-test-d",
+		"log d attempt=17 status=500 ok=false error=upstream_http_error",
 		"clear d",
 		"cooldown d scope=model target=model reason=upstream_http_error for=30s",
 	},
@@ -889,17 +1062,43 @@ var attemptTraceGoldens = map[string][]string{
 		"clear a",
 		"cooldown a scope=credential target=credential reason=upstream_credential_limited for=1m0s",
 		"call b m-b@b sk-test-b",
-		"log b attempt=1 status=500 ok=false error=upstream_http_error",
+		"log b attempt=2 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-b@b sk-test-b",
+		"log b attempt=3 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-b@b sk-test-b",
+		"log b attempt=4 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-b@b sk-test-b",
+		"log b attempt=5 status=500 ok=false error=upstream_http_error",
 		"clear b",
 		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
 	},
 	"TestAttemptLoopChatSoftMappingFallsBackOnce/after_upstream_failure": {
 		"call a m-a@a sk-test-a",
 		"log a attempt=1 status=500 ok=false error=upstream_http_error",
+		"call a m-a@a sk-test-a",
+		"log a attempt=2 status=500 ok=false error=upstream_http_error",
 		"clear a",
 		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
 		"call b m-b@b sk-test-b",
-		"log b attempt=1 status=500 ok=false error=upstream_http_error",
+		"log b attempt=3 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-b@b sk-test-b",
+		"log b attempt=4 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-b@b sk-test-b",
+		"log b attempt=5 status=500 ok=false error=upstream_http_error",
+		"clear b",
+		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
+		"call b m-b@b sk-test-b",
+		"log b attempt=6 status=500 ok=false error=upstream_http_error",
 		"clear b",
 		"cooldown b scope=model target=model reason=upstream_http_error for=30s",
 	},
@@ -910,10 +1109,12 @@ var attemptTraceGoldens = map[string][]string{
 	"TestAttemptLoopChatStreamSwitchesOnlyBeforeOutput/failure_before_output": {
 		"call a m-a@a sk-test-a",
 		"log a attempt=1 status=500 ok=false error=upstream_http_error",
+		"call a m-a@a sk-test-a",
+		"log a attempt=2 status=500 ok=false error=upstream_http_error",
 		"clear a",
 		"cooldown a scope=model target=model reason=upstream_http_error for=30s",
 		"call b m-a@b sk-test-b",
-		"log b attempt=2 status=200 ok=true error=",
+		"log b attempt=3 status=200 ok=true error=",
 	},
 	"TestAttemptLoopChatWaitsWhenEveryCandidateIsRateLimited": {
 		"call a m-a@a sk-test-a",
@@ -925,7 +1126,7 @@ var attemptTraceGoldens = map[string][]string{
 		"clear b",
 		"cooldown b scope=credential target=credential reason=upstream_credential_limited for=5s",
 		"call a m-a@a sk-test-a",
-		"log a attempt=1 status=200 ok=true error=",
+		"log a attempt=3 status=200 ok=true error=",
 	},
 	"TestAttemptLoopImage/ambiguous_failure_retries_each_candidate_once": {
 		"call a m-a@a sk-test-a",
@@ -975,7 +1176,6 @@ var attemptTraceGoldens = map[string][]string{
 		"call a m-a@a sk-test-a",
 		"log a attempt=1 status=200 ok=true error=",
 	},
-	"TestAttemptLoopImage/no_route_at_all": {},
 	"TestAttemptLoopImage/recovered_candidate_without_an_image": {
 		"call a m-a@a sk-test-a",
 		"log a attempt=1 status=200 ok=true error=",

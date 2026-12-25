@@ -109,13 +109,13 @@ func TestRouteGroupFailsOverAcrossModels(t *testing.T) {
 	recorder := f.chat(routeGroupChatBody)
 
 	assertAttemptResponse(t, recorder, http.StatusOK, attemptChatOK)
-	if got, want := f.calls(), []string{"a m-a@a sk-test-a", "b m-b@b sk-test-b"}; !slices.Equal(got, want) {
+	if got, want := f.calls(), []string{"a m-a@a sk-test-a", "a m-a@a sk-test-a", "b m-b@b sk-test-b"}; !slices.Equal(got, want) {
 		t.Fatalf("calls = %v, want %v", got, want)
 	}
-	if len(f.logs) != 2 {
-		t.Fatalf("logs = %d, want 2", len(f.logs))
+	if len(f.logs) != 3 {
+		t.Fatalf("logs = %d, want 3", len(f.logs))
 	}
-	last := f.logs[1]
+	last := f.logs[2]
 	if last.CanonicalModelID.UUID != f.harness.canonicalModels["m-b"].ID {
 		t.Fatalf("canonical model = %s, want m-b", last.CanonicalModelID.UUID)
 	}
@@ -146,7 +146,7 @@ func TestRouteGroupPinnedSeatUsesOnlyItsKey(t *testing.T) {
 
 	f.chat(routeGroupChatBody)
 
-	if got, want := f.calls(), []string{"a m-a@a sk-test-pinned"}; !slices.Equal(got, want) {
+	if got, want := f.calls(), slices.Repeat([]string{"a m-a@a sk-test-pinned"}, 2+failoverMaxReplans); !slices.Equal(got, want) {
 		t.Fatalf("calls = %v, want %v", got, want)
 	}
 }

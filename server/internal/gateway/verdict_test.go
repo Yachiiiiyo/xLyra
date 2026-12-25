@@ -212,7 +212,7 @@ func TestForbiddenCooldownIsHeldPerRequest(t *testing.T) {
 	}{
 		{name: "second key also forbidden", keys: []string{"", ""}, first: []attemptReply{forbidden, forbidden, ok}, calls: 2},
 		{name: "second key succeeds", keys: []string{""}, first: []attemptReply{forbidden, ok}, calls: 2, want: []string{"a upstream_credential_forbidden"}},
-		{name: "second key fails on the model", keys: []string{""}, first: []attemptReply{forbidden, failing(500, attemptServerError)}, calls: 2, want: []string{"a upstream_credential_forbidden", "a upstream_http_error"}},
+		{name: "second key fails on the model", keys: []string{""}, first: []attemptReply{forbidden, failing(500, attemptServerError)}, calls: 3, want: []string{"a upstream_credential_forbidden", "a upstream_http_error"}},
 		{name: "second key cannot be decrypted", keys: []string{"broken"}, first: []attemptReply{forbidden}, calls: 1, want: []string{"a upstream_credential_forbidden", "a upstream_credential_decrypt_failed"}},
 		{name: "single key", first: []attemptReply{forbidden}, calls: 1, want: []string{"a upstream_credential_forbidden"}},
 		{name: "only the last key forbidden", keys: []string{""}, first: []attemptReply{rateLimited("60"), forbidden}, calls: 2, want: []string{"a upstream_credential_limited", "a upstream_credential_forbidden"}},

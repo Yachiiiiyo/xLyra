@@ -50,23 +50,6 @@ func TestUpstreamRateLimitWaitable(t *testing.T) {
 	}
 }
 
-func TestUpstreamRateLimitWaitDuration(t *testing.T) {
-	base := upstreamRateLimitWaitDuration(gatewayAttemptResult{})
-	if base < upstreamRateLimitDefaultWait || base >= upstreamRateLimitDefaultWait+time.Second {
-		t.Fatalf("default wait = %v, want default plus jitter under 1s", base)
-	}
-
-	fromHeader := upstreamRateLimitWaitDuration(gatewayAttemptResult{retryAfterSeconds: 12})
-	if fromHeader < 12*time.Second || fromHeader >= 13*time.Second {
-		t.Fatalf("retry-after wait = %v, want 12s plus jitter", fromHeader)
-	}
-
-	capped := upstreamRateLimitWaitDuration(gatewayAttemptResult{retryAfterSeconds: 300})
-	if capped >= upstreamRateLimitMaxStep+time.Second {
-		t.Fatalf("capped wait = %v, want at most max step plus jitter", capped)
-	}
-}
-
 func TestApplyRetryAfterHeader(t *testing.T) {
 	headers := http.Header{}
 	headers.Set("Retry-After", "42")

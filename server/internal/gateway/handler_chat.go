@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -233,8 +234,22 @@ func (h Handler) serveEndpoint(
 	}()
 
 	attempts := append([]routeengine.Candidate{plan.Selected}, plan.Failover...)
-	waitDeadline := startedAt.Add(upstreamRateLimitMaxWait)
 	failoverDeadline := startedAt.Add(gatewayFailoverBudget(request))
+
+	adoptPlan := func(nextCtx context.Context, next routeSetup) {
+		ctx = nextCtx
+		access = next.access
+		plan = next.plan
+		ctx = withRoutePick(ctx, plan.Pick)
+		ctx = withRouteGroup(ctx, plan.Group, append([]routeengine.Candidate{plan.Selected}, plan.Failover...))
+		if plan.Group == nil {
+			ctx = h.withCacheObservation(ctx, apiKey.ID, plan.CanonicalModel.ID, request)
+			ctx = h.withCacheShadowAffinity(ctx, apiKey.ID, plan.CanonicalModel.ID, request, plan, resolver)
+		}
+		r = r.WithContext(ctx)
+		attempts = append([]routeengine.Candidate{plan.Selected}, plan.Failover...)
+		inflight.SetModel(requestID, plan.CanonicalModel.ModelKey, plan.CanonicalModel.Provider)
+	}
 
 	engageSoftFallback := func() bool {
 		if softFallbackTarget == "" {
@@ -253,21 +268,9 @@ func (h Handler) serveEndpoint(
 			}
 			return false
 		}
-		ctx = fallbackCtx
-		r = r.WithContext(ctx)
 		request = fallbackRequest
 		imageIntent = fallbackIntent
-		access = fallbackSetup.access
-		plan = fallbackSetup.plan
-		ctx = withRoutePick(ctx, plan.Pick)
-		ctx = withRouteGroup(ctx, plan.Group, append([]routeengine.Candidate{plan.Selected}, plan.Failover...))
-		if plan.Group == nil {
-			ctx = h.withCacheObservation(ctx, apiKey.ID, plan.CanonicalModel.ID, request)
-			ctx = h.withCacheShadowAffinity(ctx, apiKey.ID, plan.CanonicalModel.ID, request, plan, resolver)
-		}
-		r = r.WithContext(ctx)
-		attempts = append([]routeengine.Candidate{plan.Selected}, plan.Failover...)
-		inflight.SetModel(requestID, plan.CanonicalModel.ModelKey, plan.CanonicalModel.Provider)
+		adoptPlan(fallbackCtx, fallbackSetup)
 		if h.logger != nil {
 			h.logger.InfoContext(ctx, "soft model mapping fallback engaged after upstream failures", "scope", "gateway", "request_id", requestID, "original_model", originalModel, "fallback_model", target)
 		}
@@ -277,14 +280,21 @@ func (h Handler) serveEndpoint(
 	var lastFailure *gatewayAttemptResult
 	var retainedRateLimitFailure *gatewayAttemptResult
 	var skips chatCandidateSkips
+	made, replans, firstRound := 0, 0, true
+	rejectedBy := map[uuid.UUID]bool{}
+	imageRequest := request.DownstreamPath == gatewayEndpointImagesGenerations || request.DownstreamPath == gatewayEndpointImagesEdits ||
+		request.Canonical != nil && request.Canonical.Image != nil
 	for {
-		lastFailure = nil
 		skips = chatCandidateSkips{}
-		waitableRateLimit := true
+		var roundFailure *gatewayAttemptResult
+		var failures roundFailures
+		retryLead := firstRound
+		firstRound = false
 		outcome := h.runAttemptLoop(ctx, attemptLoop{
 			candidates: attempts,
 			deadline:   failoverDeadline,
-			run: func(candidate routeengine.Candidate, index int, _ int) candidateRun {
+			made:       made,
+			run: func(candidate routeengine.Candidate, index int, number int) candidateRun {
 				candidateCtx, candidateRequest := ctx, request
 				if candidate.Group != nil {
 					canonical := candidate.Group.CanonicalModel
@@ -303,22 +313,33 @@ func (h Handler) serveEndpoint(
 					resolver:         resolver,
 					bridge:           bridge,
 					failoverDeadline: failoverDeadline,
-					attempt:          index + 1,
+					attempt:          number,
 					hasNext:          index+1 < len(attempts),
 				}, candidate, &skips)
+			},
+			retryDelay: func(candidate routeengine.Candidate, result gatewayAttemptResult, index int) (time.Duration, bool) {
+				if !retryLead || index != 0 {
+					return 0, false
+				}
+				return inPlaceRetryDelayFor(candidate, result, failoverDeadline)
 			},
 			settle: func(candidate routeengine.Candidate, result gatewayAttemptResult, _ int) attemptStep {
 				if result.success {
 					return attemptAccept
 				}
-				lastFailure = &result
+				roundFailure = &result
 				retainedRateLimitFailure = retainUpstreamRateLimitFailure(retainedRateLimitFailure, result)
-				if !upstreamRateLimitWaitable(candidate, result) {
-					waitableRateLimit = false
+				failures.add(candidate, result, imageRequest)
+				if requestRejected(candidate, result) {
+					rejectedBy[candidate.Model.SiteModelID] = true
 				}
 				return attemptNext
 			},
 		})
+		made = outcome.made
+		if roundFailure != nil && (lastFailure == nil || roundFailure.errorType != "upstream_credential_unavailable") {
+			lastFailure = roundFailure
+		}
 		if outcome.end == attemptsServed {
 			// Settle only the attempt actually served to the client; tokens from
 			// failed attempts retried via failover must not be added on top.
@@ -344,24 +365,39 @@ func (h Handler) serveEndpoint(
 			break
 		}
 
-		if lastFailure == nil || !waitableRateLimit {
-			if (lastFailure != nil || skips.any()) && engageSoftFallback() {
-				continue
+		canFallBack := lastFailure != nil || skips.any()
+		if !failures.onlyRateLimits() && canFallBack && engageSoftFallback() {
+			lastFailure = nil
+			continue
+		}
+		if failures.waitable && replans < failoverMaxReplans {
+			if wait := failures.replanDelay(replans); fitsFailoverBudget(wait, failoverDeadline) {
+				if h.logger != nil {
+					h.logger.InfoContext(ctx, "waiting before planning the route again", "scope", "gateway", "request_id", requestID, "wait", wait.String(), "round", replans+1)
+				}
+				if !h.pause(ctx, wait) {
+					flowPhase = inflight.PhaseCancelled
+					return
+				}
+				replans++
+				next := h.setupRoute(ctx, apiKey.ID, endpoint, request, imageIntent, bridge != nil)
+				if next.failure == nil {
+					adoptPlan(ctx, next)
+					attempts = slices.DeleteFunc(attempts, func(candidate routeengine.Candidate) bool {
+						return rejectedBy[candidate.Model.SiteModelID]
+					})
+					continue
+				}
+				if h.logger != nil {
+					h.logger.InfoContext(ctx, "no route left after waiting", "scope", "gateway", "request_id", requestID, "reason", next.failure.code)
+				}
 			}
-			break
 		}
-		wait := upstreamRateLimitWaitDuration(*lastFailure)
-		if time.Now().Add(wait).After(waitDeadline) || time.Now().Add(wait).After(failoverDeadline) {
-			if engageSoftFallback() {
-				continue
-			}
-			break
+		if canFallBack && engageSoftFallback() {
+			lastFailure = nil
+			continue
 		}
-		h.logger.InfoContext(ctx, "waiting for upstream rate limit window", "scope", "gateway", "request_id", requestID, "wait", wait.String(), "retry_after_seconds", lastFailure.retryAfterSeconds)
-		if !sleepWithContext(ctx, wait) {
-			flowPhase = inflight.PhaseCancelled
-			return
-		}
+		break
 	}
 
 	lastFailure = preferredFinalGatewayFailure(lastFailure, retainedRateLimitFailure)

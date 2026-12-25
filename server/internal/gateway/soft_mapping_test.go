@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
@@ -243,6 +245,7 @@ func newSoftMappingHandler(t *testing.T, harness *softMappingHarness) Handler {
 	st := gatewayStoreWithGorm(t, db)
 	handler := NewHandlerWithTimeZone(gatewayDiscardLogger(), auth.NewService(db, "test-master-key"), routeengine.NewService(st), st, "test-master-key", config.ResolveTimeZone())
 	handler.rateLimits = nil
+	handler.sleep = func(ctx context.Context, _ time.Duration) bool { return ctx.Err() == nil }
 	return handler
 }
 
@@ -503,8 +506,8 @@ func TestSoftMappingFallsBackAfterUpstreamFailures(t *testing.T) {
 		t.Fatalf("status = %d body=%s, want 200 after mid-request fallback", recorder.Code, recorder.Body.String())
 	}
 	models := fixture.harness.upstreamModels()
-	if len(models) != 2 || models[0] != "orig-upstream-model" || models[1] != "fallback-upstream-model" {
-		t.Fatalf("upstream models = %v, want original attempt then fallback", models)
+	if len(models) != 3 || models[0] != "orig-upstream-model" || models[1] != "orig-upstream-model" || models[2] != "fallback-upstream-model" {
+		t.Fatalf("upstream models = %v, want original attempt, its retry, then fallback", models)
 	}
 	logs := fixture.harness.recordedLogs()
 	successCount := 0
