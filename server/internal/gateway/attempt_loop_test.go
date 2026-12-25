@@ -24,10 +24,9 @@ func TestRunAttemptLoopPreAttemptChecks(t *testing.T) {
 		made    int
 	}{
 		{name: "attempt without an upstream result still counts", ctx: context.Background(), loop: attemptLoop{made: 1, maxAttempts: 3}, numbers: []int{2, 3}, end: attemptsExhausted, made: 3},
-		{name: "cap already reached", ctx: cancelled, loop: attemptLoop{made: 3, maxAttempts: 3, stopOnContextEnd: true}, end: attemptsExhausted, made: 3},
+		{name: "cap already reached", ctx: cancelled, loop: attemptLoop{made: 3, maxAttempts: 3}, end: attemptsExhausted, made: 3},
 		{name: "deadline passed", ctx: context.Background(), loop: attemptLoop{deadline: time.Now().Add(-time.Second)}, end: attemptsOverBudget},
-		{name: "context ended", ctx: cancelled, loop: attemptLoop{stopOnContextEnd: true}, end: attemptsCancelled},
-		{name: "context ignored", ctx: cancelled, numbers: []int{1, 2, 3}, end: attemptsExhausted, made: 3},
+		{name: "context ended", ctx: cancelled, end: attemptsCancelled},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

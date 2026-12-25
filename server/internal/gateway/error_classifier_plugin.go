@@ -65,6 +65,7 @@ func applyErrorClassifierPlugin(candidate routeengine.Candidate, statusCode int,
 		case upstream.FailureLimited, upstream.FailureSubscriptionLimit, upstream.FailureTransient, upstream.FailureCredentialInvalid:
 			failure.Class = upstream.FailureClass(verdict.Class)
 			failure.Reason = strings.TrimSpace(verdict.Reason)
+			failure.FromPlugin = true
 			return failure
 		}
 	}

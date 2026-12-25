@@ -24,6 +24,7 @@ import (
 	routeengine "xlyra/server/internal/router"
 	sitepkg "xlyra/server/internal/site"
 	"xlyra/server/internal/store"
+	"xlyra/server/internal/upstream"
 )
 
 type gatewayAttemptResult struct {
@@ -96,6 +97,8 @@ type gatewayAttemptResult struct {
 	requestLogID               uuid.UUID
 	credentialDecision         credentialFailoverDecision
 	credentialDecisionSet      bool
+	upstreamFailure            upstream.Failure
+	cooldownSettled            bool
 }
 
 type credentialProtocolResolverContextKey struct{}
@@ -180,9 +183,38 @@ func (h Handler) forwardGatewayRequest(
 	}
 
 	var lastResult gatewayAttemptResult
+	var heldForbidden *gatewayAttemptResult
+	defer func() {
+		if heldForbidden != nil {
+			h.cooldownAfterFailure(ctx, candidate, *heldForbidden)
+		}
+	}()
+	forbiddenTwice := func(result gatewayAttemptResult) bool {
+		if heldForbidden == nil || heldForbidden.credentialID == result.credentialID || !forbiddenCredentialFailure(candidate, result) {
+			return false
+		}
+		heldForbidden = nil
+		if h.logger != nil {
+			h.logger.InfoContext(ctx, "second credential also forbidden, treating the request as rejected", "scope", "gateway", "request_id", requestID, "site_id", candidate.Site.ID, "model", candidate.Model.UpstreamName)
+		}
+		return true
+	}
+	coolBeforeNextCredential := func(result gatewayAttemptResult) gatewayAttemptResult {
+		if request.Diagnostic || result.statusCode == http.StatusNotFound {
+			return result
+		}
+		if forbiddenCredentialFailure(candidate, result) {
+			held := result
+			heldForbidden = &held
+		} else {
+			h.cooldownAfterFailure(ctx, candidate, result)
+		}
+		result.cooldownSettled = true
+		return result
+	}
 credentialLoop:
 	for credentialIndex, selectedCredential := range credentials {
-		if credentialIndex > 0 && failoverBudgetExhausted(ctx) {
+		if credentialIndex > 0 && (ctx.Err() != nil || failoverBudgetExhausted(ctx)) {
 			// Walking a long key list must not outlive the request's failover
 			// budget; hand the last failure back so the caller can decide.
 			break
@@ -595,16 +627,21 @@ credentialLoop:
 					releaseCredentialSelection()
 				}
 				decision := credentialFailoverDecisionForResult(result, credentialIndex < len(credentials)-1)
+				rejected := forbiddenTwice(result)
+				if rejected {
+					decision = credentialFailoverDecisionForAction(decision.NextCredentialAvailable, false)
+					result.cooldownSettled = true
+				}
 				h.logGatewayCredentialDecision(ctx, requestID, candidate, request, result, decision)
+				if rejected {
+					return result
+				}
 				if gatewayEndpointRetry(result, gatewayAttempt, gatewayEndpoints) {
 					lastResult = result
 					continue
 				}
-				if decision.ShouldTryNextCredential {
-					if !request.Diagnostic && result.statusCode != http.StatusNotFound {
-						h.cooldownAfterFailure(ctx, candidate, result)
-					}
-					lastResult = result
+				if decision.ShouldTryNextCredential && ctx.Err() == nil {
+					lastResult = coolBeforeNextCredential(result)
 					continue credentialLoop
 				}
 				return result
@@ -623,18 +660,24 @@ credentialLoop:
 				h.logGatewayCredentialDecision(ctx, requestID, candidate, request, result, credentialFailoverDecisionForResult(result, credentialIndex < len(credentials)-1))
 				return result
 			}
-			lastResult = result
 			decision := credentialFailoverDecisionForResult(result, credentialIndex < len(credentials)-1)
+			rejected := forbiddenTwice(result)
+			if rejected {
+				decision = credentialFailoverDecisionForAction(decision.NextCredentialAvailable, false)
+				result.cooldownSettled = true
+			}
 			h.logGatewayCredentialDecision(ctx, requestID, candidate, request, result, decision)
+			if rejected {
+				return result
+			}
+			lastResult = result
 			if gatewayEndpointRetry(result, gatewayAttempt, gatewayEndpoints) {
 				continue
 			}
-			if !decision.ShouldTryNextCredential {
+			if !decision.ShouldTryNextCredential || ctx.Err() != nil {
 				return result
 			}
-			if credentialIndex < len(credentials)-1 && !request.Diagnostic && result.statusCode != http.StatusNotFound {
-				h.cooldownAfterFailure(ctx, candidate, result)
-			}
+			lastResult = coolBeforeNextCredential(result)
 			break
 		}
 	}

@@ -269,6 +269,7 @@ func TestCooldownInputForFailureClassifiesRetryableFailures(t *testing.T) {
 			wantScope:        "credential",
 			wantReason:       "upstream_credential_rate_limited",
 			wantDuration:     23 * time.Second,
+			wantModelID:      true,
 			wantCredentialID: true,
 		},
 		{

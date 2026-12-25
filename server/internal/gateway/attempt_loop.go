@@ -34,13 +34,12 @@ type candidateRun struct {
 }
 
 type attemptLoop struct {
-	candidates       []routeengine.Candidate
-	deadline         time.Time
-	made             int
-	maxAttempts      int
-	stopOnContextEnd bool
-	run              func(candidate routeengine.Candidate, index int, number int) candidateRun
-	settle           func(candidate routeengine.Candidate, result gatewayAttemptResult, retries int) attemptStep
+	candidates  []routeengine.Candidate
+	deadline    time.Time
+	made        int
+	maxAttempts int
+	run         func(candidate routeengine.Candidate, index int, number int) candidateRun
+	settle      func(candidate routeengine.Candidate, result gatewayAttemptResult, retries int) attemptStep
 }
 
 type attemptOutcome struct {
@@ -52,7 +51,7 @@ type attemptOutcome struct {
 func (h Handler) runAttemptLoop(ctx context.Context, loop attemptLoop) attemptOutcome {
 	made := loop.made
 	capped := func() bool { return loop.maxAttempts > 0 && made >= loop.maxAttempts }
-	contextEnded := func() bool { return loop.stopOnContextEnd && ctx.Err() != nil }
+	contextEnded := func() bool { return ctx.Err() != nil }
 
 	for index, candidate := range loop.candidates {
 		for retries := 0; ; retries++ {

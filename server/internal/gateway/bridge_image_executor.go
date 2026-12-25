@@ -196,10 +196,9 @@ func (h Handler) generateImage(ctx context.Context, req ImageGenerationRequest, 
 			result.Attempts = append(result.Attempts, ImageGenerationAttempt{Model: model, SiteName: candidate.Site.Name, Error: message})
 		}
 		outcome := h.runAttemptLoop(ctx, attemptLoop{
-			candidates:       candidates,
-			made:             totalAttempts,
-			maxAttempts:      maxAttempts,
-			stopOnContextEnd: true,
+			candidates:  candidates,
+			made:        totalAttempts,
+			maxAttempts: maxAttempts,
 			run: func(candidate routeengine.Candidate, _ int, number int) candidateRun {
 				protocol, resolveErr := resolver.Resolve(ctx, request, candidate)
 				if resolveErr != nil {

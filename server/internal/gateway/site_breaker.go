@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"net/http"
 	"sync"
 	"time"
 
@@ -157,18 +156,7 @@ func (s *siteBreakerState) clearWindow() {
 // (auth, balance, rate limit, concurrency) already have their own handling and
 // must not demote a healthy site.
 func siteAttributableFailure(result gatewayAttemptResult) bool {
-	if result.success {
-		return false
-	}
-	switch result.errorType {
-	case "upstream_timeout", "upstream_transport_error", upstreamFirstOutputTimeoutErrorType, upstreamTransientErrorType:
-		return true
-	case "upstream_http_error":
-		return result.upstreamStatusCode >= http.StatusInternalServerError
-	}
-	// A stream that breaks after output started is the site's doing too, but a
-	// pre-output buffer overflow is our own limit.
-	return upstreamStreamFailure(result) && result.errorType != "upstream_stream_preoutput_too_large"
+	return failureVerdictFor(routeengine.Candidate{}, result).Breaker
 }
 
 func siteBreakerCooldownInput(siteID uuid.UUID, opening siteBreakerOpening) routeengine.CooldownInput {

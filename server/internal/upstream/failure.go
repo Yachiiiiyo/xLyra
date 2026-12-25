@@ -37,6 +37,7 @@ type Failure struct {
 	RetryAfterSeconds int64
 	HasRetryAfter     bool
 	ResetAt           time.Time
+	FromPlugin        bool
 }
 
 func (f Failure) Limited() bool {

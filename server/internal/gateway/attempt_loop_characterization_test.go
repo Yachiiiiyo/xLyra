@@ -40,6 +40,7 @@ type attemptSite struct {
 	cooling     bool
 	replies     []attemptReply
 	meta        string
+	extraKeys   []string
 }
 
 type attemptFixture struct {
@@ -140,6 +141,7 @@ func newAttemptFixture(t *testing.T, sites ...attemptSite) *attemptFixture {
 	credentials := credential.NewService("test-master-key")
 	cooldowns := []store.RouteCooldown{}
 	vanished := []uuid.UUID{}
+	extraKeys := map[uuid.UUID][]store.SiteCredential{}
 	for index, spec := range sites {
 		siteType := spec.siteType
 		if siteType == "" {
@@ -163,6 +165,20 @@ func newAttemptFixture(t *testing.T, sites ...attemptSite) *attemptFixture {
 		}
 		credentialType := "api_key"
 		harness.credentials[site.ID] = store.SiteCredential{ID: uuid.New(), SiteID: site.ID, CredentialType: credentialType, EncryptedSecret: encrypted, MaskedSecret: masked}
+		for position, extra := range spec.extraKeys {
+			value := extra
+			if value == "" {
+				value = "sk-test-" + spec.slug
+			}
+			sealed, hidden, err := credentials.Encrypt(value)
+			if err != nil {
+				t.Fatalf("encrypt credential: %v", err)
+			}
+			if extra == "broken" {
+				sealed = "broken"
+			}
+			extraKeys[site.ID] = append(extraKeys[site.ID], store.SiteCredential{ID: uuid.New(), SiteID: site.ID, CredentialType: credentialType, EncryptedSecret: sealed, MaskedSecret: hidden, CreatedAt: time.Unix(int64(position+1), 0)})
+		}
 		endpoints := spec.endpoints
 		if endpoints == "" {
 			endpoints = `"openai"`
@@ -187,6 +203,10 @@ func newAttemptFixture(t *testing.T, sites ...attemptSite) *attemptFixture {
 	if err := db.Callback().Query().After("gorm:query").Register("attempt:extra", func(tx *gorm.DB) {
 		switch dest := tx.Statement.Dest.(type) {
 		case *[]store.SiteCredential:
+			if len(*dest) == 1 {
+				*dest = append(*dest, extraKeys[(*dest)[0].SiteID]...)
+				tx.Statement.RowsAffected = int64(len(*dest))
+			}
 			for _, id := range vanished {
 				if len(*dest) == 1 && (*dest)[0].SiteID == id {
 					*dest = nil

@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"time"
 
 	"github.com/google/uuid"
@@ -43,21 +42,7 @@ const (
 )
 
 func shouldTryNextCredential(result gatewayAttemptResult) bool {
-	if result.success {
-		return false
-	}
-	switch result.errorType {
-	case "upstream_credential_decrypt_failed", "credential_concurrency_limited",
-		"upstream_credential_limited", "upstream_subscription_limit_exceeded",
-		"upstream_credential_invalid":
-		return true
-	}
-	switch result.statusCode {
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
-		return true
-	default:
-		return false
-	}
+	return failureVerdictFor(routeengine.Candidate{}, result).NextKey
 }
 
 type credentialFailoverDecision struct {
@@ -96,7 +81,7 @@ func nextCredentialAvailableForResult(result gatewayAttemptResult) bool {
 }
 
 func (h Handler) cooldownAfterFailure(ctx context.Context, candidate routeengine.Candidate, result gatewayAttemptResult) {
-	if result.success {
+	if result.success || result.cooldownSettled {
 		return
 	}
 	writeCtx, cancel := detachedRecordingContext(ctx)
@@ -112,6 +97,7 @@ func (h Handler) cooldownAfterFailure(ctx context.Context, candidate routeengine
 	if upstreamStreamFailure(result) && !h.streamFailureCooldownThresholdReached(writeCtx, candidate) {
 		return
 	}
+	input = h.widenRateLimitCooldown(writeCtx, input)
 	input.Duration = h.escalatedCooldownDuration(writeCtx, candidate, input, result)
 	if _, err := h.router.ActivateCooldown(writeCtx, input); err != nil {
 		h.logger.WarnContext(ctx, "failed to activate gateway cooldown", "scope", "gateway", "endpoint", result.downstreamPath, "error", err, "site_id", candidate.Site.ID, "site_model_id", candidate.Model.SiteModelID, "error_code", result.errorType)
@@ -202,170 +188,28 @@ func (h Handler) clearCooldownAfterRecovery(ctx context.Context, candidate route
 }
 
 func cooldownInputForFailure(candidate routeengine.Candidate, result gatewayAttemptResult) (routeengine.CooldownInput, bool) {
-	siteModelID := candidate.Model.SiteModelID
-	credentialID := result.credentialID
-	metadata := map[string]any{
-		"status_code":        result.statusCode,
-		"error_type":         result.errorType,
-		"error_message":      result.errorMessage,
-		"upstream_model":     candidate.Model.UpstreamName,
-		"credential_masked":  emptyToNil(result.credentialMasked),
-		"credential_attempt": result.credentialAttempt,
-		"credential_total":   result.credentialTotal,
-	}
-	if result.upstreamStatusCode > 0 {
-		metadata["upstream_status_code"] = result.upstreamStatusCode
-	}
-	if result.retryAfterSeconds > 0 {
-		metadata["retry_after_seconds"] = result.retryAfterSeconds
-	}
-	for key, value := range result.cooldownMetadata {
-		metadata[key] = value
-	}
-	if upstreamNoResponseFailure(result) {
-		metadata["no_upstream_response"] = true
-	}
-	base := routeengine.CooldownInput{
-		SiteID:   candidate.Site.ID,
-		Source:   "gateway",
-		Metadata: metadata,
-	}
-	if result.cooldownReason != "" {
-		base.Reason = result.cooldownReason
-	}
-	if result.cooldownDuration > 0 {
-		base.Duration = result.cooldownDuration
-	}
+	verdict := failureVerdictFor(candidate, result)
+	return verdict.Cooldown, verdict.HasCooldown
+}
 
-	switch {
-	case result.errorType == "opencode_go_usage_limit" && credentialID != uuid.Nil:
-		base.SiteCredentialID = &credentialID
-		base.Scope = "credential"
-		base.Reason = store.CooldownReasonOpenCodeGoUsageLimitReached
-		base.Duration = openCodeGoUsageLimitCooldownDuration(result)
-		return base, true
-	case result.errorType == "upstream_subscription_limit_exceeded" && credentialID != uuid.Nil:
-		base.SiteCredentialID = &credentialID
-		base.Scope = "credential"
-		base.Reason = store.CooldownReasonUpstreamSubscriptionLimitExceeded
-		base.Duration = result.cooldownDuration
-		return base, true
-	case result.errorType == "upstream_credential_limited" && credentialID != uuid.Nil:
-		base.SiteCredentialID = &credentialID
-		base.Scope = "credential"
-		if base.Reason == "" {
-			base.Reason = store.CooldownReasonUpstreamCredentialLimited
-		}
-		base.Duration = rateLimitedCooldownDuration(result.retryAfterSeconds)
-		if result.cooldownReason == store.CooldownReasonUpstreamInsufficientBalance {
-			base.Reason = result.cooldownReason
-			base.Duration = result.cooldownDuration
-		}
-		return base, true
-	case result.errorType == "upstream_credential_invalid" && credentialID != uuid.Nil:
-		base.SiteCredentialID = &credentialID
-		base.Scope = "credential"
-		base.Reason = store.CooldownReasonUpstreamCredentialUnauthorized
-		base.Duration = credentialUnauthorizedCooldownDuration
-		return base, true
-	case upstreamNoResponseFailure(result):
-		base.SiteModelID = &siteModelID
-		base.Scope = "model"
-		base.Reason = "upstream_no_response"
-		base.Duration = upstreamNoResponseCooldownDuration
-		return base, true
-	case result.errorType == "upstream_response_transform_failed":
-		base.SiteModelID = &siteModelID
-		base.Scope = "model"
-		base.Reason = "upstream_response_transform_failed"
-		if base.Duration <= 0 {
-			base.Duration = 30 * time.Second
-		}
-		return base, true
-	case upstreamStreamFailure(result):
-		base.SiteModelID = &siteModelID
-		base.Scope = "model"
-		base.Reason = store.CooldownReasonUpstreamStreamUnstable
-		base.Duration = transientCooldownBaseDuration
-		return base, true
-	case result.errorType == upstreamTransientErrorType:
-		base.SiteModelID = &siteModelID
-		base.Scope = "model"
-		base.Reason = upstreamTransientErrorType
-		base.Duration = transientModelCooldownDuration(result.retryAfterSeconds)
-		return base, true
-	case result.errorType == "upstream_credential_unavailable":
-		base.SiteModelID = &siteModelID
-		base.Scope = "model"
-		base.Reason = store.CooldownReasonUpstreamCredentialsExhausted
-		base.Duration = transientCooldownBaseDuration
-		return base, true
-	case isCodexSite(candidate.Site.SiteType) && result.cooldownScope == "model":
-		base.SiteModelID = &siteModelID
-		base.Scope = "model"
-		if base.Reason == "" {
-			base.Reason = stringValue(&result.errorType, "upstream_model_unavailable")
-		}
-		if base.Duration <= 0 {
-			base.Duration = 2 * time.Minute
-		}
-		return base, true
-	case isCodexSite(candidate.Site.SiteType) && result.cooldownScope == "credential" && credentialID != uuid.Nil:
-		base.SiteCredentialID = &credentialID
-		base.Scope = "credential"
-		if base.Reason == "" {
-			base.Reason = stringValue(&result.errorType, "upstream_credential_unavailable")
-		}
-		if base.Duration <= 0 {
-			base.Duration = 5 * time.Minute
-		}
-		return base, true
-	case result.statusCode == http.StatusUnauthorized && credentialID != uuid.Nil:
-		base.SiteCredentialID = &credentialID
-		base.Scope = "credential"
-		base.Reason = store.CooldownReasonUpstreamCredentialUnauthorized
-		base.Duration = credentialUnauthorizedCooldownDuration
-		return base, true
-	case result.statusCode == http.StatusForbidden && credentialID != uuid.Nil:
-		base.SiteModelID = &siteModelID
-		base.SiteCredentialID = &credentialID
-		base.Scope = "credential"
-		base.Reason = "upstream_credential_forbidden"
-		base.Duration = 30 * time.Minute
-		return base, true
-	case result.statusCode == http.StatusTooManyRequests && credentialID != uuid.Nil:
-		base.SiteCredentialID = &credentialID
-		base.Scope = "credential"
-		base.Reason = "upstream_credential_rate_limited"
-		base.Duration = rateLimitedCooldownDuration(result.retryAfterSeconds)
-		return base, true
-	case result.statusCode == http.StatusNotFound:
-		base.SiteModelID = &siteModelID
-		base.Scope = "model"
-		base.Reason = store.CooldownReasonUpstreamModelNotFound
-		base.Duration = 30 * time.Minute
-		return base, true
-	case (result.statusCode >= 500 &&
-		result.errorType != "site_concurrency_limited" &&
-		result.errorType != "model_concurrency_limited" &&
-		result.errorType != "credential_concurrency_limited" &&
-		result.errorType != "upstream_concurrency_wait_timeout") ||
-		result.errorType == "upstream_timeout" ||
-		result.errorType == "upstream_transport_error":
-		base.SiteModelID = &siteModelID
-		base.Scope = "model"
-		base.Reason = stringValue(&result.errorType, "upstream_failed")
-		base.Duration = transientModelCooldownDuration(result.retryAfterSeconds)
-		return base, true
-	case result.errorType == "upstream_credential_decrypt_failed" && credentialID != uuid.Nil:
-		base.SiteCredentialID = &credentialID
-		base.Scope = "credential"
-		base.Reason = "upstream_credential_decrypt_failed"
-		base.Duration = 30 * time.Minute
-		return base, true
-	default:
-		return routeengine.CooldownInput{}, false
+func (h Handler) widenRateLimitCooldown(ctx context.Context, input routeengine.CooldownInput) routeengine.CooldownInput {
+	if h.db == nil || input.SiteModelID == nil || input.SiteCredentialID == nil || !rateLimitCooldownReason(input.Reason) {
+		return input
 	}
+	now := time.Now()
+	items, err := store.NewRouteCooldownRepository(h.db.DB()).ListActiveByCredential(ctx, input.SiteID, *input.SiteCredentialID, rateLimitCooldownReasons(), now)
+	if err != nil {
+		h.logger.WarnContext(ctx, "failed to inspect credential rate limit cooldowns", "scope", "gateway", "site_id", input.SiteID, "site_credential_id", *input.SiteCredentialID, "error", err)
+		return input
+	}
+	for _, item := range items {
+		if item.Source == "gateway" && rateLimitCooldownReason(item.Reason) && !item.ClearedAt.Valid && item.ActiveUntil.After(now) &&
+			item.SiteCredentialID.UUID == *input.SiteCredentialID && item.SiteModelID.Valid && item.SiteModelID.UUID != *input.SiteModelID {
+			input.SiteModelID = nil
+			break
+		}
+	}
+	return input
 }
 
 func openCodeGoUsageLimitCooldownDuration(result gatewayAttemptResult) time.Duration {
