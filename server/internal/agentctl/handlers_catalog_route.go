@@ -1079,10 +1079,12 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 		}
 		debug := boolParam(req.Params, "debug", action == "test")
 		// Query full candidate set first so routable counts are never skewed by --limit.
-		candidates, err := routerSvc.Candidates(ctx, routeengine.CandidateQuery{
+		session, _ := req.Params["session"].(string)
+		candidates, err := routerSvc.Preview(ctx, routeengine.CandidateQuery{
 			ModelKey:     modelKey,
 			EndpointType: stringParam(req.Params, "endpoint_type"),
 			Debug:        debug,
+			SpreadSeed:   session,
 		})
 		if err != nil {
 			return callResult{}, newCallError(http.StatusNotFound, ErrCodeNotFound, err.Error())
@@ -1097,7 +1099,8 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 		}
 		out := map[string]any{
 			"canonical_model":          ctlCanonicalModelBase(candidates.CanonicalModel),
-			"items":                    returnedItems,
+			"items":                    candidates.WithShares(returnedItems),
+			"excluded":                 candidates.Excluded,
 			"count":                    len(returnedItems),
 			"routable_candidate_count": len(candidates.Items),
 			"routable_site_count":      len(routableSites),
@@ -1130,6 +1133,7 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 			EndpointType: stringParam(req.Params, "endpoint_type"),
 			Debug:        boolParam(req.Params, "debug", false),
 		}
+		query.SpreadSeed, _ = req.Params["session"].(string)
 		if rawKey := strings.TrimSpace(stringParam(req.Params, "api_key")); rawKey != "" {
 			if e.Deps().Auth == nil {
 				return callResult{}, newCallError(http.StatusServiceUnavailable, ErrCodeInternal, "auth service is unavailable")
@@ -1146,15 +1150,20 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 			query.AllowedSiteIDs = access.AllowedSiteIDs
 			query.AllowedSiteModelIDs = access.AllowedSiteModelIDs
 		}
-		plan, err := routerSvc.Plan(ctx, query)
+		preview, err := routerSvc.Preview(ctx, query)
+		if err != nil {
+			return callResult{}, newCallError(http.StatusNotFound, ErrCodeNotFound, err.Error())
+		}
+		plan, err := preview.Plan(query.FailoverLimit)
 		if err != nil {
 			return callResult{}, newCallError(http.StatusNotFound, ErrCodeNotFound, err.Error())
 		}
 		return callResult{Data: map[string]any{
 			"canonical_model": ctlCanonicalModelBase(plan.CanonicalModel),
-			"selected":        plan.Selected,
-			"failover":        plan.Failover,
+			"selected":        preview.WithShare(plan.Selected),
+			"failover":        preview.WithShares(plan.Failover),
 			"failover_count":  len(plan.Failover),
+			"excluded":        preview.Excluded,
 		}}, nil
 
 	case "failover":
@@ -1177,12 +1186,18 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 			}
 			excludedSites = append(excludedSites, resolvedSite.ID)
 		}
-		plan, err := routerSvc.Plan(ctx, routeengine.CandidateQuery{
+		session, _ := req.Params["session"].(string)
+		preview, err := routerSvc.Preview(ctx, routeengine.CandidateQuery{
 			ModelKey:       modelKey,
 			EndpointType:   stringParam(req.Params, "endpoint_type"),
 			ExcludeSiteIDs: excludedSites,
 			Debug:          boolParam(req.Params, "debug", false),
+			SpreadSeed:     session,
 		})
+		if err != nil {
+			return callResult{}, newCallError(http.StatusNotFound, ErrCodeNotFound, err.Error())
+		}
+		plan, err := preview.Plan(0)
 		if err != nil {
 			return callResult{}, newCallError(http.StatusNotFound, ErrCodeNotFound, err.Error())
 		}
@@ -1192,10 +1207,11 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 		}
 		return callResult{Data: map[string]any{
 			"canonical_model":   ctlCanonicalModelBase(plan.CanonicalModel),
-			"selected":          plan.Selected,
-			"failover":          plan.Failover,
+			"selected":          preview.WithShare(plan.Selected),
+			"failover":          preview.WithShares(plan.Failover),
 			"failover_count":    len(plan.Failover),
 			"excluded_site_ids": excludedStrs,
+			"excluded":          preview.Excluded,
 		}}, nil
 
 	case "traces":

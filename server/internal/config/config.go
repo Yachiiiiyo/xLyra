@@ -82,6 +82,7 @@ type Config struct {
 	AgentQueueMax int `env:"AGENT_QUEUE_MAX" envDefault:"32"`
 	// TrustedProxies 是额外可信的代理 IP/CIDR;特殊值 * 表示信任任意对端。
 	TrustedProxies []string `env:"TRUSTED_PROXIES" envSeparator:","`
+	RoutePlanner   string   `env:"ROUTE_PLANNER" envDefault:"new"`
 }
 
 func Load() (Config, error) {
@@ -116,6 +117,12 @@ func (c Config) Validate() error {
 	case "debug", "info", "warn", "error":
 	default:
 		return fmt.Errorf("invalid LOG_LEVEL %q", c.LogLevel)
+	}
+
+	switch c.RoutePlanner {
+	case "", "new", "legacy", "shadow":
+	default:
+		return fmt.Errorf("invalid ROUTE_PLANNER %q", c.RoutePlanner)
 	}
 
 	if c.HTTPPort < 1 || c.HTTPPort > 65535 {

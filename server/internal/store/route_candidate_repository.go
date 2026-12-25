@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type RouteCandidateRow struct {
@@ -71,95 +73,134 @@ func NewRouteCandidateRepository(db *gorm.DB) RouteCandidateRepository {
 	return RouteCandidateRepository{db: db}
 }
 
-func (r RouteCandidateRepository) ListByCanonicalModel(ctx context.Context, canonicalModelID uuid.UUID) ([]RouteCandidateRow, error) {
-	canonical, err := NewCanonicalModelRepository(r.db).GetByID(ctx, canonicalModelID)
-	if err != nil {
-		return nil, fmt.Errorf("list route candidates: %w", err)
-	}
-	if canonical.Status != "active" {
-		return []RouteCandidateRow{}, nil
-	}
-	siteModels, err := NewSiteModelRepository(r.db).ListByCanonical(ctx, canonicalModelID)
-	if err != nil {
-		return nil, fmt.Errorf("list route candidates: %w", err)
-	}
-	if len(siteModels) == 0 {
-		return []RouteCandidateRow{}, nil
-	}
-	// Every lookup below is scoped to the sites and site models of this one
-	// canonical model. Loading whole tables (health snapshots grow with every
-	// request) made route selection cost grow with total traffic.
-	siteIDs := make([]uuid.UUID, 0, len(siteModels))
+type routeStatic struct {
+	canonical    CanonicalModel
+	siteModels   []SiteModel
+	sites        []Site
+	apiKeyModels []SiteAPIKeyModel
+	credentials  []SiteCredential
+	pricings     []SiteModelPricing
+	overrides    []SiteModelEndpointOverride
+}
+
+type routeDynamic struct {
+	healthStates    []SiteHealthState
+	healthSnapshots []HealthSnapshot
+	keyStates       []SiteAPIKeyState
+	cooldowns       []RouteCooldown
+}
+
+func (s routeStatic) ids() ([]uuid.UUID, []uuid.UUID) {
+	siteIDs := make([]uuid.UUID, 0, len(s.siteModels))
 	siteIDSeen := map[uuid.UUID]struct{}{}
-	siteModelIDs := make([]uuid.UUID, 0, len(siteModels))
-	for _, model := range siteModels {
+	siteModelIDs := make([]uuid.UUID, 0, len(s.siteModels))
+	for _, model := range s.siteModels {
 		siteModelIDs = append(siteModelIDs, model.ID)
 		if _, ok := siteIDSeen[model.SiteID]; !ok {
 			siteIDSeen[model.SiteID] = struct{}{}
 			siteIDs = append(siteIDs, model.SiteID)
 		}
 	}
-	var sites []Site
-	var healthStates []SiteHealthState
-	var healthSnapshots []HealthSnapshot
-	var apiKeyModels []SiteAPIKeyModel
-	var credentials []SiteCredential
-	var keyStates []SiteAPIKeyState
-	var pricings []SiteModelPricing
-	var overrides []SiteModelEndpointOverride
-	if err := r.db.WithContext(ctx).Where("id IN ?", siteIDs).Find(&sites).Error; err != nil {
-		return nil, fmt.Errorf("list route candidates: %w", err)
+	return siteIDs, siteModelIDs
+}
+
+func uuidIn(column string, ids []uuid.UUID) clause.IN {
+	values := make([]any, len(ids))
+	for index, id := range ids {
+		values[index] = id
 	}
-	if err := r.db.WithContext(ctx).Where("site_id IN ?", siteIDs).Find(&healthStates).Error; err != nil {
-		return nil, fmt.Errorf("list route candidates: %w", err)
+	return clause.IN{Column: clause.Column{Name: column}, Values: values}
+}
+
+func (r RouteCandidateRepository) loadStatic(ctx context.Context, canonicalModelID uuid.UUID) (routeStatic, error) {
+	var data routeStatic
+	canonical, err := NewCanonicalModelRepository(r.db).GetByID(ctx, canonicalModelID)
+	if err != nil {
+		return data, fmt.Errorf("list route candidates: %w", err)
 	}
-	if err := r.db.WithContext(ctx).
-		Where("site_model_id IN ? AND scope = ? AND source = ? AND checked_at >= ?", siteModelIDs, "model", "gateway", time.Now().Add(-modelHealthWindow)).
-		Find(&healthSnapshots).Error; err != nil {
-		return nil, fmt.Errorf("list route candidates: %w", err)
+	data.canonical = canonical
+	if canonical.Status != "active" {
+		return data, nil
 	}
-	if err := r.db.WithContext(ctx).Where("site_model_id IN ?", siteModelIDs).Find(&apiKeyModels).Error; err != nil {
-		return nil, fmt.Errorf("list route candidates: %w", err)
+	data.siteModels, err = NewSiteModelRepository(r.db).ListByCanonical(ctx, canonicalModelID)
+	if err != nil {
+		return data, fmt.Errorf("list route candidates: %w", err)
 	}
-	if err := r.db.WithContext(ctx).Where("site_id IN ?", siteIDs).Find(&credentials).Error; err != nil {
-		return nil, fmt.Errorf("list route candidates: %w", err)
+	if len(data.siteModels) == 0 {
+		return data, nil
 	}
-	if err := r.db.WithContext(ctx).Where("site_id IN ?", siteIDs).Find(&keyStates).Error; err != nil {
-		return nil, fmt.Errorf("list route candidates: %w", err)
+	siteIDs, siteModelIDs := data.ids()
+	db := r.db.WithContext(ctx)
+	if err := db.Where(uuidIn("id", siteIDs)).Find(&data.sites).Error; err != nil {
+		return data, fmt.Errorf("list route candidates: %w", err)
 	}
-	if err := r.db.WithContext(ctx).Where(&SiteModelPricing{Available: true}).Where("site_model_id IN ?", siteModelIDs).Find(&pricings).Error; err != nil {
-		return nil, fmt.Errorf("list route candidates: %w", err)
+	if err := r.db.WithContext(ctx).Where(uuidIn("site_model_id", siteModelIDs)).Find(&data.apiKeyModels).Error; err != nil {
+		return data, fmt.Errorf("list route candidates: %w", err)
 	}
-	if err := r.db.WithContext(ctx).Where("site_model_id IN ?", siteModelIDs).Find(&overrides).Error; err != nil {
-		return nil, fmt.Errorf("list route candidates: %w", err)
+	if err := r.db.WithContext(ctx).Where(uuidIn("site_id", siteIDs)).Find(&data.credentials).Error; err != nil {
+		return data, fmt.Errorf("list route candidates: %w", err)
 	}
+	if err := r.db.WithContext(ctx).Where(&SiteModelPricing{Available: true}).Where(uuidIn("site_model_id", siteModelIDs)).Find(&data.pricings).Error; err != nil {
+		return data, fmt.Errorf("list route candidates: %w", err)
+	}
+	if err := r.db.WithContext(ctx).Where(uuidIn("site_model_id", siteModelIDs)).Find(&data.overrides).Error; err != nil {
+		return data, fmt.Errorf("list route candidates: %w", err)
+	}
+	return data, nil
+}
+
+func (r RouteCandidateRepository) loadDynamic(ctx context.Context, static routeStatic) (routeDynamic, error) {
+	var data routeDynamic
+	if len(static.siteModels) > 0 {
+		siteIDs, siteModelIDs := static.ids()
+		if err := r.db.WithContext(ctx).Where(uuidIn("site_id", siteIDs)).Find(&data.healthStates).Error; err != nil {
+			return data, fmt.Errorf("list route candidates: %w", err)
+		}
+		if err := r.db.WithContext(ctx).
+			Where(uuidIn("site_model_id", siteModelIDs), &HealthSnapshot{Scope: "model", Source: "gateway"}).
+			Where(clause.Gte{Column: clause.Column{Name: "checked_at"}, Value: time.Now().Add(-modelHealthWindow)}).
+			Find(&data.healthSnapshots).Error; err != nil {
+			return data, fmt.Errorf("list route candidates: %w", err)
+		}
+		if err := r.db.WithContext(ctx).Where(uuidIn("site_id", siteIDs)).Find(&data.keyStates).Error; err != nil {
+			return data, fmt.Errorf("list route candidates: %w", err)
+		}
+	}
+	var err error
+	data.cooldowns, err = NewRouteCooldownRepository(r.db).ListActive(ctx, time.Now())
+	if err != nil {
+		return data, err
+	}
+	return data, nil
+}
+
+func buildRouteCandidateRows(static routeStatic, dynamic routeDynamic, now time.Time) ([]RouteCandidateRow, error) {
+	canonical := static.canonical
 	overrideByModel := map[uuid.UUID]SiteModelEndpointOverride{}
-	for _, override := range overrides {
+	for _, override := range static.overrides {
 		overrideByModel[override.SiteModelID] = override
 	}
-	cooldowns, err := NewRouteCooldownRepository(r.db).ListActive(ctx, time.Now())
-	if err != nil {
-		return nil, err
-	}
 	sitesByID := map[uuid.UUID]Site{}
-	for _, site := range filterActiveSites(sites) {
-		sitesByID[site.ID] = site
+	for _, site := range static.sites {
+		if !SiteDeleted(site) {
+			sitesByID[site.ID] = site
+		}
 	}
 	healthBySiteID := map[uuid.UUID]SiteHealthState{}
-	for _, state := range healthStates {
+	for _, state := range dynamic.healthStates {
 		healthBySiteID[state.SiteID] = state
 	}
 	credentialsByID := map[uuid.UUID]SiteCredential{}
-	for _, credential := range credentials {
+	for _, credential := range static.credentials {
 		credentialsByID[credential.ID] = credential
 	}
 	keyStatesByCredentialID := map[uuid.UUID]SiteAPIKeyState{}
-	for _, state := range keyStates {
+	for _, state := range dynamic.keyStates {
 		keyStatesByCredentialID[state.SiteCredentialID] = state
 	}
 
-	items := make([]RouteCandidateRow, 0, len(siteModels))
-	for _, model := range siteModels {
+	items := make([]RouteCandidateRow, 0, len(static.siteModels))
+	for _, model := range static.siteModels {
 		site := sitesByID[model.SiteID]
 		if site.ID == uuid.Nil {
 			continue
@@ -169,7 +210,7 @@ func (r RouteCandidateRepository) ListByCanonicalModel(ctx context.Context, cano
 			CanonicalModelID:       canonical.ID,
 			CanonicalModelKey:      canonical.ModelKey,
 			CanonicalDisplayName:   canonical.DisplayName,
-			PricingVariants:        canonical.PricingVariants,
+			PricingVariants:        slices.Clone(canonical.PricingVariants),
 			SiteID:                 site.ID,
 			SiteName:               site.Name,
 			SiteSlug:               site.Slug,
@@ -178,7 +219,7 @@ func (r RouteCandidateRepository) ListByCanonicalModel(ctx context.Context, cano
 			SiteStatus:             site.Status,
 			SiteEnabled:            site.Enabled,
 			SiteRoutingPriority:    site.RoutingPriority,
-			SiteMeta:               site.Meta,
+			SiteMeta:               slices.Clone(site.Meta),
 			SiteModelID:            model.ID,
 			UpstreamModelName:      model.UpstreamName,
 			SiteModelDisplayName:   model.DisplayName,
@@ -191,16 +232,16 @@ func (r RouteCandidateRepository) ListByCanonicalModel(ctx context.Context, cano
 			SiteHealthFailures:     state.ConsecutiveFailures,
 			SiteHealthCheckedAt:    state.CheckedAt,
 		}
-		fillModelHealth(&row, healthSnapshots)
-		fillRouteKeyCounts(&row, apiKeyModels, credentialsByID, keyStatesByCredentialID, cooldowns)
-		fillRouteSiteCredentialCount(&row, credentials, keyStatesByCredentialID, cooldowns)
-		fillRoutePricing(&row, pricings)
+		fillModelHealthAt(&row, dynamic.healthSnapshots, now)
+		fillRouteKeyCountsAt(&row, static.apiKeyModels, credentialsByID, keyStatesByCredentialID, dynamic.cooldowns, now)
+		fillRouteSiteCredentialCountAt(&row, static.credentials, keyStatesByCredentialID, dynamic.cooldowns, now)
+		fillRoutePricing(&row, static.pricings)
 		endpointPolicy, err := ResolveSiteModelEndpointPolicyForSite(canonical, model, overrideByModel[model.ID], site.SiteType, site.BaseURL)
 		if err != nil {
 			return nil, fmt.Errorf("resolve route candidate endpoint policy: %w", err)
 		}
 		row.SupportedEndpointTypes = endpointPolicy.SupportedEndpointTypes
-		row.SiteModelCapabilities = model.Capabilities
+		row.SiteModelCapabilities = slices.Clone(model.Capabilities)
 		items = append(items, row)
 	}
 	sort.SliceStable(items, func(i, j int) bool {
@@ -236,7 +277,11 @@ func defaultHealthStatus(value string) string {
 const modelHealthWindow = 24 * time.Hour
 
 func fillModelHealth(row *RouteCandidateRow, snapshots []HealthSnapshot) {
-	since := time.Now().Add(-modelHealthWindow)
+	fillModelHealthAt(row, snapshots, time.Now())
+}
+
+func fillModelHealthAt(row *RouteCandidateRow, snapshots []HealthSnapshot, now time.Time) {
+	since := now.Add(-modelHealthWindow)
 	total := 0
 	success := 0
 	latencySum := int64(0)
@@ -264,9 +309,12 @@ func fillModelHealth(row *RouteCandidateRow, snapshots []HealthSnapshot) {
 }
 
 func fillRouteKeyCounts(row *RouteCandidateRow, apiKeyModels []SiteAPIKeyModel, credentials map[uuid.UUID]SiteCredential, states map[uuid.UUID]SiteAPIKeyState, cooldowns []RouteCooldown) {
+	fillRouteKeyCountsAt(row, apiKeyModels, credentials, states, cooldowns, time.Now())
+}
+
+func fillRouteKeyCountsAt(row *RouteCandidateRow, apiKeyModels []SiteAPIKeyModel, credentials map[uuid.UUID]SiteCredential, states map[uuid.UUID]SiteAPIKeyState, cooldowns []RouteCooldown, now time.Time) {
 	total := map[uuid.UUID]struct{}{}
 	available := map[uuid.UUID]GatewayCredential{}
-	now := time.Now()
 	for _, apiKeyModel := range apiKeyModels {
 		if !apiKeyModel.SiteModelID.Valid || apiKeyModel.SiteModelID.UUID != row.SiteModelID {
 			continue
@@ -294,8 +342,11 @@ func fillRouteKeyCounts(row *RouteCandidateRow, apiKeyModels []SiteAPIKeyModel, 
 }
 
 func fillRouteSiteCredentialCount(row *RouteCandidateRow, credentials []SiteCredential, states map[uuid.UUID]SiteAPIKeyState, cooldowns []RouteCooldown) {
+	fillRouteSiteCredentialCountAt(row, credentials, states, cooldowns, time.Now())
+}
+
+func fillRouteSiteCredentialCountAt(row *RouteCandidateRow, credentials []SiteCredential, states map[uuid.UUID]SiteAPIKeyState, cooldowns []RouteCooldown, now time.Time) {
 	items := make([]GatewayCredential, 0)
-	now := time.Now()
 	for _, credential := range credentials {
 		if credential.SiteID != row.SiteID || !IsAPIKeyCredentialType(credential.CredentialType) || !credentialUsable(credential) || credentialCooling(cooldowns, row.SiteID, uuid.Nil, credential.ID) {
 			continue

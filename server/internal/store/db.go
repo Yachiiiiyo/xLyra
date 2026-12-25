@@ -13,11 +13,21 @@ import (
 )
 
 type Store struct {
-	db *gorm.DB
+	db     *gorm.DB
+	routes *routeSnapshot
 }
 
 func Open(ctx context.Context, cfg config.Config) (*Store, error) {
-	return open(ctx, cfg, false)
+	store, err := open(ctx, cfg, false)
+	if err != nil {
+		return nil, err
+	}
+	store.routes, err = installRouteSnapshot(store.db)
+	if err != nil {
+		store.Close()
+		return nil, err
+	}
+	return store, nil
 }
 
 // openForSchemaWork opens a store for the startup step that creates and alters

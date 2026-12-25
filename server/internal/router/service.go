@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,6 +21,10 @@ import (
 type Service struct {
 	db             *store.Store
 	siteTypeFilter func(siteType string) bool
+	plannerMode    string
+	logger         *slog.Logger
+	shadowSlots    chan struct{}
+	shadowRuns     sync.WaitGroup
 }
 
 type CandidateQuery struct {
@@ -150,7 +155,7 @@ type CooldownInput struct {
 var ErrNoRouteCandidates = errors.New("no route candidates available")
 
 func NewService(db *store.Store) *Service {
-	return &Service{db: db}
+	return &Service{db: db, shadowSlots: make(chan struct{}, shadowConcurrency)}
 }
 
 // SetSiteTypeFilter installs an optional predicate consulted while building
@@ -172,26 +177,72 @@ func (s *Service) SiteTypeAllowed(siteType string) bool {
 	return s.siteTypeFilter(siteType)
 }
 
+type routeResult struct {
+	CanonicalModel store.CanonicalModel
+	planResult
+}
+
 func (s *Service) Candidates(ctx context.Context, query CandidateQuery) (CandidateList, error) {
+	query.Spread = false
+	result, err := s.route(ctx, query)
+	if err != nil {
+		return CandidateList{}, err
+	}
+	return CandidateList{CanonicalModel: result.CanonicalModel, Items: result.Items}, nil
+}
+
+func (s *Service) route(ctx context.Context, query CandidateQuery) (routeResult, error) {
+	switch s.plannerMode {
+	case PlannerLegacy:
+		return s.legacyRoute(ctx, query)
+	case PlannerShadow:
+		result, err := s.legacyRoute(ctx, query)
+		if err == nil {
+			s.shadow(ctx, query, result)
+		}
+		return result, err
+	default:
+		return s.currentRoute(ctx, query, false)
+	}
+}
+
+func (s *Service) currentRoute(ctx context.Context, query CandidateQuery, preview bool) (routeResult, error) {
+	return s.resolveRoute(ctx, query, func(canonicalModel store.CanonicalModel) (planResult, error) {
+		rows, cooldowns, err := s.db.RouteCandidates(ctx, canonicalModel.ID)
+		if err != nil {
+			return planResult{}, err
+		}
+		return planCandidates(planInput{
+			Rows:            rows,
+			Cooldowns:       cooldowns,
+			Query:           query,
+			SiteTypeAllowed: s.SiteTypeAllowed,
+			Preview:         preview,
+		}), nil
+	})
+}
+
+func (s *Service) resolveRoute(ctx context.Context, query CandidateQuery, plan func(store.CanonicalModel) (planResult, error)) (routeResult, error) {
 	modelKey := strings.TrimSpace(query.ModelKey)
 	if modelKey == "" {
-		return CandidateList{}, fmt.Errorf("model_key is required")
+		return routeResult{}, fmt.Errorf("model_key is required")
 	}
 
 	canonicalCandidates, err := s.resolveCanonicalModels(ctx, modelKey)
 	if err != nil {
-		return CandidateList{}, err
+		return routeResult{}, err
 	}
 
-	var firstResult CandidateList
+	var firstResult routeResult
 	for index, canonicalModel := range canonicalCandidates {
 		if index > 0 && len(query.AllowedSiteModelIDs) > 0 {
 			break
 		}
-		result, err := s.candidatesForCanonical(ctx, canonicalModel, query)
+		planned, err := plan(canonicalModel)
 		if err != nil {
-			return CandidateList{}, err
+			return routeResult{}, err
 		}
+		result := routeResult{CanonicalModel: canonicalModel, planResult: planned}
 		if index == 0 {
 			firstResult = result
 		}
@@ -201,212 +252,6 @@ func (s *Service) Candidates(ctx context.Context, query CandidateQuery) (Candida
 	}
 
 	return firstResult, nil
-}
-
-func (s *Service) candidatesForCanonical(ctx context.Context, canonicalModel store.CanonicalModel, query CandidateQuery) (CandidateList, error) {
-	rows, err := store.NewRouteCandidateRepository(s.db.DB()).ListByCanonicalModel(ctx, canonicalModel.ID)
-	if err != nil {
-		return CandidateList{}, err
-	}
-
-	cooldowns, err := store.NewRouteCooldownRepository(s.db.DB()).ListActive(ctx, time.Now())
-	if err != nil {
-		return CandidateList{}, err
-	}
-	cooldownState := indexCooldowns(cooldowns)
-	allowedSites := uuidSet(query.AllowedSiteIDs)
-	allowedModels := uuidSet(query.AllowedSiteModelIDs)
-	excludedSites := uuidSet(query.ExcludeSiteIDs)
-	excludedModels := uuidSet(query.ExcludeSiteModelIDs)
-
-	candidates := make([]Candidate, 0, len(rows))
-	for _, row := range rows {
-		availableAPIKeys := row.ModelAvailableKeyCount
-		totalAPIKeys := row.ModelAPIKeyCount
-		if row.SiteType != "newapi" && totalAPIKeys == 0 {
-			availableAPIKeys = row.SiteCredentialCount
-			totalAPIKeys = row.SiteCredentialCount
-		}
-
-		if !row.SiteEnabled || row.SiteStatus != "active" {
-			continue
-		}
-		if !s.SiteTypeAllowed(row.SiteType) {
-			continue
-		}
-		if row.SiteModelStatus != "active" {
-			continue
-		}
-		if !routeCandidateSupportsEndpoint(row, query.EndpointType) {
-			continue
-		}
-		if query.ImageGeneration && sitepkg.ResponsesToolDisabled(siteGatewayConfig(row.SiteMeta), sitepkg.ResponsesHostedToolImageGeneration) {
-			continue
-		}
-		if availableAPIKeys <= 0 {
-			continue
-		}
-		if allowedSites != nil {
-			if _, ok := allowedSites[row.SiteID]; !ok {
-				continue
-			}
-		}
-		if allowedModels != nil {
-			if _, ok := allowedModels[row.SiteModelID]; !ok {
-				continue
-			}
-		}
-		if _, ok := excludedSites[row.SiteID]; ok {
-			continue
-		}
-		if _, ok := excludedModels[row.SiteModelID]; ok {
-			continue
-		}
-		if _, ok := cooldownState.sites[row.SiteID]; ok {
-			continue
-		}
-		if _, ok := cooldownState.models[row.SiteModelID]; ok {
-			continue
-		}
-		cooling, coolingReason := false, ""
-		if item, ok := cooldownState.transientModels[row.SiteModelID]; ok {
-			cooling = true
-			coolingReason = item.Reason
-		} else if item, ok := cooldownState.transientSites[row.SiteID]; ok {
-			cooling = true
-			coolingReason = item.Reason
-		}
-		gatewayCfg := siteGatewayConfig(row.SiteMeta)
-		var pluginSettings map[string]map[string]any
-		if gatewayCfg != nil {
-			pluginSettings = gatewayCfg.PluginSettings
-		}
-
-		costMultiplier := row.PreferredCredentialCostMultiplier
-		if costMultiplier <= 0 {
-			costMultiplier = 1
-		}
-		baseInputValue := nullableFloat(row.PricingInputValue)
-		baseOutputValue := nullableFloat(row.PricingOutputValue)
-		basePerRequestValue := nullableFloat(row.PricingPerRequestValue)
-		candidates = append(candidates, Candidate{
-			Cooling:       cooling,
-			CoolingReason: coolingReason,
-			Site: CandidateSite{
-				ID:                     row.SiteID,
-				Name:                   row.SiteName,
-				Slug:                   row.SiteSlug,
-				SiteType:               row.SiteType,
-				BaseURL:                row.SiteBaseURL,
-				RoutingPriority:        row.SiteRoutingPriority,
-				ResponsesToolPolicy:    siteResponsesToolPolicy(row.SiteMeta),
-				DisabledResponsesTools: siteDisabledResponsesTools(row.SiteMeta),
-				PluginIDs:              sitepkg.SitePluginIDs(gatewayCfg),
-				PluginSettings:         pluginSettings,
-			},
-			Model: CandidateModel{
-				SiteModelID:            row.SiteModelID,
-				UpstreamName:           row.UpstreamModelName,
-				DisplayName:            row.SiteModelDisplayName,
-				MatchSource:            row.MatchSource,
-				MatchConfidence:        row.MatchConfidence,
-				SupportedEndpointTypes: append([]string(nil), row.SupportedEndpointTypes...),
-				PricingVariants:        row.PricingVariants,
-				PluginMeta:             pluginMetaFromCapabilities(row.SiteModelCapabilities),
-			},
-			Health: CandidateHealth{
-				Status:              row.SiteHealthStatus,
-				RecentSuccessRate:   nullableFloat(row.SiteHealthSuccessRate),
-				RecentAvgLatencyMS:  nullableInt64(row.SiteHealthAvgLatencyMS),
-				ConsecutiveFailures: row.SiteHealthFailures,
-				ModelSuccessRate:    nullableFloat(row.ModelSuccessRate),
-				ModelAvgLatencyMS:   nullableInt64(row.ModelAvgLatencyMS),
-				ModelRequestCount:   row.ModelRequestCount,
-			},
-			Availability: CandidateAvailability{
-				AvailableAPIKeys: availableAPIKeys,
-				TotalAPIKeys:     totalAPIKeys,
-			},
-			Credential: CandidateCredential{
-				ID:                     nullableUUIDPointer(row.PreferredCredentialID),
-				Name:                   nullStringText(row.PreferredCredentialName),
-				RoutingPriority:        row.PreferredCredentialRoutingPriority,
-				GroupName:              nullableString(row.PreferredCredentialGroupName),
-				CacheDomain:            row.PreferredCredentialCacheDomain,
-				UpstreamCostMultiplier: costMultiplier,
-			},
-			Pricing: CandidatePricing{
-				GroupName:              nullableString(row.PricingGroupName),
-				Currency:               nullableString(row.PricingCurrency),
-				BaseInputValue:         baseInputValue,
-				BaseOutputValue:        baseOutputValue,
-				BasePerRequestValue:    basePerRequestValue,
-				InputValue:             multipliedFloat(baseInputValue, costMultiplier),
-				OutputValue:            multipliedFloat(baseOutputValue, costMultiplier),
-				ImageRatio:             nullableFloat(row.PricingImageRatio),
-				PerRequestValue:        multipliedFloat(basePerRequestValue, costMultiplier),
-				BillingType:            nullableString(row.PricingBillingType),
-				QuotaType:              nullableInt64(row.PricingQuotaType),
-				UpstreamCostMultiplier: costMultiplier,
-			},
-		})
-	}
-
-	priceValues := make([]float64, 0)
-	for _, item := range candidates {
-		if value, ok := candidatePriceValue(item); ok {
-			priceValues = append(priceValues, value)
-		}
-	}
-
-	minPrice := 0.0
-	maxPrice := 0.0
-	if len(priceValues) > 0 {
-		minPrice = priceValues[0]
-		maxPrice = priceValues[0]
-		for _, value := range priceValues[1:] {
-			if value < minPrice {
-				minPrice = value
-			}
-			if value > maxPrice {
-				maxPrice = value
-			}
-		}
-	}
-
-	for index := range candidates {
-		score, breakdown := scoreCandidate(candidates[index], minPrice, maxPrice)
-		candidates[index].Score = score
-		if query.Debug {
-			candidates[index].ScoreBreakdown = breakdown
-		}
-	}
-
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].Cooling != candidates[j].Cooling {
-			return !candidates[i].Cooling
-		}
-		if candidates[i].Site.RoutingPriority != candidates[j].Site.RoutingPriority {
-			return candidates[i].Site.RoutingPriority > candidates[j].Site.RoutingPriority
-		}
-		if candidates[i].Score == candidates[j].Score {
-			return candidates[i].Site.Name < candidates[j].Site.Name
-		}
-		return candidates[i].Score > candidates[j].Score
-	})
-
-	for index := range candidates {
-		candidates[index].Rank = index + 1
-	}
-
-	if query.Limit > 0 && len(candidates) > query.Limit {
-		candidates = candidates[:query.Limit]
-	}
-
-	return CandidateList{
-		CanonicalModel: canonicalModel,
-		Items:          candidates,
-	}, nil
 }
 
 func pluginMetaFromCapabilities(raw store.JSON) map[string]any {
@@ -512,19 +357,18 @@ func (s *Service) Select(ctx context.Context, query CandidateQuery) (Selection, 
 }
 
 func (s *Service) Plan(ctx context.Context, query CandidateQuery) (SelectionPlan, error) {
-	result, err := s.Candidates(ctx, query)
+	result, err := s.route(ctx, query)
 	if err != nil {
 		return SelectionPlan{}, err
 	}
+	return selectionPlan(result, query.FailoverLimit)
+}
+
+func selectionPlan(result routeResult, failoverLimit int) (SelectionPlan, error) {
 	if len(result.Items) == 0 {
 		return SelectionPlan{}, ErrNoRouteCandidates
 	}
-	pick := RoutePick{Mode: RoutePickPriority, TierSize: 1}
-	if query.Spread {
-		result.Items, pick = spreadCandidates(result.Items, query.SpreadSeed, nil)
-	}
 
-	failoverLimit := query.FailoverLimit
 	if failoverLimit <= 0 {
 		failoverLimit = 3
 	}
@@ -545,7 +389,7 @@ func (s *Service) Plan(ctx context.Context, query CandidateQuery) (SelectionPlan
 		CanonicalModel: result.CanonicalModel,
 		Selected:       result.Items[0],
 		Failover:       failover,
-		Pick:           pick,
+		Pick:           result.Pick,
 	}, nil
 }
 
@@ -624,6 +468,8 @@ func (s *Service) resolveCanonicalModels(ctx context.Context, modelKey string) (
 	return catalog.ResolveCanonicalModelCandidates(ctx, store.NewCanonicalModelRepository(s.db.DB()), modelKey)
 }
 
+var scoreComponents = []string{"site_health", "site_success_rate", "site_latency", "model_success_rate", "model_latency", "api_key_capacity", "price"}
+
 func scoreCandidate(item Candidate, minPrice float64, maxPrice float64) (float64, map[string]float64) {
 	breakdown := map[string]float64{
 		"site_health":        healthScore(item.Health.Status),
@@ -636,8 +482,8 @@ func scoreCandidate(item Candidate, minPrice float64, maxPrice float64) (float64
 	}
 
 	total := 0.0
-	for _, value := range breakdown {
-		total += value
+	for _, name := range scoreComponents {
+		total += breakdown[name]
 	}
 
 	return total, breakdown

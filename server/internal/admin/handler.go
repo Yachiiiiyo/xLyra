@@ -181,6 +181,7 @@ type routeSelectionRequest struct {
 	FailedSiteModelIDs  []uuid.UUID `json:"failed_site_model_ids"`
 	Limit               int         `json:"limit"`
 	FailoverLimit       int         `json:"failover_limit"`
+	Session             string      `json:"session"`
 }
 
 type routeCooldownRequest struct {
@@ -499,6 +500,7 @@ func (r routeSelectionRequest) toCandidateQuery() (routeengine.CandidateQuery, e
 		ExcludeSiteModelIDs: append([]uuid.UUID(nil), r.ExcludeSiteModelIDs...),
 		Limit:               r.Limit,
 		FailoverLimit:       r.FailoverLimit,
+		SpreadSeed:          r.Session,
 	}
 
 	if query.Limit < 0 {

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"net/http"
 	"sort"
 	"strconv"
@@ -159,20 +160,22 @@ func (h Handler) ListRouteCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 
 	debug := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("debug")), "true")
-	result, err := h.router.Candidates(r.Context(), routeengine.CandidateQuery{
-		ModelKey: modelKey,
-		Debug:    debug,
+	result, err := h.router.Preview(r.Context(), routeengine.CandidateQuery{
+		ModelKey:   modelKey,
+		Debug:      debug,
+		SpreadSeed: r.URL.Query().Get("session"),
 	})
 	if err != nil {
 		h.writeError(w, r, http.StatusBadRequest, "route_candidates_failed", err.Error())
 		return
 	}
 
-	items := routeCandidatePayloads(result.Items, debug)
+	items := routePreviewPayloads(result, result.Items, debug)
 
 	h.writePayload(w, http.StatusOK, map[string]any{
 		"canonical_model": canonicalModelPayload(result.CanonicalModel),
 		"items":           items,
+		"excluded":        result.Excluded,
 		"meta": map[string]any{
 			"count": len(items),
 			"debug": debug,
@@ -191,13 +194,13 @@ func (h Handler) SelectRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	plan, err := h.router.Plan(r.Context(), query)
+	preview, plan, err := h.previewRoutePlan(r.Context(), query)
 	if err != nil {
 		h.writeError(w, r, http.StatusBadRequest, "route_select_failed", err.Error())
 		return
 	}
 
-	h.writePayload(w, http.StatusOK, routeSelectionPlanPayload(plan, query.Debug))
+	h.writePayload(w, http.StatusOK, routePreviewPlanPayload(preview, plan, query.Debug))
 }
 
 func (h Handler) FailoverRoute(w http.ResponseWriter, r *http.Request) {
@@ -219,13 +222,13 @@ func (h Handler) FailoverRoute(w http.ResponseWriter, r *http.Request) {
 	query.ExcludeSiteModelIDs = append(query.ExcludeSiteModelIDs, payload.FailedSiteModelIDs...)
 	query.ExcludeSiteIDs = append(query.ExcludeSiteIDs, payload.FailedSiteIDs...)
 
-	plan, err := h.router.Plan(r.Context(), query)
+	preview, plan, err := h.previewRoutePlan(r.Context(), query)
 	if err != nil {
 		h.writeError(w, r, http.StatusBadRequest, "route_failover_failed", err.Error())
 		return
 	}
 
-	response := routeSelectionPlanPayload(plan, query.Debug)
+	response := routePreviewPlanPayload(preview, plan, query.Debug)
 	response["meta"] = map[string]any{
 		"debug":                   query.Debug,
 		"excluded_site_ids":       uuidStrings(query.ExcludeSiteIDs),
@@ -402,6 +405,15 @@ func routeTraceAttemptPayload(item store.RequestLogDetail) map[string]any {
 	return payload
 }
 
+func (h Handler) previewRoutePlan(ctx context.Context, query routeengine.CandidateQuery) (routeengine.Preview, routeengine.SelectionPlan, error) {
+	preview, err := h.router.Preview(ctx, query)
+	if err != nil {
+		return routeengine.Preview{}, routeengine.SelectionPlan{}, err
+	}
+	plan, err := preview.Plan(query.FailoverLimit)
+	return preview, plan, err
+}
+
 func routeSelectionPlanPayload(plan routeengine.SelectionPlan, debug bool) map[string]any {
 	return map[string]any{
 		"canonical_model": canonicalModelPayload(plan.CanonicalModel),
@@ -412,6 +424,28 @@ func routeSelectionPlanPayload(plan routeengine.SelectionPlan, debug bool) map[s
 			"failover_count": len(plan.Failover),
 		},
 	}
+}
+
+func routePreviewPlanPayload(preview routeengine.Preview, plan routeengine.SelectionPlan, debug bool) map[string]any {
+	response := routeSelectionPlanPayload(plan, debug)
+	response["selected"] = routePreviewPayload(preview, plan.Selected, debug)
+	response["failover"] = routePreviewPayloads(preview, plan.Failover, debug)
+	response["excluded"] = preview.Excluded
+	return response
+}
+
+func routePreviewPayload(preview routeengine.Preview, item routeengine.Candidate, debug bool) map[string]any {
+	payload := routeCandidatePayload(item, debug)
+	payload["expected_share"] = preview.Share(item.Model.SiteModelID)
+	return payload
+}
+
+func routePreviewPayloads(preview routeengine.Preview, items []routeengine.Candidate, debug bool) []map[string]any {
+	payloadItems := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		payloadItems = append(payloadItems, routePreviewPayload(preview, item, debug))
+	}
+	return payloadItems
 }
 
 func routeOverviewPayload(item store.RouteOverviewRow) map[string]any {

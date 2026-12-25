@@ -192,6 +192,7 @@ func NewRouterWithGatewayWithOAuth(ctx context.Context, tasks *sync.WaitGroup, c
 		analyticsService = analytics.NewService(db, appTimeZone)
 		routerService = routeengine.NewService(db)
 		routerService.SetSiteTypeFilter(site.SiteTypeAvailable)
+		routerService.SetPlanner(cfg.RoutePlanner, logger.With("thread", "router"))
 		usageService = usage.NewService(db, appTimeZone)
 	}
 	systemStatsService := systemstats.NewService(appTimeZone)
