@@ -127,6 +127,10 @@ func planGroupCandidates(input groupPlanInput) planResult {
 	rankQuery := query
 	rankQuery.Limit = 0
 	seats = rankCandidates(seats, rankQuery)
+	if allCooling(seats) {
+		result.Items = coolingSeats(seats, data, query.Limit, input.Preview)
+		return result
+	}
 
 	random := input.Random
 	if random == nil {
@@ -192,6 +196,26 @@ func planGroupCandidates(input groupPlanInput) planResult {
 	}
 	result.Items = ordered
 	return result
+}
+
+func coolingSeats(seats []Candidate, data store.RouteGroupCandidates, limit int, preview bool) []Candidate {
+	configured := make([]Candidate, 0, len(seats))
+	for _, member := range data.Members {
+		for _, seat := range seats {
+			if seat.Group.MemberID == member.ID {
+				configured = append(configured, seat)
+			}
+		}
+	}
+	orderByRecovery(configured)
+	ordered := capSeatsPerMember(dedupeSeats(configured, data))
+	for index := range ordered {
+		ordered[index].Rank = index + 1
+	}
+	if preview && len(ordered) > 0 {
+		ordered[0].Group.ExpectedShare = 1
+	}
+	return truncateCandidates(ordered, limit)
 }
 
 func groupSeats(input groupPlanInput) ([]Candidate, []ExcludedCandidate) {

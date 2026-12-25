@@ -87,8 +87,9 @@ func (h Handler) cooldownAfterFailure(ctx context.Context, candidate routeengine
 	writeCtx, cancel := detachedRecordingContext(ctx)
 	defer cancel()
 	h.noteSiteFailure(writeCtx, candidate, result)
-	input, ok := cooldownInputForFailure(candidate, result)
-	if !ok {
+	verdict := failureVerdictFor(candidate, result)
+	input := verdict.Cooldown
+	if !verdict.HasCooldown {
 		return
 	}
 	if upstreamNoResponseFailure(result) && !h.upstreamNoResponseCooldownThresholdReached(writeCtx, candidate) {
@@ -99,6 +100,9 @@ func (h Handler) cooldownAfterFailure(ctx context.Context, candidate routeengine
 	}
 	input = h.widenRateLimitCooldown(writeCtx, input)
 	input.Duration = h.escalatedCooldownDuration(writeCtx, candidate, input, result)
+	if !verdict.Exact {
+		input.Duration = h.jitter.apply(input.Duration)
+	}
 	if _, err := h.router.ActivateCooldown(writeCtx, input); err != nil {
 		h.logger.WarnContext(ctx, "failed to activate gateway cooldown", "scope", "gateway", "endpoint", result.downstreamPath, "error", err, "site_id", candidate.Site.ID, "site_model_id", candidate.Model.SiteModelID, "error_code", result.errorType)
 		return
@@ -150,7 +154,7 @@ func (h Handler) cooldownAfterClientAbandon(ctx context.Context, candidate route
 		Scope:       "model",
 		Source:      "gateway",
 		Reason:      clientAbandonCooldownReason,
-		Duration:    clientAbandonCooldownDuration,
+		Duration:    h.jitter.apply(clientAbandonCooldownDuration),
 		Metadata: map[string]any{
 			"upstream_model": candidate.Model.UpstreamName,
 			"waited_ms":      result.latencyMS,
@@ -316,7 +320,7 @@ func (h Handler) escalatedCooldownDuration(ctx context.Context, candidate routee
 			SiteCredentialID: uuid.NullUUID{UUID: *input.SiteCredentialID, Valid: true},
 			Source:           "gateway",
 			Reasons:          []string{store.CooldownReasonUpstreamCredentialUnauthorized},
-			Since:            since,
+			Since:            latestTime(since, h.successes.credential(*input.SiteCredentialID)),
 		})
 		if err == nil && count > 0 {
 			return credentialUnauthorizedRepeatCooldownDuration
@@ -330,12 +334,19 @@ func (h Handler) escalatedCooldownDuration(ctx context.Context, candidate routee
 		SiteID:      candidate.Site.ID,
 		SiteModelID: uuid.NullUUID{UUID: candidate.Model.SiteModelID, Valid: true},
 		Source:      "gateway",
-		Since:       since,
+		Since:       latestTime(since, h.successes.siteModel(candidate.Model.SiteModelID)),
 	})
 	if err != nil {
 		return input.Duration
 	}
 	return escalateCooldownDuration(input.Duration, count)
+}
+
+func latestTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 func escalatableModelCooldown(input routeengine.CooldownInput, result gatewayAttemptResult) bool {

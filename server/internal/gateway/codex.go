@@ -329,6 +329,7 @@ func classifyGatewayUpstreamErrorWithTimeZone(candidate routeengine.Candidate, r
 	result.cooldownDuration = classified.CooldownDuration
 	result.cooldownMetadata = classified.CooldownMetadata
 	result.retryAfterSeconds = classified.RetryAfterSeconds
+	result.cooldownDefaulted = classified.Defaulted
 	return result
 }
 
@@ -719,6 +720,7 @@ type codexUpstreamError struct {
 	CooldownDuration  time.Duration
 	CooldownMetadata  map[string]any
 	RetryAfterSeconds int64
+	Defaulted         bool
 }
 
 func classifyCodexUpstreamError(statusCode int, body []byte, now time.Time) (codexUpstreamError, bool) {
@@ -735,7 +737,8 @@ func classifyCodexUpstreamError(statusCode int, body []byte, now time.Time) (cod
 
 	if statusCode == http.StatusTooManyRequests && codexErrorType(body) == "usage_limit_reached" {
 		duration, seconds := parseCodexRetryAfter(body, now)
-		if duration <= 0 {
+		defaulted := duration <= 0
+		if defaulted {
 			duration = 5 * time.Minute
 			seconds = int64(duration.Seconds())
 		}
@@ -747,6 +750,7 @@ func classifyCodexUpstreamError(statusCode int, body []byte, now time.Time) (cod
 			CooldownScope:     "credential",
 			CooldownDuration:  duration,
 			RetryAfterSeconds: seconds,
+			Defaulted:         defaulted,
 		}, true
 	}
 

@@ -41,6 +41,8 @@ type Handler struct {
 	timeZone             config.TimeZone
 	cacheObservationKey  []byte
 	sleep                func(context.Context, time.Duration) bool
+	jitter               *cooldownJitter
+	successes            *recentSuccesses
 }
 
 // WithPluginAccountRefresher installs the plugin account-pool token refresher.
@@ -95,10 +97,14 @@ func newHandlerWithTimeZone(logger *slog.Logger, authService *auth.Service, rout
 	if db != nil {
 		usageService = usage.NewService(db, timeZone)
 	}
+	jitter := newCooldownJitter()
+	breaker := newSiteBreakers()
+	breaker.jitter = jitter
 	return Handler{
+		jitter: jitter, successes: newRecentSuccesses(),
 		logger: logger, auth: authService, router: routerService, db: db, credentials: credential.NewService(masterKey),
 		httpClient: defaultClient, clients: clientManager, limits: newUpstreamConcurrencyCache(), recorder: NewRecorder(db, logger, timeZone),
-		oauth: oauthService, rateLimits: ratelimit.NewService(db), modelsCache: newModelsCache(), noRoutes: newNoRouteSuppressionCache(), breaker: newSiteBreakers(),
+		oauth: oauthService, rateLimits: ratelimit.NewService(db), modelsCache: newModelsCache(), noRoutes: newNoRouteSuppressionCache(), breaker: breaker,
 		userBalanceThrottle: newUserBalanceThrottle(), credentialSelector: newCredentialWindowSelector(time.Minute), confFile: confFile,
 		usage: usageService, timeZone: timeZone, cacheObservationKey: cacheObservationKey(masterKey),
 	}

@@ -142,7 +142,7 @@ func (s *Service) shadow(ctx context.Context, query CandidateQuery, legacy route
 			return
 		}
 		random := query.Spread && query.SpreadSeed == ""
-		if sameRouteOrder(legacy.Items, current.Items, random) {
+		if allCooling(current.Items) || sameRouteOrder(legacy.Items, current.Items, random) {
 			return
 		}
 		logger.Warn("route planner shadow mismatch",

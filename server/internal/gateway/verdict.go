@@ -35,6 +35,7 @@ type failureVerdict struct {
 	Breaker      bool
 	Cooldown     routeengine.CooldownInput
 	HasCooldown  bool
+	Exact        bool
 }
 
 func failureVerdictFor(candidate routeengine.Candidate, result gatewayAttemptResult) failureVerdict {
@@ -173,6 +174,7 @@ func failureVerdictFor(candidate routeengine.Candidate, result gatewayAttemptRes
 		verdict.Transient, verdict.RetryInPlace = transientSiteFailure(result)
 	}
 	verdict.Cooldown, verdict.HasCooldown = base, true
+	verdict.Exact = result.retryAfterSeconds > 0 && !result.cooldownDefaulted
 	return verdict
 }
 

@@ -2,6 +2,7 @@ package router
 
 import (
 	"sort"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -74,10 +75,19 @@ func planCandidates(input planInput) planResult {
 	}
 
 	limit := query.Limit
-	if input.Preview {
-		query.Limit = 0
-	}
+	query.Limit = 0
 	result.Items = rankCandidates(candidates, query)
+	if allCooling(result.Items) {
+		orderByRecovery(result.Items)
+		if input.Preview && query.Spread {
+			result.ExpectedShares = leadShares(result.Items)
+		}
+		result.Items = truncateCandidates(result.Items, limit)
+		return result
+	}
+	if !input.Preview {
+		result.Items = truncateCandidates(result.Items, limit)
+	}
 	if !query.Spread {
 		return result
 	}
@@ -89,8 +99,8 @@ func planCandidates(input planInput) planResult {
 	} else {
 		result.Items, result.Pick = spreadCandidates(result.Items, query.SpreadSeed, input.Random)
 	}
-	if input.Preview && limit > 0 && len(result.Items) > limit {
-		result.Items = result.Items[:limit]
+	if input.Preview {
+		result.Items = truncateCandidates(result.Items, limit)
 	}
 	return result
 }
@@ -202,12 +212,15 @@ func routeKeyCounts(row store.RouteCandidateRow) (int, int) {
 
 func newCandidate(row store.RouteCandidateRow, cooldownState cooldownIndex, availableAPIKeys int, totalAPIKeys int) Candidate {
 	cooling, coolingReason := false, ""
+	var recoverAt time.Time
+	if item, ok := cooldownState.transientSites[row.SiteID]; ok {
+		cooling, coolingReason, recoverAt = true, item.Reason, item.ActiveUntil
+	}
 	if item, ok := cooldownState.transientModels[row.SiteModelID]; ok {
-		cooling = true
-		coolingReason = item.Reason
-	} else if item, ok := cooldownState.transientSites[row.SiteID]; ok {
-		cooling = true
-		coolingReason = item.Reason
+		cooling, coolingReason = true, item.Reason
+		if item.ActiveUntil.After(recoverAt) {
+			recoverAt = item.ActiveUntil
+		}
 	}
 	gatewayCfg := siteGatewayConfig(row.SiteMeta)
 	var pluginSettings map[string]map[string]any
@@ -225,6 +238,7 @@ func newCandidate(row store.RouteCandidateRow, cooldownState cooldownIndex, avai
 	return Candidate{
 		Cooling:       cooling,
 		CoolingReason: coolingReason,
+		RecoverAt:     recoverAt,
 		Site: CandidateSite{
 			ID:                     row.SiteID,
 			Name:                   row.SiteName,
@@ -338,4 +352,36 @@ func rankCandidates(candidates []Candidate, query CandidateQuery) []Candidate {
 	}
 
 	return candidates
+}
+
+func allCooling(items []Candidate) bool {
+	for _, item := range items {
+		if !item.Cooling {
+			return false
+		}
+	}
+	return len(items) > 0
+}
+
+func orderByRecovery(items []Candidate) {
+	sort.SliceStable(items, func(i, j int) bool { return items[i].RecoverAt.Before(items[j].RecoverAt) })
+	for index := range items {
+		items[index].Rank = index + 1
+	}
+}
+
+func leadShares(items []Candidate) map[uuid.UUID]float64 {
+	shares := make(map[uuid.UUID]float64, len(items))
+	for _, item := range items {
+		shares[item.Model.SiteModelID] = 0
+	}
+	shares[items[0].Model.SiteModelID] = 1
+	return shares
+}
+
+func truncateCandidates(items []Candidate, limit int) []Candidate {
+	if limit > 0 && len(items) > limit {
+		return items[:limit]
+	}
+	return items
 }

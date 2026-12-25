@@ -90,6 +90,7 @@ type gatewayAttemptResult struct {
 	cooldownReason             string
 	cooldownScope              string
 	cooldownDuration           time.Duration
+	cooldownDefaulted          bool
 	cooldownMetadata           map[string]any
 	retryAfterSeconds          int64
 	rateLimit                  *ratelimit.Reservation

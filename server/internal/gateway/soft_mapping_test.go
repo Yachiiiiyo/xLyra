@@ -246,6 +246,7 @@ func newSoftMappingHandler(t *testing.T, harness *softMappingHarness) Handler {
 	handler := NewHandlerWithTimeZone(gatewayDiscardLogger(), auth.NewService(db, "test-master-key"), routeengine.NewService(st), st, "test-master-key", config.ResolveTimeZone())
 	handler.rateLimits = nil
 	handler.sleep = func(ctx context.Context, _ time.Duration) bool { return ctx.Err() == nil }
+	handler.jitter.random = nil
 	return handler
 }
 

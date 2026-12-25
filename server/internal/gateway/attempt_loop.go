@@ -77,6 +77,7 @@ func (h Handler) runAttemptLoop(ctx context.Context, loop attemptLoop) attemptOu
 			}
 			result := run.result
 			if result.success {
+				h.successes.record(candidate.Model.SiteModelID, result.credentialID)
 				h.clearCooldownAfterRecovery(ctx, candidate)
 			} else if result.errorType == "downstream_client_cancelled" || contextEnded() {
 				if run.countAbandon {

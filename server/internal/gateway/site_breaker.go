@@ -57,9 +57,10 @@ type siteBreakerOpening struct {
 }
 
 type siteBreakers struct {
-	mu    sync.Mutex
-	sites map[uuid.UUID]*siteBreakerState
-	now   func() time.Time
+	mu     sync.Mutex
+	sites  map[uuid.UUID]*siteBreakerState
+	now    func() time.Time
+	jitter *cooldownJitter
 }
 
 func newSiteBreakers() *siteBreakers {
@@ -141,6 +142,7 @@ func (b *siteBreakers) recordFailure(siteID uuid.UUID) (siteBreakerOpening, bool
 	if duration > siteBreakerMaxOpen {
 		duration = siteBreakerMaxOpen
 	}
+	duration = b.jitter.apply(duration)
 	state.openUntil = now.Add(duration)
 	state.lastOpened = now
 	state.clearWindow()

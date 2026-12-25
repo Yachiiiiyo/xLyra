@@ -55,6 +55,7 @@ type Candidate struct {
 	Score          float64
 	Cooling        bool
 	CoolingReason  string
+	RecoverAt      time.Time `json:"-"`
 	Site           CandidateSite
 	Model          CandidateModel
 	Health         CandidateHealth
