@@ -31,8 +31,12 @@ describe('API key route groups', () => {
     expect(isRouteGroupOnlyScope({ ...groupOnly, siteModelIds: [], routeGroupIds: [] })).toBe(false)
   })
 
-  it('tolerates a payload without route groups and leaves them unchanged on other updates', () => {
-    expect(formValuesFromAPIKey(apiKey).routeGroupIds).toEqual([])
+  it('keeps unknown route groups unknown so saving leaves them unchanged', () => {
+    expect(formValuesFromAPIKey(null).routeGroupIds).toEqual([])
+    expect(formValuesFromAPIKey({ ...apiKey, route_group_ids: [] }).routeGroupIds).toEqual([])
+    expect(formValuesFromAPIKey(apiKey).routeGroupIds).toBeUndefined()
+    expect(formValuesFromAPIKey({ ...apiKey, route_group_ids: null }).routeGroupIds).toBeUndefined()
+    expect(isRouteGroupOnlyScope({ ...groupOnly, siteModelIds: [], routeGroupIds: undefined })).toBe(false)
     expect(toUpdateInput({ ...apiKey, route_group_ids: ['chosen'] }, {}).routeGroupIds).toBeUndefined()
   })
 

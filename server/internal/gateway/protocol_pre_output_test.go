@@ -345,7 +345,7 @@ func TestFirstOutputWatchdogIgnoresNonContent(t *testing.T) {
 			t.Cleanup(func() { _ = writer.Close() })
 			go func() { _, _ = io.WriteString(writer, tc.body) }()
 			rec := httptest.NewRecorder()
-			result := Handler{logger: gatewayDiscardLogger()}.handleStreamResponse(
+			result := Handler{logger: gatewayDiscardLogger(), activeStreamTimeout: 200 * time.Millisecond}.handleStreamResponse(
 				withFirstOutputTimeout(context.Background(), 100*time.Millisecond), rec, "req-watchdog", uuid.New(), uuid.New(),
 				routeengine.Candidate{Site: routeengine.CandidateSite{SiteType: "openai"}},
 				tc.protocol, &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: reader},

@@ -54,6 +54,9 @@ func (h Handler) usableRouteGroups(ctx context.Context, apiKey store.APIKey) (li
 	for _, member := range members {
 		result.members[member.GroupID] = append(result.members[member.GroupID], member)
 	}
+	result.groups = slices.DeleteFunc(result.groups, func(group store.RouteGroup) bool {
+		return len(result.members[group.ID]) == 0
+	})
 	return result, nil
 }
 

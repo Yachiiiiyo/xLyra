@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,5 +173,57 @@ func TestFirstOutputWriterKeepsDownstreamCapabilities(t *testing.T) {
 	}
 	if cancelled {
 		t.Fatal("a successful write must not cancel the session")
+	}
+}
+
+func TestFirstOutputWatchdogWaitsForActiveUpstream(t *testing.T) {
+	t.Parallel()
+
+	const (
+		start = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"content\":[]}}\n\n"
+		ping  = "event: ping\ndata: {\"type\":\"ping\"}\n\n"
+		rest  = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"late\"}}\n\n" +
+			"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n" +
+			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+	)
+	reader, writer := io.Pipe()
+	go func() {
+		_, _ = io.WriteString(writer, start)
+		for range 4 {
+			time.Sleep(100 * time.Millisecond)
+			_, _ = io.WriteString(writer, ping)
+		}
+		_, _ = io.WriteString(writer, rest)
+		_ = writer.Close()
+	}()
+	recorder := httptest.NewRecorder()
+	result := Handler{logger: gatewayDiscardLogger()}.handleStreamResponse(
+		withFirstOutputTimeout(context.Background(), 200*time.Millisecond),
+		recorder,
+		"req-silent-thinking",
+		uuid.New(),
+		uuid.New(),
+		routeengine.Candidate{Site: routeengine.CandidateSite{SiteType: "anthropic"}},
+		anthropicMessagesProtocolAdapter{},
+		&http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: reader},
+		gatewayAttemptResult{attempt: 1, stream: true},
+		time.Now(),
+	)
+	if !result.success || !strings.Contains(recorder.Body.String(), "late") {
+		t.Fatalf("result = %#v body = %s", result, recorder.Body.String())
+	}
+}
+
+func TestFirstOutputWatchdogStillFiresAfterActivityStops(t *testing.T) {
+	t.Parallel()
+
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = writer.Close() })
+	watchdog := newFirstOutputWatchdog(httptest.NewRecorder(), reader, time.Minute)
+	defer watchdog.Stop()
+	watchdog.activeTimeout = 30 * time.Millisecond
+	watchdog.markActivity()
+	if _, err := reader.Read(make([]byte, 1)); err == nil || !watchdog.TimedOut() {
+		t.Fatalf("err = %v timed out = %v", err, watchdog.TimedOut())
 	}
 }

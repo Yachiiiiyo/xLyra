@@ -179,6 +179,7 @@ func (h Handler) forwardGatewayRequest(
 		result.statusCode = http.StatusBadGateway
 		result.errorType = "upstream_credential_unavailable"
 		result.errorMessage = err.Error()
+		result.cooldownSettled = candidate.RestrictsCredentials()
 		result.latencyMS = time.Since(startedAt).Milliseconds()
 		result.requestLogID = h.recordAttempt(ctx, requestID, apiKeyID, canonicalModelID, candidate, result, nil)
 		return result
@@ -189,19 +190,23 @@ func (h Handler) forwardGatewayRequest(
 	}
 
 	var lastResult gatewayAttemptResult
-	var heldForbidden *gatewayAttemptResult
+	var heldForbidden []gatewayAttemptResult
+	credentialAccepted := false
 	defer func() {
-		if heldForbidden != nil {
-			h.cooldownAfterFailure(ctx, candidate, *heldForbidden)
+		if len(heldForbidden) > 1 && !credentialAccepted {
+			return
+		}
+		for _, held := range heldForbidden {
+			h.cooldownAfterFailure(ctx, candidate, held)
 		}
 	}()
-	forbiddenTwice := func(result gatewayAttemptResult) bool {
-		if heldForbidden == nil || heldForbidden.credentialID == result.credentialID || !forbiddenCredentialFailure(candidate, result) {
+	everyCredentialForbidden := func(result gatewayAttemptResult, decision credentialFailoverDecision) bool {
+		if len(heldForbidden) == 0 || decision.ShouldTryNextCredential || !forbiddenCredentialFailure(candidate, result) {
 			return false
 		}
 		heldForbidden = nil
 		if h.logger != nil {
-			h.logger.InfoContext(ctx, "second credential also forbidden, treating the request as rejected", "scope", "gateway", "request_id", requestID, "site_id", candidate.Site.ID, "model", candidate.Model.UpstreamName)
+			h.logger.InfoContext(ctx, "no credential was allowed, treating the request as rejected", "scope", "gateway", "request_id", requestID, "site_id", candidate.Site.ID, "model", candidate.Model.UpstreamName)
 		}
 		return true
 	}
@@ -210,8 +215,7 @@ func (h Handler) forwardGatewayRequest(
 			return result
 		}
 		if forbiddenCredentialFailure(candidate, result) {
-			held := result
-			heldForbidden = &held
+			heldForbidden = append(heldForbidden, result)
 		} else {
 			h.cooldownAfterFailure(ctx, candidate, result)
 		}
@@ -641,9 +645,9 @@ credentialLoop:
 					releaseCredentialSelection()
 				}
 				decision := credentialFailoverDecisionForResult(result, credentialIndex < len(credentials)-1)
-				rejected := forbiddenTwice(result)
+				credentialAccepted = result.success || result.responseStarted
+				rejected := everyCredentialForbidden(result, decision)
 				if rejected {
-					decision = credentialFailoverDecisionForAction(decision.NextCredentialAvailable, false)
 					result.cooldownSettled = true
 				}
 				h.logGatewayCredentialDecision(ctx, requestID, candidate, request, result, decision)
@@ -671,13 +675,13 @@ credentialLoop:
 				releaseCredentialSelection()
 			}
 			if result.success {
+				credentialAccepted = true
 				h.logGatewayCredentialDecision(ctx, requestID, candidate, request, result, credentialFailoverDecisionForResult(result, credentialIndex < len(credentials)-1))
 				return result
 			}
 			decision := credentialFailoverDecisionForResult(result, credentialIndex < len(credentials)-1)
-			rejected := forbiddenTwice(result)
+			rejected := everyCredentialForbidden(result, decision)
 			if rejected {
-				decision = credentialFailoverDecisionForAction(decision.NextCredentialAvailable, false)
 				result.cooldownSettled = true
 			}
 			h.logGatewayCredentialDecision(ctx, requestID, candidate, request, result, decision)
@@ -969,13 +973,18 @@ func (h Handler) handleStreamResponse(
 	}
 
 	proxyWriter := w
+	proxyCtx := ctx
 	var firstOutput *firstOutputWatchdog
 	if timeout := firstOutputTimeoutFromContext(ctx); timeout > 0 {
 		firstOutput = newFirstOutputWatchdog(w, resp.Body, timeout)
+		if h.activeStreamTimeout > 0 {
+			firstOutput.activeTimeout = h.activeStreamTimeout
+		}
 		proxyWriter = firstOutput.writer
+		proxyCtx = withUpstreamActivity(ctx, firstOutput.markActivity)
 		defer firstOutput.Stop()
 	}
-	capture, responseStarted, proxyErr := protocol.ProxyStream(ctx, proxyWriter, resp, startedAt, candidate)
+	capture, responseStarted, proxyErr := protocol.ProxyStream(proxyCtx, proxyWriter, resp, startedAt, candidate)
 	if firstOutput != nil {
 		firstOutput.Stop()
 		if at := firstOutput.FirstOutputAt(); !at.IsZero() && !result.upstreamSentAt.IsZero() {
@@ -1015,7 +1024,7 @@ func (h Handler) handleStreamResponse(
 	if !responseStarted && firstOutput != nil && firstOutput.TimedOut() && ctx.Err() == nil {
 		result.statusCode = http.StatusBadGateway
 		result.errorType = upstreamFirstOutputTimeoutErrorType
-		result.errorMessage = fmt.Sprintf("upstream produced no output within %s after the response headers", firstOutputTimeoutFromContext(ctx))
+		result.errorMessage = fmt.Sprintf("upstream produced no output within %s", firstOutput.Timeout())
 		result.requestLogID = h.recordAttempt(ctx, requestID, apiKeyID, canonicalModelID, candidate, result, streamMetadataEnvelope(capture))
 		return result
 	}

@@ -92,14 +92,21 @@ type firstOutputWatchdog struct {
 	timer   *time.Timer
 	writer  http.ResponseWriter
 	timeout time.Duration
+
+	activeTimeout time.Duration
+	deadline      time.Time
 }
 
 func newFirstOutputWatchdog(dst http.ResponseWriter, body io.Closer, timeout time.Duration) *firstOutputWatchdog {
-	watchdog := &firstOutputWatchdog{timeout: timeout}
+	watchdog := &firstOutputWatchdog{
+		timeout:       timeout,
+		activeTimeout: max(timeout, lastCandidateFirstOutputTimeout),
+		deadline:      time.Now().Add(timeout),
+	}
 	watchdog.writer = &firstOutputWriter{ResponseWriter: dst, watchdog: watchdog}
 	watchdog.timer = time.AfterFunc(timeout, func() {
 		watchdog.mu.Lock()
-		if watchdog.seen {
+		if watchdog.seen || time.Now().Before(watchdog.deadline) {
 			watchdog.mu.Unlock()
 			return
 		}
@@ -118,6 +125,35 @@ func (w *firstOutputWatchdog) markOutput() {
 	w.seen = true
 	w.mu.Unlock()
 	w.timer.Stop()
+}
+
+func (w *firstOutputWatchdog) markActivity() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.seen || w.fired {
+		return
+	}
+	w.timeout = w.activeTimeout
+	w.deadline = time.Now().Add(w.timeout)
+	w.timer.Reset(w.timeout)
+}
+
+func (w *firstOutputWatchdog) Timeout() time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.timeout
+}
+
+type upstreamActivityContextKey struct{}
+
+func withUpstreamActivity(ctx context.Context, notify func()) context.Context {
+	return context.WithValue(ctx, upstreamActivityContextKey{}, notify)
+}
+
+func noteUpstreamActivity(ctx context.Context) {
+	if notify, ok := ctx.Value(upstreamActivityContextKey{}).(func()); ok {
+		notify()
+	}
 }
 
 func (w *firstOutputWatchdog) Stop() {

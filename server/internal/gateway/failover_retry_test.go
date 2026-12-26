@@ -84,10 +84,12 @@ func TestInPlaceRetryDelayFor(t *testing.T) {
 	cases := []struct {
 		name     string
 		result   gatewayAttemptResult
+		image    bool
 		deadline time.Time
 		want     bool
 	}{
 		{name: "server error", result: server, deadline: later, want: true},
+		{name: "image request", result: server, image: true, deadline: later},
 		{name: "short budget", result: server, deadline: time.Now().Add(5 * time.Second)},
 		{name: "long hint", result: hinted, deadline: later},
 		{name: "rate limit", result: gatewayAttemptResult{statusCode: 429, upstreamStatusCode: 429, errorType: upstreamTransientErrorType}, deadline: later},
@@ -95,7 +97,7 @@ func TestInPlaceRetryDelayFor(t *testing.T) {
 		{name: "bad request", result: gatewayAttemptResult{statusCode: 400, errorType: "upstream_http_error"}, deadline: later},
 	}
 	for _, tc := range cases {
-		if _, got := inPlaceRetryDelayFor(resolverCooldownCandidate("openai"), tc.result, tc.deadline); got != tc.want {
+		if _, got := inPlaceRetryDelayFor(resolverCooldownCandidate("openai"), tc.result, tc.image, tc.deadline); got != tc.want {
 			t.Errorf("%s: retry = %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -109,6 +111,11 @@ func TestRoundFailures(t *testing.T) {
 	unhinted := limited
 	unhinted.retryAfterSeconds = 0
 	timeout := gatewayAttemptResult{statusCode: http.StatusBadGateway, errorType: "upstream_timeout"}
+	unreachable := gatewayAttemptResult{statusCode: http.StatusBadGateway, errorType: "upstream_transport_error"}
+	dropped := unreachable
+	dropped.upstreamConnectionObserved = true
+	badGateway := gatewayAttemptResult{statusCode: 502, upstreamStatusCode: 502, errorType: "upstream_http_error"}
+	overloaded := gatewayAttemptResult{statusCode: 503, upstreamStatusCode: 503, errorType: "upstream_http_error"}
 	cases := []struct {
 		name                string
 		results             []gatewayAttemptResult
@@ -118,9 +125,14 @@ func TestRoundFailures(t *testing.T) {
 	}{
 		{name: "rate limit waits past the key cooldown", results: []gatewayAttemptResult{limited}, waitable: true, onlyLimit: true, delay: 5 * time.Second},
 		{name: "rate limit without a hint", results: []gatewayAttemptResult{unhinted}},
-		{name: "shortest hint wins", results: []gatewayAttemptResult{limited, timeout}, waitable: true, delay: 2 * time.Second},
-		{name: "timeout", results: []gatewayAttemptResult{timeout}, waitable: true, delay: 2 * time.Second},
-		{name: "ambiguous image failure", results: []gatewayAttemptResult{timeout}, image: true},
+		{name: "shortest hint wins", results: []gatewayAttemptResult{limited, unreachable}, waitable: true, delay: 2 * time.Second},
+		{name: "connection failure", results: []gatewayAttemptResult{unreachable}, waitable: true, delay: 2 * time.Second},
+		{name: "connection lost after sending", results: []gatewayAttemptResult{dropped}},
+		{name: "timeout", results: []gatewayAttemptResult{timeout}},
+		{name: "timeout does not block other seats", results: []gatewayAttemptResult{timeout, unreachable}, waitable: true, delay: 2 * time.Second},
+		{name: "bad gateway", results: []gatewayAttemptResult{badGateway}, waitable: true, delay: 2 * time.Second},
+		{name: "image bad gateway", results: []gatewayAttemptResult{badGateway}, image: true},
+		{name: "image overload", results: []gatewayAttemptResult{overloaded}, image: true, waitable: true, delay: 2 * time.Second},
 		{name: "model missing", results: []gatewayAttemptResult{{statusCode: 404, errorType: "upstream_http_error"}}},
 	}
 	for _, tc := range cases {

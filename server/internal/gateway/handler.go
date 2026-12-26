@@ -41,6 +41,7 @@ type Handler struct {
 	timeZone             config.TimeZone
 	cacheObservationKey  []byte
 	sleep                func(context.Context, time.Duration) bool
+	activeStreamTimeout  time.Duration
 	jitter               *cooldownJitter
 	successes            *recentSuccesses
 	affinities           *routeAffinityStore

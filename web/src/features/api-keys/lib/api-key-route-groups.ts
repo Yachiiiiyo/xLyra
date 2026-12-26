@@ -18,12 +18,12 @@ export function automaticRouteGroups(groups: RouteGroup[], values: ScopeValues) 
 }
 
 export function isRouteGroupOnlyScope(values: ScopeValues) {
-  return values.modelPolicy === 'allow_list' && values.siteModelIds.length === 0 && values.routeGroupIds.length > 0
+  return values.modelPolicy === 'allow_list' && values.siteModelIds.length === 0 && (values.routeGroupIds?.length ?? 0) > 0
 }
 
 export function mappingTargetGroupNames(groups: RouteGroup[], values: ScopeValues) {
   const automatic = new Set(automaticRouteGroups(groups, values).map((group) => group.id))
-  const selected = new Set(values.routeGroupIds)
+  const selected = new Set(values.routeGroupIds ?? [])
   return [...new Set(groups
     .filter((group) => group.enabled && (automatic.has(group.id) || selected.has(group.id)))
     .map((group) => group.model_name))]

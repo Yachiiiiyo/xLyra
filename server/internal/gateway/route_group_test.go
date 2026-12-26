@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"xlyra/server/internal/credential"
+	routeengine "xlyra/server/internal/router"
 	"xlyra/server/internal/store"
 )
 
@@ -239,5 +241,55 @@ func TestModelsListRouteGroups(t *testing.T) {
 				t.Fatalf("models = %v, want %v", ids, tc.want)
 			}
 		})
+	}
+}
+
+func TestUnavailablePinnedKeyDoesNotCoolTheSiteModel(t *testing.T) {
+	t.Parallel()
+
+	for name, pinned := range map[string]bool{"pinned seat": true, "whole model": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newRouteGroupFixture(t, chatSite("a", attemptReply{body: attemptChatOK}))
+			f.member("m-a")
+			plan, err := f.handler.router.Plan(context.Background(), routeengine.CandidateQuery{GroupID: f.group.ID, EndpointType: "openai"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			candidate := plan.Selected
+			if pinned {
+				gone := uuid.New()
+				candidate.Group.PinnedCredentialID = &gone
+			}
+			f.mu.Lock()
+			f.keysGone = !pinned
+			f.mu.Unlock()
+			request := gatewayRequest{DownstreamPath: gatewayEndpointChatCompletions, RequestedModel: "team-model", Payload: map[string]any{"model": "team-model", "messages": []any{}}}
+			result := f.handler.forwardGatewayRequest(context.Background(), httptest.NewRecorder(), "req-pin", 1, f.harness.apiKey.ID, plan.CanonicalModel.ID, candidate, request, nil, openAIChatProtocolAdapter{})
+			f.handler.cooldownAfterFailure(context.Background(), candidate, result)
+
+			if result.errorType != "upstream_credential_unavailable" || len(f.calls()) != 0 {
+				t.Fatalf("result = %#v calls = %v", result, f.calls())
+			}
+			if got := countEvents(f.events(), "cooldown "); (got == 0) != pinned {
+				t.Fatalf("cooldowns = %d, events = %v", got, f.events())
+			}
+		})
+	}
+}
+
+func TestEmptyRouteGroupKeepsTheModelListed(t *testing.T) {
+	t.Parallel()
+
+	f := newRouteGroupFixture(t, chatSite("a", attemptReply{body: attemptChatOK}))
+	groups, err := f.handler.usableRouteGroups(context.Background(), f.harness.apiKey)
+	if err != nil || len(groups.groups) != 0 {
+		t.Fatalf("empty group listed: %v err = %v", groups.groups, err)
+	}
+	f.member("m-a")
+	groups, err = f.handler.usableRouteGroups(context.Background(), f.harness.apiKey)
+	if err != nil || len(groups.groups) != 1 {
+		t.Fatalf("groups = %v err = %v", groups.groups, err)
 	}
 }

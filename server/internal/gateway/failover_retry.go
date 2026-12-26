@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"math/rand"
+	"net/http"
 	"time"
 
 	routeengine "xlyra/server/internal/router"
@@ -29,8 +30,8 @@ func fitsFailoverBudget(wait time.Duration, deadline time.Time) bool {
 	return !time.Now().Add(wait + failoverMinAttemptBudget).After(deadline)
 }
 
-func inPlaceRetryDelayFor(candidate routeengine.Candidate, result gatewayAttemptResult, deadline time.Time) (time.Duration, bool) {
-	if rateLimitedStatus(result) || result.retryAfterSeconds > inPlaceRetryMaxHint || !failureVerdictFor(candidate, result).RetryInPlace {
+func inPlaceRetryDelayFor(candidate routeengine.Candidate, result gatewayAttemptResult, imageRequest bool, deadline time.Time) (time.Duration, bool) {
+	if imageRequest || rateLimitedStatus(result) || result.retryAfterSeconds > inPlaceRetryMaxHint || !failureVerdictFor(candidate, result).RetryInPlace {
 		return 0, false
 	}
 	delay := inPlaceRetryDelay + time.Duration(rand.Int63n(int64(inPlaceRetryJitter)))
@@ -60,7 +61,7 @@ func (f *roundFailures) add(candidate routeengine.Candidate, result gatewayAttem
 	} else if !verdict.Transient {
 		return
 	}
-	if imageRequest && bridgeImageFailureIsAmbiguous(result.errorType) {
+	if replayUnsafe(result, imageRequest) {
 		return
 	}
 	readyAt := time.Now().Add(hint)
@@ -76,6 +77,22 @@ func (f roundFailures) onlyRateLimits() bool {
 
 func (f roundFailures) replanDelay(replans int) time.Duration {
 	return max(failoverReplanBaseDelay<<replans, time.Until(f.earliestAt)) + time.Duration(rand.Int63n(int64(failoverReplanJitter)))
+}
+
+func replayUnsafe(result gatewayAttemptResult, imageRequest bool) bool {
+	switch result.errorType {
+	case "upstream_timeout", "upstream_response_read_failed":
+		return true
+	case "upstream_transport_error":
+		return result.upstreamConnectionObserved
+	case upstreamTransientErrorType:
+		return false
+	}
+	if upstreamStreamFailure(result) {
+		return true
+	}
+	return imageRequest && result.upstreamStatusCode >= http.StatusInternalServerError &&
+		result.upstreamStatusCode != http.StatusServiceUnavailable && result.upstreamStatusCode != 529
 }
 
 func requestRejected(candidate routeengine.Candidate, result gatewayAttemptResult) bool {

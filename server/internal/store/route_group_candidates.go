@@ -197,6 +197,9 @@ func usableRouteKeys(row RouteCandidateRow, static routeStatic, dynamic routeDyn
 		if !ok || credential.SiteID != row.SiteID || !IsModelBoundCredentialType(credential.CredentialType) || !binding.Available || !binding.Enabled {
 			continue
 		}
+		if len(row.SupportedEndpointTypes) > 0 && len(binding.EffectiveEndpointTypes(row.SupportedEndpointTypes)) == 0 {
+			continue
+		}
 		state := states[credential.ID]
 		if credentialUsable(credential) && credentialStateUsableForCredentialAt(credential, state, now) && !credentialCooling(dynamic.cooldowns, row.SiteID, row.SiteModelID, credential.ID) {
 			items[credential.ID] = GatewayCredential{Credential: credential, State: state, GroupName: state.GroupName, ModelUpdatedAt: binding.UpdatedAt}

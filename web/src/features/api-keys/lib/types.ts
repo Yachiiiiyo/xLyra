@@ -10,7 +10,7 @@ export type APIKeyFormValues = {
   siteGroupIds: string[]
   modelPolicy: 'allow_all' | 'allow_list'
   siteModelIds: string[]
-  routeGroupIds: string[]
+  routeGroupIds?: string[]
   modelMappings: ModelRule[]
   imageBridgeEnabled: boolean
   imageBridgeModel: string

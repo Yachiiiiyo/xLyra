@@ -94,16 +94,18 @@ func (h Handler) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, http.StatusInternalServerError, "api_key_list_failed", "failed to list api keys")
 		return
 	}
-	routeGroupIDs, routeGroupErr := h.auth.AllAPIKeyRouteGroupIDs(r.Context())
+	routeGroupIDs, err := h.auth.AllAPIKeyRouteGroupIDs(r.Context())
+	if err != nil {
+		h.writeError(w, r, http.StatusInternalServerError, "api_key_list_failed", "failed to list api keys")
+		return
+	}
 	payloadItems := make([]map[string]any, 0, len(items))
 	for _, item := range items {
 		if item.APIKey.KeyKind == store.APIKeyKindAgentInternal && !includeInternal {
 			continue
 		}
 		payload := h.apiKeyPayloadWithRateLimit(item.APIKey, item.Models, item.Sites, item.Groups, false, item.RateLimit)
-		if routeGroupErr == nil {
-			payload["route_group_ids"] = uuidStrings(routeGroupIDs[item.APIKey.ID])
-		}
+		payload["route_group_ids"] = uuidStrings(routeGroupIDs[item.APIKey.ID])
 		payloadItems = append(payloadItems, payload)
 	}
 	h.writeItems(w, http.StatusOK, payloadItems, map[string]any{"count": len(payloadItems)})

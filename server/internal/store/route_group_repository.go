@@ -183,6 +183,14 @@ func (r RouteGroupRepository) Members(ctx context.Context, groupIDs ...uuid.UUID
 	return items, nil
 }
 
+func (r RouteGroupRepository) HasMembers(ctx context.Context, groupID uuid.UUID) (bool, error) {
+	var items []RouteGroupMember
+	if err := r.db.WithContext(ctx).Where(&RouteGroupMember{GroupID: groupID}).Limit(1).Find(&items).Error; err != nil {
+		return false, fmt.Errorf("check route group members: %w", err)
+	}
+	return len(items) > 0, nil
+}
+
 func (r RouteGroupRepository) Rules(ctx context.Context, groupIDs ...uuid.UUID) ([]RouteGroupRule, error) {
 	if len(groupIDs) == 0 {
 		return nil, nil

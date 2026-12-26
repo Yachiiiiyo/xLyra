@@ -207,10 +207,9 @@ func siteSideFailure(result gatewayAttemptResult) bool {
 
 func transientSiteFailure(result gatewayAttemptResult) (transient bool, retryInPlace bool) {
 	switch {
-	case result.errorType == "upstream_stream_preoutput_too_large":
+	case replayUnsafe(result, false):
 		return false, false
-	case result.errorType == "upstream_timeout" || result.errorType == "upstream_transport_error" ||
-		result.errorType == "upstream_response_read_failed" || upstreamStreamFailure(result):
+	case result.errorType == "upstream_transport_error":
 		return true, false
 	case result.errorType == upstreamTransientErrorType || result.upstreamStatusCode >= http.StatusInternalServerError:
 		return true, true

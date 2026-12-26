@@ -63,6 +63,7 @@ func holdUpstreamPreOutput(
 		}
 		line, oversized, err := readPreOutputLine(reader)
 		if len(line) > 0 {
+			noteUpstreamActivity(ctx)
 			if capture.firstByteLatency == 0 {
 				capture.firstByteLatency = time.Since(startedAt).Milliseconds()
 			}

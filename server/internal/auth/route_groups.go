@@ -21,11 +21,16 @@ func RouteGroupUsable(group store.RouteGroup, restricted bool, selected bool) bo
 }
 
 func (s *Service) enabledRouteGroup(ctx context.Context, name string) (store.RouteGroup, bool, error) {
-	group, found, err := store.NewRouteGroupRepository(s.db).FindByModelName(ctx, catalog.NormalizeModelKey(name))
+	repo := store.NewRouteGroupRepository(s.db)
+	group, found, err := repo.FindByModelName(ctx, catalog.NormalizeModelKey(name))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return store.RouteGroup{}, false, nil
 	}
 	if err != nil || !found || !group.Enabled {
+		return store.RouteGroup{}, false, err
+	}
+	hasMembers, err := repo.HasMembers(ctx, group.ID)
+	if err != nil || !hasMembers {
 		return store.RouteGroup{}, false, err
 	}
 	return group, true, nil

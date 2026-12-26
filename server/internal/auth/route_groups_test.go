@@ -18,6 +18,7 @@ func TestResolveAPIKeyRouteAccessForRouteGroups(t *testing.T) {
 		name        string
 		access      string
 		disabled    bool
+		empty       bool
 		modelPolicy string
 		sitePolicy  string
 		selected    bool
@@ -36,6 +37,7 @@ func TestResolveAPIKeyRouteAccessForRouteGroups(t *testing.T) {
 		{name: "selected restricted selected with empty allow list", access: "selected", modelPolicy: "allow_list", selected: true, wantGroup: true},
 		{name: "same name falls back to model rules", access: "selected", modelPolicy: "allow_list", sameName: true, wantErr: ErrModelNotAllowed},
 		{name: "same name falls back to model", access: "selected", sameName: true},
+		{name: "empty group falls back to model", access: "all", empty: true, sameName: true},
 		{name: "disabled group is ignored", access: "all", disabled: true, sameName: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -48,6 +50,10 @@ func TestResolveAPIKeyRouteAccessForRouteGroups(t *testing.T) {
 					*dest = key
 				case *[]store.RouteGroup:
 					*dest = []store.RouteGroup{group}
+				case *[]store.RouteGroupMember:
+					if !tc.empty {
+						*dest = []store.RouteGroupMember{{ID: uuid.New(), GroupID: group.ID}}
+					}
 				case *[]store.APIKeyRouteGroupPermission:
 					if tc.selected {
 						*dest = []store.APIKeyRouteGroupPermission{{APIKeyID: key.ID, RouteGroupID: group.ID}}
@@ -97,6 +103,8 @@ func TestModelMappingTargetMayBeUsableRouteGroup(t *testing.T) {
 		switch dest := tx.Statement.Dest.(type) {
 		case *[]store.RouteGroup:
 			*dest = []store.RouteGroup{group}
+		case *[]store.RouteGroupMember:
+			*dest = []store.RouteGroupMember{{ID: uuid.New(), GroupID: group.ID}}
 		case *[]store.APIKeyRouteGroupPermission:
 		default:
 			tx.AddError(gorm.ErrRecordNotFound)

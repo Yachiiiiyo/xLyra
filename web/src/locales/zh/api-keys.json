@@ -269,6 +269,7 @@
       "placeholder": "选择路由组",
       "search": "搜索路由组",
       "empty": "暂无路由组",
+      "unavailable": "未能读取该密钥的路由组，保存时会保持原有设置。",
       "disabled": "已停用",
       "unrestricted": "对所有 Key 开放的已启用路由组会自动包含。",
       "automatic": "已自动包含：{{names}}",

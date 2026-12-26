@@ -52,7 +52,7 @@ export function formValuesFromAPIKey(apiKey: DownstreamAPIKey | null): APIKeyFor
     siteGroupIds: enabledSiteGroupIds(apiKey),
     modelPolicy,
     siteModelIds: apiKey.model_policy === 'allow_list' ? enabledSiteModelIds(apiKey) : [],
-    routeGroupIds: apiKey.route_group_ids ?? [],
+    routeGroupIds: apiKey.route_group_ids ?? undefined,
     modelMappings: apiKey.model_mappings ?? [],
     imageBridgeEnabled: apiKey.image_tool_bridge?.enabled ?? false,
     imageBridgeModel: apiKey.image_tool_bridge?.model ?? '',

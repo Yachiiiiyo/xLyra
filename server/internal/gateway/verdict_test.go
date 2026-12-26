@@ -52,10 +52,10 @@ func TestFailureVerdictForTable(t *testing.T) {
 		{name: "model missing", result: status(404), scope: model, next: true, hasCooling: true},
 		{name: "server error", result: status(500), scope: model, transient: true, retry: true, breaker: true, hasCooling: true},
 		{name: "overloaded", result: typed(408, upstreamTransientErrorType), scope: model, transient: true, retry: true, breaker: true, hasCooling: true},
-		{name: "timeout", result: typed(502, "upstream_timeout"), scope: model, transient: true, breaker: true, hasCooling: true},
+		{name: "timeout", result: typed(502, "upstream_timeout"), scope: model, breaker: true, hasCooling: true},
 		{name: "connection failure", result: typed(502, "upstream_transport_error"), scope: model, transient: true, breaker: true, hasCooling: true},
-		{name: "stream broken", result: typed(502, "upstream_stream_eof"), scope: model, transient: true, breaker: true, hasCooling: true},
-		{name: "first output timeout", result: typed(502, upstreamFirstOutputTimeoutErrorType), scope: model, transient: true, breaker: true, hasCooling: true},
+		{name: "stream broken", result: typed(502, "upstream_stream_eof"), scope: model, breaker: true, hasCooling: true},
+		{name: "first output timeout", result: typed(502, upstreamFirstOutputTimeoutErrorType), scope: model, breaker: true, hasCooling: true},
 		{name: "transform failed", result: typed(502, "upstream_response_transform_failed"), scope: model, hasCooling: true},
 		{name: "credential unavailable", result: typed(502, "upstream_credential_unavailable"), scope: model, hasCooling: true},
 		{name: "bad request", result: status(400), scope: request},
@@ -210,7 +210,9 @@ func TestForbiddenCooldownIsHeldPerRequest(t *testing.T) {
 		calls int
 		want  []string
 	}{
-		{name: "second key also forbidden", keys: []string{"", ""}, first: []attemptReply{forbidden, forbidden, ok}, calls: 2},
+		{name: "every key forbidden", keys: []string{"", ""}, first: []attemptReply{forbidden}, calls: 3},
+		{name: "third key succeeds", keys: []string{"", ""}, first: []attemptReply{forbidden, forbidden, ok}, calls: 3, want: []string{"a upstream_credential_forbidden", "a upstream_credential_forbidden"}},
+		{name: "third key fails on the model", keys: []string{"", ""}, first: []attemptReply{forbidden, forbidden, failing(500, attemptServerError)}, calls: 4, want: []string{"a upstream_http_error"}},
 		{name: "second key succeeds", keys: []string{""}, first: []attemptReply{forbidden, ok}, calls: 2, want: []string{"a upstream_credential_forbidden"}},
 		{name: "second key fails on the model", keys: []string{""}, first: []attemptReply{forbidden, failing(500, attemptServerError)}, calls: 3, want: []string{"a upstream_credential_forbidden", "a upstream_http_error"}},
 		{name: "second key cannot be decrypted", keys: []string{"broken"}, first: []attemptReply{forbidden}, calls: 1, want: []string{"a upstream_credential_forbidden", "a upstream_credential_decrypt_failed"}},
@@ -232,7 +234,7 @@ func TestForbiddenCooldownIsHeldPerRequest(t *testing.T) {
 		f := newAttemptFixture(t, keyedSite("a", []string{"", ""}, forbidden), chatSite("b", chatStreamOK("fine")))
 		recorder := f.chat(attemptChatStream)
 
-		if !strings.Contains(recorder.Body.String(), "fine") || countEvents(f.events(), "call a ") != 2 {
+		if !strings.Contains(recorder.Body.String(), "fine") || countEvents(f.events(), "call a ") != 3 {
 			t.Errorf("body=%s trace=%q", recorder.Body.String(), f.events())
 		}
 		assertCooldowns(t, f)

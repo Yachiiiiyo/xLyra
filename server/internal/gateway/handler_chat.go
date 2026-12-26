@@ -289,7 +289,7 @@ func (h Handler) serveEndpoint(
 	var retainedRateLimitFailure *gatewayAttemptResult
 	var skips chatCandidateSkips
 	made, replans, firstRound := 0, 0, true
-	rejectedBy := map[uuid.UUID]bool{}
+	skipOnReplan := map[uuid.UUID]bool{}
 	imageRequest := request.DownstreamPath == gatewayEndpointImagesGenerations || request.DownstreamPath == gatewayEndpointImagesEdits ||
 		request.Canonical != nil && request.Canonical.Image != nil
 	for {
@@ -330,7 +330,7 @@ func (h Handler) serveEndpoint(
 				if !retryLead || index != 0 {
 					return 0, false
 				}
-				return inPlaceRetryDelayFor(candidate, result, failoverDeadline)
+				return inPlaceRetryDelayFor(candidate, result, imageRequest, failoverDeadline)
 			},
 			settle: func(candidate routeengine.Candidate, result gatewayAttemptResult, _ int) attemptStep {
 				if result.success {
@@ -340,8 +340,8 @@ func (h Handler) serveEndpoint(
 				roundFailure = &result
 				retainedRateLimitFailure = retainUpstreamRateLimitFailure(retainedRateLimitFailure, result)
 				failures.add(candidate, result, imageRequest)
-				if requestRejected(candidate, result) {
-					rejectedBy[candidate.Model.SiteModelID] = true
+				if requestRejected(candidate, result) || replayUnsafe(result, imageRequest) {
+					skipOnReplan[candidate.Model.SiteModelID] = true
 				}
 				return attemptNext
 			},
@@ -403,7 +403,7 @@ func (h Handler) serveEndpoint(
 				if next.failure == nil {
 					adoptPlan(ctx, next)
 					attempts = slices.DeleteFunc(attempts, func(candidate routeengine.Candidate) bool {
-						return rejectedBy[candidate.Model.SiteModelID]
+						return skipOnReplan[candidate.Model.SiteModelID]
 					})
 					continue
 				}

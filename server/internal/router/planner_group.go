@@ -58,6 +58,10 @@ func (c Candidate) AllowsCredential(id uuid.UUID) bool {
 	return !slices.Contains(c.Group.ExcludedCredentialIDs, id)
 }
 
+func (c Candidate) RestrictsCredentials() bool {
+	return c.Group != nil && (c.Group.PinnedCredentialID != nil || len(c.Group.ExcludedCredentialIDs) > 0)
+}
+
 type groupStrategy func(seats []Candidate, options strategyOptions) []Candidate
 
 type strategyOptions struct {

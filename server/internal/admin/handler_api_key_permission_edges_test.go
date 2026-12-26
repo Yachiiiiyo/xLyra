@@ -54,6 +54,21 @@ func TestListAPIKeysOfflineDefaultAndSyncViews(t *testing.T) {
 	}
 }
 
+func TestListAPIKeysReportsRouteGroupLookupFailure(t *testing.T) {
+	t.Parallel()
+
+	db := adminGormWithCallbacks(t, adminGormCallbacks{
+		query: func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*[]store.APIKeyRouteGroupPermission); ok {
+				tx.AddError(fmt.Errorf("lookup failed"))
+			}
+		},
+	})
+	handler := Handler{auth: auth.NewService(db, adminTestMasterKey)}
+	rec := adminPerform(handler.ListAPIKeys, adminTestRequest(http.MethodGet, "/api/v1/api-keys", ""))
+	adminAssertStatus(t, rec, http.StatusInternalServerError)
+}
+
 func TestListAPIKeysIncludesInternalKeyWhenRequested(t *testing.T) {
 	t.Parallel()
 
@@ -219,6 +234,8 @@ func offlineAPIKeyPermissionHandler(t *testing.T, apiKey store.APIKey) Handler {
 			case *[]store.APIKeySitePermission:
 				*dest = nil
 			case *[]store.APIKeySiteGroupPermission:
+				*dest = nil
+			case *[]store.APIKeyRouteGroupPermission:
 				*dest = nil
 			case *[]store.SiteGroup:
 				*dest = nil
