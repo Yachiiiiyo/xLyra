@@ -40,6 +40,7 @@ type routeGroupRequest struct {
 	Access               string                    `json:"access"`
 	Affinity             string                    `json:"affinity"`
 	FirstOutputTimeoutMS *int                      `json:"first_output_timeout_ms"`
+	MaxAttempts          *int                      `json:"max_attempts"`
 	Members              []routeGroupMemberRequest `json:"members"`
 	APIKeyIDs            *[]string                 `json:"api_key_ids"`
 	Rules                *[]routeGroupRuleRequest  `json:"rules"`
@@ -256,6 +257,7 @@ func (h Handler) routeGroupInput(w http.ResponseWriter, r *http.Request) (routee
 		Access:               payload.Access,
 		Affinity:             payload.Affinity,
 		FirstOutputTimeoutMS: payload.FirstOutputTimeoutMS,
+		MaxAttempts:          payload.MaxAttempts,
 	}
 	for _, member := range payload.Members {
 		input.Members = append(input.Members, routeengine.RouteGroupMemberInput{
@@ -350,6 +352,7 @@ func routeGroupPayload(view routeengine.RouteGroupView) map[string]any {
 		"access":                  group.Access,
 		"affinity":                group.AffinityMode(),
 		"first_output_timeout_ms": group.FirstOutputTimeoutMS,
+		"max_attempts":            group.AttemptLimit(),
 		"overrides_model":         view.OverridesModel,
 		"created_at":              timeString(group.CreatedAt),
 		"updated_at":              timeString(group.UpdatedAt),

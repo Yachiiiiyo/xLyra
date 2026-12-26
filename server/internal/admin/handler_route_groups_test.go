@@ -47,7 +47,11 @@ func TestRouteGroupInputDecoding(t *testing.T) {
 		return input, ok, recorder.Code
 	}
 	input, ok, _ := decode(`{"name":"g","model_name":"m","members":[{"tier":1,"weight":2,"canonical_model_id":"` + model + `","site_model_id":null},{"tier":1,"weight":1,"enabled":false,"canonical_model_id":"` + model + `"}]}`)
-	if !ok || !input.Enabled || !input.Members[0].Enabled || input.Members[1].Enabled || input.Members[0].CanonicalModelID.String() != model || input.APIKeyIDs != nil {
+	if !ok || !input.Enabled || !input.Members[0].Enabled || input.Members[1].Enabled || input.Members[0].CanonicalModelID.String() != model || input.APIKeyIDs != nil || input.MaxAttempts != nil {
+		t.Fatalf("input = %#v", input)
+	}
+	input, ok, _ = decode(`{"max_attempts":3}`)
+	if !ok || input.MaxAttempts == nil || *input.MaxAttempts != 3 {
 		t.Fatalf("input = %#v", input)
 	}
 	input, ok, _ = decode(`{"enabled":false,"api_key_ids":[]}`)

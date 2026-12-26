@@ -196,7 +196,8 @@
       "strategy": "Load balancing",
       "affinity": "Session stickiness",
       "timeout": "First output timeout (s)",
-      "timeoutPlaceholder": "Use site setting"
+      "timeoutPlaceholder": "Use site setting",
+      "maxAttempts": "Max attempts per round"
     },
     "strategies": {
       "smart": "Smart",
@@ -246,7 +247,7 @@
       "restore": "Clear simulated failure",
       "hit": "Hit",
       "failed": "Failed",
-      "budget": "Up to {{count}} attempts per request",
+      "budget": "Up to {{count}} attempts per round",
       "empty": "No usable sites yet",
       "none": "No site available"
     },
@@ -271,6 +272,7 @@
       "modelsRequired": "Select a model",
       "sitesRequired": "Select sites for every model",
       "timeoutRange": "Enter 1 to 600 seconds, or leave empty",
+      "attemptsRange": "Enter a whole number from 1 to 20",
       "membersTooMany": "Up to 200 members",
       "tokens": "Enter a whole number of 0 or more"
     },

@@ -36,7 +36,7 @@ function modelLevels(model: ModelDraft, catalog: RouteGroupCatalog | undefined) 
   })).filter((level) => level.length)
 }
 
-export function planRoute(models: ModelDraft[], rule: RuleDraft | undefined, catalog: RouteGroupCatalog | undefined): PlanStep[] {
+export function planRoute(models: ModelDraft[], rule: RuleDraft | undefined, catalog: RouteGroupCatalog | undefined, budget = ATTEMPT_BUDGET): PlanStep[] {
   let runs: Run[] = models.map((model) => ({ modelKey: model.key, levels: modelLevels(model, catalog) }))
   if (rule?.scope === 'model') {
     runs = [...runs.filter((run) => run.modelKey === rule.modelKey), ...runs.filter((run) => run.modelKey !== rule.modelKey)]
@@ -61,7 +61,7 @@ export function planRoute(models: ModelDraft[], rule: RuleDraft | undefined, cat
   const rowSeats = new Map<string, number>()
   for (const seat of merged.flatMap((run) => run.levels.flat())) rowSeats.set(seat.rowKey, (rowSeats.get(seat.rowKey) ?? 0) + 1)
 
-  let left = ATTEMPT_BUDGET
+  let left = budget
   let order = 0
   return merged.flatMap((run, index) => {
     const taken = new Map<string, number>()

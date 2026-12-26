@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	groupAttemptCap       = 6
 	groupAttemptPerMember = 3
 	groupReservedModels   = 2
 )
@@ -234,7 +233,7 @@ func planGroupCandidates(input groupPlanInput) planResult {
 		}
 		result.Pick = groupPick(ordered, group.Strategy, query)
 	}
-	ordered = capSeatsPerMember(reserveFallbackModels(ordered))
+	ordered = capSeatsPerMember(reserveFallbackModels(ordered, group.AttemptLimit()))
 	for index := range ordered {
 		ordered[index].Rank = index + 1
 	}
@@ -655,7 +654,7 @@ func pickRuleTarget(ordered []Candidate, prefix []Candidate, target ruleTarget, 
 	return RoutePick{Mode: RoutePickRule, TierSize: groupPick(lead, strategy, query).TierSize}
 }
 
-func reserveFallbackModels(seats []Candidate) []Candidate {
+func reserveFallbackModels(seats []Candidate, limit int) []Candidate {
 	warm := 0
 	for warm < len(seats) && !seats[warm].Cooling {
 		warm++
@@ -683,12 +682,12 @@ func reserveFallbackModels(seats []Candidate) []Candidate {
 		runs = append(runs, seats[start:end])
 		start = end
 	}
-	if len(runs) < 2 || warm <= groupAttemptCap {
+	if len(runs) < 2 || warm <= limit {
 		return seats
 	}
 	result := make([]Candidate, 0, len(seats))
 	surplus := []Candidate{}
-	left := groupAttemptCap
+	left := limit
 	for index, run := range runs {
 		reserved := min(groupReservedModels, len(runs)-index-1)
 		quota := min(len(run), max(min(left, 1), left-reserved))

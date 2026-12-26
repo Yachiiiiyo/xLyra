@@ -77,6 +77,7 @@ export type RouteGroup = {
   affinity?: RouteGroupAffinity
   rules?: RouteGroupRule[] | null
   first_output_timeout_ms?: number | null
+  max_attempts?: number | null
   overrides_model?: boolean
   created_at?: string
   updated_at?: string
@@ -103,6 +104,7 @@ export type RouteGroupInput = {
   access: RouteGroupAccess
   affinity: RouteGroupAffinity
   first_output_timeout_ms: number | null
+  max_attempts: number
   members: RouteGroupMemberInput[]
   rules: RouteGroupRuleInput[]
   api_key_ids?: string[]

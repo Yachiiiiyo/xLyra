@@ -389,7 +389,7 @@ func selectionPlan(result routeResult, failoverLimit int) (SelectionPlan, error)
 	if failoverLimit <= 0 {
 		failoverLimit = 3
 		if result.Group != nil {
-			failoverLimit = groupAttemptCap - 1
+			failoverLimit = result.Group.AttemptLimit() - 1
 		}
 	}
 

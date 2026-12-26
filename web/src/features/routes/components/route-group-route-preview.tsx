@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton'
 import type { RouteGroupCatalog } from '@/features/routes/lib/route-group-catalog'
 import type { RuleDraft } from '@/features/routes/lib/route-group-form'
-import { ATTEMPT_BUDGET, planRoute, type PlanStep } from '@/features/routes/lib/route-group-plan'
+import { planRoute, type PlanStep } from '@/features/routes/lib/route-group-plan'
 import { ruleKind, ruleSummary } from '@/features/routes/lib/route-group-rules'
 import { modelName, type ModelDraft } from '@/features/routes/lib/route-group-sites'
 import { cn } from '@/lib/utils'
@@ -15,17 +15,19 @@ export function RouteGroupRoutePreview({
   models,
   rules,
   catalog,
+  maxAttempts,
 }: {
   models: ModelDraft[]
   rules: RuleDraft[]
   catalog: RouteGroupCatalog | undefined
+  maxAttempts: number
 }) {
   const { t } = useTranslation('routes')
   const [down, setDown] = useState<string[]>([])
   const [selected, setSelected] = useState('none')
   const active = rules.filter((rule) => rule.enabled)
   const rule = active.find((item) => item.key === selected)
-  const steps = catalog ? planRoute(models, rule, catalog) : []
+  const steps = catalog ? planRoute(models, rule, catalog, maxAttempts) : []
   const hit = steps.find((step) => step.reach && !down.includes(step.siteId))
   const answers = steps.filter((step) => hit && step.reach && step.modelKey === hit.modelKey && step.rank === hit.rank && !down.includes(step.siteId))
   const runs = steps.filter((step) => step.reach).reduce<PlanStep[][]>((result, step) => {
@@ -80,7 +82,7 @@ export function RouteGroupRoutePreview({
           })}
         </div>
       ))}
-      {steps.some((step) => !step.reach) ? <p className="text-footnote text-label-3">{t('groups.preview.budget', { count: ATTEMPT_BUDGET })}</p> : null}
+      {steps.some((step) => !step.reach) ? <p className="text-footnote text-label-3">{t('groups.preview.budget', { count: maxAttempts })}</p> : null}
       {catalog && !steps.length ? <p className="py-6 text-center text-callout text-label-3">{t('groups.preview.empty')}</p> : null}
       {steps.length && !hit ? <p className="text-callout text-danger">{t('groups.preview.none')}</p> : null}
     </aside>

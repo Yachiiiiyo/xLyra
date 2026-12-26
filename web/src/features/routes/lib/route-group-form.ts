@@ -10,6 +10,7 @@ import type {
   RouteGroupRuleScope,
   RouteGroupStrategy,
 } from '@/features/routes/api/route-groups'
+import { ATTEMPT_BUDGET } from '@/features/routes/lib/route-group-plan'
 import { parseTokens, ruleKind } from '@/features/routes/lib/route-group-rules'
 import type { ModelDraft, SiteRow } from '@/features/routes/lib/route-group-sites'
 
@@ -35,6 +36,7 @@ export type RouteGroupDraft = {
   strategy: RouteGroupStrategy
   affinity: RouteGroupAffinity
   timeoutSeconds: string
+  maxAttempts: string
   access: RouteGroupAccess
   apiKeyIds: string[]
   rules: RuleDraft[]
@@ -46,6 +48,7 @@ export type RouteGroupDraftErrors = {
   models?: 'modelsRequired'
   sites?: string[]
   timeout?: 'timeoutRange'
+  attempts?: 'attemptsRange'
   members?: 'membersTooMany'
   tokens?: string[]
 }
@@ -130,6 +133,7 @@ export function draftFromGroup(group: RouteGroup | null): RouteGroupDraft {
     strategy,
     affinity: group?.affinity || 'auto',
     timeoutSeconds: group?.first_output_timeout_ms == null ? '' : String(group.first_output_timeout_ms / 1000),
+    maxAttempts: String(group?.max_attempts || ATTEMPT_BUDGET),
     access: group?.access ?? 'all',
     apiKeyIds: (group?.api_keys ?? []).map((apiKey) => apiKey.id),
     rules,
@@ -188,6 +192,12 @@ function parseTimeoutMs(value: string): number | null | false {
   return Number.isFinite(parsed) && parsed >= 1000 && parsed <= 600000 ? parsed : false
 }
 
+export function parseMaxAttempts(value: string): number | null {
+  const trimmed = value.trim()
+  const parsed = Number(trimmed)
+  return /^\d+$/.test(trimmed) && parsed >= 1 && parsed <= 20 ? parsed : null
+}
+
 export function validateDraft(draft: RouteGroupDraft) {
   const errors: RouteGroupDraftErrors = {}
   if (!draft.modelName.trim()) errors.modelName = 'modelNameRequired'
@@ -195,6 +205,7 @@ export function validateDraft(draft: RouteGroupDraft) {
   const empty = draft.models.filter((model) => !model.sites.length).map((model) => model.key)
   if (empty.length) errors.sites = empty
   if (parseTimeoutMs(draft.timeoutSeconds) === false) errors.timeout = 'timeoutRange'
+  if (parseMaxAttempts(draft.maxAttempts) === null) errors.attempts = 'attemptsRange'
   if (sentRows(draft).length > MAX_MEMBERS) errors.members = 'membersTooMany'
   const tokens = draft.rules.filter((rule) => ruleKind(rule.conditions) === 'long' && parseTokens(rule.tokens) === null).map((rule) => rule.key)
   if (tokens.length) errors.tokens = tokens
@@ -244,6 +255,7 @@ export function buildRouteGroupInput(draft: RouteGroupDraft, original: RouteGrou
     access: draft.access,
     affinity: draft.affinity,
     first_output_timeout_ms: timeout === false ? null : timeout,
+    max_attempts: parseMaxAttempts(draft.maxAttempts) ?? ATTEMPT_BUDGET,
     members: rows.map(memberInput),
     rules: draft.rules.map((rule) => ({
       id: rule.id,

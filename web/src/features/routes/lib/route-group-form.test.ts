@@ -201,6 +201,16 @@ describe('route group keys and validation', () => {
     expect(affectedRestrictedKeys(restricted, withModels(draft, disabled)).map((key) => key.id)).toEqual(['key-1'])
   })
 
+  it('round trips the attempt limit and checks its range', () => {
+    expect(draftFromGroup(null).maxAttempts).toBe('6')
+    expect(roundTrip(group()).max_attempts).toBe(6)
+    for (const value of [1, 3, 10]) expect(roundTrip(group({ max_attempts: value })).max_attempts).toBe(value)
+
+    const draft = draftFromGroup(group())
+    for (const value of ['1', ' 20 ']) expect(validateDraft({ ...draft, maxAttempts: value }).attempts).toBeUndefined()
+    for (const value of ['', '0', '21', '1.5', '-1', 'x', '1e1']) expect(validateDraft({ ...draft, maxAttempts: value }).attempts).toBe('attemptsRange')
+  })
+
   it('requires a name, models and sites and checks limits', () => {
     expect(validateDraft(draftFromGroup(null))).toEqual({ modelName: 'modelNameRequired', models: 'modelsRequired' })
 

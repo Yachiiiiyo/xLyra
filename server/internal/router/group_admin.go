@@ -25,6 +25,8 @@ const (
 	routeGroupUsageWindow    = 24 * time.Hour
 	routeGroupMinFirstOutput = 1000
 	routeGroupMaxFirstOutput = 600000
+	routeGroupMinAttempts    = 1
+	routeGroupMaxAttempts    = 20
 	routeGroupMaxTier        = 200
 	routeGroupMaxWeight      = 100
 	routeGroupMaxRules       = 20
@@ -79,6 +81,7 @@ type RouteGroupInput struct {
 	Access               string
 	Affinity             string
 	FirstOutputTimeoutMS *int
+	MaxAttempts          *int
 	Members              []RouteGroupMemberInput
 	APIKeyIDs            *[]uuid.UUID
 	Rules                *[]RouteGroupRuleInput
@@ -306,6 +309,13 @@ func applyRouteGroupInput(group *store.RouteGroup, input RouteGroupInput) error 
 	if timeout := input.FirstOutputTimeoutMS; timeout != nil && (*timeout < routeGroupMinFirstOutput || *timeout > routeGroupMaxFirstOutput) {
 		return invalidRouteGroup("first_output_timeout_ms must be between %d and %d", routeGroupMinFirstOutput, routeGroupMaxFirstOutput)
 	}
+	maxAttempts := group.AttemptLimit()
+	if input.MaxAttempts != nil {
+		maxAttempts = *input.MaxAttempts
+		if maxAttempts < routeGroupMinAttempts || maxAttempts > routeGroupMaxAttempts {
+			return invalidRouteGroup("max_attempts must be between %d and %d", routeGroupMinAttempts, routeGroupMaxAttempts)
+		}
+	}
 	group.Name = name
 	group.Description = strings.TrimSpace(input.Description)
 	group.Enabled = input.Enabled
@@ -314,6 +324,7 @@ func applyRouteGroupInput(group *store.RouteGroup, input RouteGroupInput) error 
 	group.Access = access
 	group.Affinity = affinity
 	group.FirstOutputTimeoutMS = input.FirstOutputTimeoutMS
+	group.MaxAttempts = maxAttempts
 	return nil
 }
 

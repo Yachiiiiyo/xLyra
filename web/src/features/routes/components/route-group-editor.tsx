@@ -32,11 +32,13 @@ import {
   draftFromGroup,
   hasDraftErrors,
   isPreserved,
+  parseMaxAttempts,
   validateDraft,
   withAPIKeys,
   withModels,
   type RouteGroupDraft,
 } from '@/features/routes/lib/route-group-form'
+import { ATTEMPT_BUDGET } from '@/features/routes/lib/route-group-plan'
 import { followSites, modelName, move, type ModelDraft } from '@/features/routes/lib/route-group-sites'
 import { useReorder } from '@/features/routes/lib/use-reorder'
 import { getProviderCatalogEntry } from '@/lib/brands'
@@ -134,7 +136,7 @@ export function RouteGroupEditor({
   function submit() {
     setSubmitted(true)
     if (errors.sites) setOpen([errors.sites[0]])
-    if (errors.timeout || errors.tokens) setAdvanced(true)
+    if (errors.timeout || errors.attempts || errors.tokens) setAdvanced(true)
     if (hasDraftErrors(errors)) return
     if (affected.length) setConfirming(true)
     else save()
@@ -248,6 +250,9 @@ export function RouteGroupEditor({
                       <FormField label={t('groups.fields.timeout')} error={errors.timeout ? t(`groups.validation.${errors.timeout}`) : undefined}>
                         <Input inputMode="decimal" value={draft.timeoutSeconds} placeholder={t('groups.fields.timeoutPlaceholder')} aria-label={t('groups.fields.timeout')} onChange={(event) => patch({ timeoutSeconds: event.target.value })} />
                       </FormField>
+                      <FormField label={t('groups.fields.maxAttempts')} error={errors.attempts ? t(`groups.validation.${errors.attempts}`) : undefined}>
+                        <Input inputMode="numeric" value={draft.maxAttempts} aria-label={t('groups.fields.maxAttempts')} onChange={(event) => patch({ maxAttempts: event.target.value })} />
+                      </FormField>
                     </div>
                     {showRules ? (
                       <RouteGroupRulesField rules={draft.rules} models={draft.models} catalog={catalog} invalid={visible.tokens ?? []} onChange={(rules) => patch({ rules })} />
@@ -256,7 +261,7 @@ export function RouteGroupEditor({
                 ) : null}
               </FormSection>
             </div>
-            {preserved ? null : <RouteGroupRoutePreview models={draft.models} rules={draft.rules} catalog={catalog} />}
+            {preserved ? null : <RouteGroupRoutePreview models={draft.models} rules={draft.rules} catalog={catalog} maxAttempts={parseMaxAttempts(draft.maxAttempts) ?? ATTEMPT_BUDGET} />}
           </div>
         </DialogBody>
         <DialogFooter

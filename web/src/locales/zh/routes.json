@@ -196,7 +196,8 @@
       "strategy": "负载均衡策略",
       "affinity": "会话保持",
       "timeout": "首次输出超时（秒）",
-      "timeoutPlaceholder": "沿用站点设置"
+      "timeoutPlaceholder": "沿用站点设置",
+      "maxAttempts": "每轮最多尝试次数"
     },
     "strategies": {
       "smart": "智能",
@@ -246,7 +247,7 @@
       "restore": "取消模拟故障",
       "hit": "命中",
       "failed": "故障",
-      "budget": "单次请求最多尝试 {{count}} 次",
+      "budget": "每轮最多尝试 {{count}} 次",
       "empty": "暂无可用站点",
       "none": "无可用站点"
     },
@@ -271,6 +272,7 @@
       "modelsRequired": "请选择模型",
       "sitesRequired": "请为每个模型选择站点",
       "timeoutRange": "请输入 1 到 600 秒，或留空",
+      "attemptsRange": "请输入 1 到 20 的整数",
       "membersTooMany": "最多 200 个成员",
       "tokens": "请输入不小于 0 的整数"
     },

@@ -34,6 +34,8 @@ const (
 
 var ErrRouteGroupNotFound = errors.New("route group not found")
 
+const RouteGroupDefaultMaxAttempts = 6
+
 type RouteGroup struct {
 	ID                   uuid.UUID `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
 	Name                 string
@@ -44,8 +46,16 @@ type RouteGroup struct {
 	Access               string
 	Affinity             string
 	FirstOutputTimeoutMS *int `gorm:"column:first_output_timeout_ms"`
+	MaxAttempts          int  `gorm:"default:6"`
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+}
+
+func (g RouteGroup) AttemptLimit() int {
+	if g.MaxAttempts <= 0 {
+		return RouteGroupDefaultMaxAttempts
+	}
+	return g.MaxAttempts
 }
 
 func (g RouteGroup) AffinityMode() string {

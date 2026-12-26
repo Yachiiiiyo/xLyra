@@ -15,12 +15,15 @@ func TestApplyRouteGroupInput(t *testing.T) {
 	t.Parallel()
 
 	short := 999
+	none, excessive := 0, 21
 	for name, mutate := range map[string]func(*RouteGroupInput){
 		"missing name":       func(input *RouteGroupInput) { input.Name = " " },
 		"missing model name": func(input *RouteGroupInput) { input.ModelName = "" },
 		"unknown strategy":   func(input *RouteGroupInput) { input.Strategy = "random" },
 		"unknown access":     func(input *RouteGroupInput) { input.Access = "none" },
 		"short timeout":      func(input *RouteGroupInput) { input.FirstOutputTimeoutMS = &short },
+		"no attempts":        func(input *RouteGroupInput) { input.MaxAttempts = &none },
+		"too many attempts":  func(input *RouteGroupInput) { input.MaxAttempts = &excessive },
 	} {
 		input := RouteGroupInput{Name: "g", ModelName: "team-model"}
 		mutate(&input)
@@ -35,6 +38,32 @@ func TestApplyRouteGroupInput(t *testing.T) {
 	}
 	if group.ModelName != "team-model" || group.Strategy != store.RouteGroupStrategyWeighted || group.Access != store.RouteGroupAccessAll {
 		t.Fatalf("group = %#v", group)
+	}
+}
+
+func TestApplyRouteGroupInputMaxAttempts(t *testing.T) {
+	t.Parallel()
+
+	input := RouteGroupInput{Name: "g", ModelName: "team-model"}
+	group := store.RouteGroup{}
+	apply := func(value *int) int {
+		t.Helper()
+		input.MaxAttempts = value
+		if err := applyRouteGroupInput(&group, input); err != nil {
+			t.Fatal(err)
+		}
+		return group.MaxAttempts
+	}
+	if got := apply(nil); got != store.RouteGroupDefaultMaxAttempts {
+		t.Fatalf("create default = %d", got)
+	}
+	for _, value := range []int{1, 20} {
+		if got := apply(&value); got != value {
+			t.Fatalf("max_attempts = %d, want %d", got, value)
+		}
+		if got := apply(nil); got != value {
+			t.Fatalf("kept max_attempts = %d, want %d", got, value)
+		}
 	}
 }
 

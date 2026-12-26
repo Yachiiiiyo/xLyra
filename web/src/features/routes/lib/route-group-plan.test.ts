@@ -35,6 +35,14 @@ describe('route plan', () => {
     expect(steps.filter((step) => step.reach).map((step) => step.order)).toEqual([1, 2, 3, 4, 5, 6])
   })
 
+  it('shares a configured number of attempts between models', () => {
+    const models = [model('Alpha', 4), model('Beta', 4), model('Gamma', 4)]
+
+    expect(reached(planRoute(models, undefined, all, 1))).toEqual(['Alpha:s1'])
+    expect(reached(planRoute(models, undefined, all, 3))).toEqual(['Alpha:s1', 'Beta:s1', 'Gamma:s1'])
+    expect(reached(planRoute(models, undefined, all, 10))).toEqual(['Alpha:s1', 'Alpha:s2', 'Alpha:s3', 'Alpha:s4', 'Beta:s1', 'Beta:s2', 'Beta:s3', 'Beta:s4', 'Gamma:s1', 'Gamma:s2'])
+  })
+
   it('skips disabled and unavailable rows and ranks load balanced rows together', () => {
     const value: ModelDraft = {
       key: 'Alpha',

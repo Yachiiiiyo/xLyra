@@ -154,13 +154,55 @@ func TestGroupPlanFailoverLimit(t *testing.T) {
 		members = append(members, testMember{sites: sites("s" + strconv.Itoa(index))})
 	}
 	result := planGroupCandidates(groupPlanInput{Data: testGroupData("ordered", members...)})
-	for limit, want := range map[int]int{0: groupAttemptCap, 200: 9} {
+	for limit, want := range map[int]int{0: store.RouteGroupDefaultMaxAttempts, 200: 9} {
 		plan, err := selectionPlan(routeResult{planResult: result}, limit)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := 1 + len(plan.Failover); got != want {
 			t.Fatalf("limit %d: seats = %d, want %d", limit, got, want)
+		}
+	}
+}
+
+func TestGroupPlanMaxAttempts(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		limit int
+		want  []string
+	}{
+		{1, []string{"a1"}},
+		{3, []string{"a1", "b1", "c1"}},
+		{10, []string{"a1", "a2", "a3", "b1", "b2", "b3", "c1", "c2", "c3", "a4"}},
+	} {
+		data := testGroupData("ordered",
+			testMember{sites: sites("a1", "a2", "a3", "a4")},
+			testMember{tier: 2, sites: sites("b1", "b2", "b3", "b4")},
+			testMember{tier: 3, sites: sites("c1", "c2", "c3", "c4")},
+		)
+		data.Group.MaxAttempts = tc.limit
+		result := planGroupCandidates(groupPlanInput{Data: data})
+		plan, err := selectionPlan(routeResult{planResult: result}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := seatNames(append([]Candidate{plan.Selected}, plan.Failover...))
+		if !slices.Equal(got, tc.want) {
+			t.Fatalf("limit %d: seats = %v, want %v", tc.limit, got, tc.want)
+		}
+		last := result.Items[len(result.Items)-1]
+		pinned := planGroupCandidates(groupPlanInput{Data: data, Query: CandidateQuery{Affinity: &AffinityInput{Response: &AffinityRecord{SiteModelID: last.Model.SiteModelID}}}})
+		plan, err = selectionPlan(routeResult{planResult: pinned}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Selected.Model.SiteModelID != last.Model.SiteModelID || 1+len(plan.Failover) != tc.limit {
+			t.Fatalf("limit %d: affinity lead = %s, seats = %d", tc.limit, plan.Selected.Site.Name, 1+len(plan.Failover))
+		}
+		plan, err = selectionPlan(routeResult{planResult: result}, 200)
+		if err != nil || 1+len(plan.Failover) != 12 {
+			t.Fatalf("limit %d: explicit limit seats = %d, err = %v", tc.limit, 1+len(plan.Failover), err)
 		}
 	}
 }

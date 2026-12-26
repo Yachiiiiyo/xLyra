@@ -196,7 +196,8 @@
       "strategy": "負荷分散方式",
       "affinity": "会話の固定",
       "timeout": "最初の出力のタイムアウト（秒）",
-      "timeoutPlaceholder": "サイトの設定を使用"
+      "timeoutPlaceholder": "サイトの設定を使用",
+      "maxAttempts": "1 巡あたりの最大試行回数"
     },
     "strategies": {
       "smart": "スマート",
@@ -246,7 +247,7 @@
       "restore": "障害のシミュレートを解除",
       "hit": "使用",
       "failed": "障害",
-      "budget": "1 リクエストあたり最大 {{count}} 回試行",
+      "budget": "1 巡あたり最大 {{count}} 回試行",
       "empty": "利用できるサイトがまだありません",
       "none": "利用できるサイトがありません"
     },
@@ -271,6 +272,7 @@
       "modelsRequired": "モデルを選択してください",
       "sitesRequired": "各モデルのサイトを選択してください",
       "timeoutRange": "1～600 秒で入力するか、空欄にしてください",
+      "attemptsRange": "1〜20 の整数を入力してください",
       "membersTooMany": "メンバーは 200 件までです",
       "tokens": "0 以上の整数を入力してください"
     },

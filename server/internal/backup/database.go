@@ -808,6 +808,9 @@ func routeGroupRowsWithParents(table string, rows []map[string]any, tables map[s
 			if stringValue(row["affinity"]) == "" {
 				row["affinity"] = store.RouteGroupAffinityAuto
 			}
+			if stringValue(row["max_attempts"]) == "" {
+				row["max_attempts"] = store.RouteGroupDefaultMaxAttempts
+			}
 		}
 	case "route_group_members":
 		rows = rowsWithExistingParent(rows, "group_id", rowIDSet(tables["route_groups"]))

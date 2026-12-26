@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"xlyra/server/internal/store"
 )
 
 func TestManifestWithoutRouteGroupTablesStillValid(t *testing.T) {
@@ -108,8 +110,12 @@ func TestImportRouteGroupsWithoutAffinityDefaultsToAuto(t *testing.T) {
 	rows := routeGroupRowsWithParents("route_groups", []map[string]any{
 		{"id": "old"},
 		{"id": "empty", "affinity": ""},
-		{"id": "kept", "affinity": "off"},
+		{"id": "kept", "affinity": "off", "max_attempts": float64(3)},
 	}, nil)
+	attempts := []any{rows[0]["max_attempts"], rows[1]["max_attempts"], rows[2]["max_attempts"]}
+	if !slices.Equal(attempts, []any{store.RouteGroupDefaultMaxAttempts, store.RouteGroupDefaultMaxAttempts, float64(3)}) {
+		t.Fatalf("max_attempts = %v", attempts)
+	}
 	got := []any{rows[0]["affinity"], rows[1]["affinity"], rows[2]["affinity"]}
 	if !slices.Equal(got, []any{"auto", "auto", "off"}) {
 		t.Fatalf("affinity = %v", got)

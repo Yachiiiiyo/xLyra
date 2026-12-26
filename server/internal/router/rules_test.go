@@ -416,7 +416,7 @@ func TestGroupPlanReservesAttemptsForFallbackModels(t *testing.T) {
 		data := pinnedModelData(tc.counts...)
 		result := planGroupCandidates(groupPlanInput{Data: data})
 		names := seatNames(result.Items)
-		if len(names) != len(data.Members) || !slices.Equal(names[:min(len(names), groupAttemptCap)], tc.want) {
+		if len(names) != len(data.Members) || !slices.Equal(names[:min(len(names), store.RouteGroupDefaultMaxAttempts)], tc.want) {
 			t.Errorf("%v: order = %v, want %v", tc.counts, names, tc.want)
 		}
 	}
