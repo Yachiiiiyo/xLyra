@@ -173,7 +173,40 @@
     },
     "longContext": "Long context billing",
     "longContextApplied": "Long-context tier applied",
-    "routeGroup": "Route group"
+    "routeGroup": "Route group",
+    "routing": {
+      "title": "Routing",
+      "affinityApplied": "Stayed on channel",
+      "affinitySkipped": "Not kept on channel",
+      "rule": "Matched rule",
+      "ruleNumber": "Rule {{number}}",
+      "reasons": {
+        "response": "Follow-up to a previous reply",
+        "off": "Turned off",
+        "no_record": "No earlier record",
+        "unavailable": "Original channel unavailable",
+        "cooling": "Original channel cooling down",
+        "tool_call": "Tool call in progress",
+        "session": "Fixed to the original channel",
+        "cache_warm": "Cache still useful",
+        "new_turn": "New turn, reassigned",
+        "rule": "A conditional rule took priority"
+      },
+      "factors": {
+        "firstOutput": "First output",
+        "speed": "Speed",
+        "health": "Health",
+        "price": "Price",
+        "quota": "Remaining quota",
+        "weight": "Effective weight"
+      },
+      "bands": {
+        "fast": "fast",
+        "medium": "medium",
+        "slow": "slow"
+      },
+      "noData": "No data"
+    }
   },
   "modelMapping": {
     "responseNamespace": "Upstream response model differs only by provider namespace: {{model}}",

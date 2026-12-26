@@ -24,6 +24,7 @@ import {
   memberTarget,
   moveMember,
   setMemberTier,
+  usesWeight,
   type MemberDraft,
   type RouteGroupDraftErrors,
 } from '@/features/routes/lib/route-group-form'
@@ -40,6 +41,7 @@ export function RouteGroupMembersEditor({
   errors,
   disabled,
   onChange,
+  onRemove,
 }: {
   members: MemberDraft[]
   strategy: RouteGroupStrategy
@@ -47,6 +49,7 @@ export function RouteGroupMembersEditor({
   errors: RouteGroupDraftErrors['byMember']
   disabled?: boolean
   onChange: (members: MemberDraft[]) => void
+  onRemove: (key: string) => void
 }) {
   const { t } = useTranslation('routes')
   const [draggedKey, setDraggedKey] = useState<string | null>(null)
@@ -114,7 +117,7 @@ export function RouteGroupMembersEditor({
                     <Button type="button" variant="ghost" size="icon" disabled={disabled || index === tierMembers.length - 1} aria-label={t('groups.members.down', { name })} onClick={() => onChange(moveMember(members, member.key, tierMembers[index + 1].key))}>
                       <ArrowDown className="h-4 w-4" />
                     </Button>
-                    <Button type="button" variant="ghost" size="icon" className="text-label-2 hover:text-danger" disabled={disabled} aria-label={t('groups.members.remove', { name })} onClick={() => onChange(members.filter((item) => item.key !== member.key))}>
+                    <Button type="button" variant="ghost" size="icon" className="text-label-2 hover:text-danger" disabled={disabled} aria-label={t('groups.members.remove', { name })} onClick={() => onRemove(member.key)}>
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </div>
@@ -132,7 +135,7 @@ export function RouteGroupMembersEditor({
                         </SelectContent>
                       </Select>
                     </label>
-                    {strategy === 'weighted' ? (
+                    {usesWeight(strategy) ? (
                       <>
                         <label className="flex items-center gap-1.5 text-footnote text-label-2">
                           {t('groups.members.weight')}
@@ -147,7 +150,7 @@ export function RouteGroupMembersEditor({
                             onChange={(event) => update(member.key, { weight: event.target.value })}
                           />
                         </label>
-                        {share != null ? <span className="text-footnote text-label-2 tabular-nums">{t('groups.members.share', { share: formatShare(share) })}</span> : null}
+                        {strategy === 'weighted' && share != null ? <span className="text-footnote text-label-2 tabular-nums">{t('groups.members.share', { share: formatShare(share) })}</span> : null}
                       </>
                     ) : null}
                     <span className="ml-auto">

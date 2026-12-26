@@ -198,7 +198,8 @@
       "keysSearch": "搜索 Key",
       "noKeys": "暂无 Key",
       "restrictedKey": "受限 Key",
-      "unrestrictedKey": "不受限 Key"
+      "unrestrictedKey": "不受限 Key",
+      "affinity": "会话保持"
     },
     "strategies": {
       "weighted": {
@@ -212,6 +213,14 @@
       "cheapest": {
         "label": "价格优先",
         "hint": "同一层内优先使用价格最低的。"
+      },
+      "fastest": {
+        "label": "最快",
+        "hint": "同一层内优先使用首字返回快的，速度相近的按权重分配。"
+      },
+      "smart": {
+        "label": "智能",
+        "hint": "同一层内综合健康、速度、价格和剩余额度调整权重。"
       }
     },
     "access": {
@@ -263,7 +272,15 @@
       "membersTooMany": "最多 50 个成员",
       "weightRange": "权重需为 1 到 100 的整数",
       "tierRange": "层级需为 1 到 100",
-      "duplicateMember": "这个成员已经添加过"
+      "duplicateMember": "这个成员已经添加过",
+      "rulesTooMany": "最多 20 条规则",
+      "ruleMemberRequired": "请选择成员",
+      "ruleConditionRequired": "至少设置一个条件",
+      "ruleTokens": "请输入不小于 0 的整数",
+      "ruleTokenOrder": "最多值不能小于最少值",
+      "ruleTimePair": "开始和结束时间需同时填写",
+      "ruleTimeFormat": "时间格式为 时:分",
+      "ruleTimeSame": "结束时间不能与开始时间相同"
     },
     "errors": {
       "route_group_invalid": "路由组配置无效，请检查成员和设置",
@@ -293,7 +310,27 @@
       "run": "预览",
       "loadFailed": "预览读取失败",
       "empty": "当前没有可用的通道",
-      "expectedShare": "预期 {{share}}"
+      "expectedShare": "预期 {{share}}",
+      "featuresHint": "填写请求情况，查看会命中哪条规则。",
+      "unset": "不指定",
+      "inputTokens": "输入长度（token）",
+      "time": "时间",
+      "matchedRule": "命中规则 {{number}}",
+      "noRule": "没有命中规则",
+      "factors": {
+        "firstOutput": "首字时间",
+        "speed": "速度",
+        "health": "健康",
+        "price": "价格",
+        "quota": "剩余额度",
+        "weight": "有效权重"
+      },
+      "bands": {
+        "fast": "快",
+        "medium": "中",
+        "slow": "慢"
+      },
+      "noData": "暂无数据"
     },
     "usage": {
       "title": "近 24 小时占比",
@@ -302,6 +339,73 @@
       "total": "共 {{count}} 次成功请求",
       "configured": "配置 {{share}}",
       "actual": "实际 {{share}}（{{count}} 次）"
+    },
+    "affinity": {
+      "auto": {
+        "label": "自动",
+        "hint": "缓存还有用或工具调用进行中时，沿用原来的渠道。"
+      },
+      "session": {
+        "label": "固定",
+        "hint": "同一会话尽量一直使用原来的渠道。"
+      },
+      "off": {
+        "label": "关闭",
+        "hint": "每次按策略重新分配；续接上一次回复时仍回到原渠道。"
+      }
+    },
+    "rules": {
+      "title": "条件规则",
+      "hint": "按顺序检查，第一条启用且全部条件符合的规则生效，优先使用它指向的成员。",
+      "add": "添加规则",
+      "name": "规则 {{number}}",
+      "up": "上移规则 {{number}}",
+      "down": "下移规则 {{number}}",
+      "remove": "删除规则 {{number}}",
+      "enable": "启用规则 {{number}}",
+      "target": "优先使用",
+      "targetFor": "规则 {{number}} 优先使用",
+      "selectTarget": "选择成员",
+      "any": "不限",
+      "protocols": "请求接口类型",
+      "minTokens": "最少输入长度（token）",
+      "maxTokens": "最多输入长度（token）",
+      "imageLabel": "图片",
+      "image": {
+        "any": "不限",
+        "with": "带图片",
+        "without": "不带图片"
+      },
+      "efforts": "推理强度",
+      "timeStart": "开始时间",
+      "timeEnd": "结束时间",
+      "timeHint": "时间按服务器时区计算，可以跨过零点。",
+      "protocolNames": {
+        "chat": "Chat Completions",
+        "responses": "Responses",
+        "messages": "Messages",
+        "gemini": "Gemini"
+      },
+      "effortNames": {
+        "auto": "自动",
+        "none": "不思考",
+        "minimal": "极低",
+        "low": "低",
+        "medium": "中",
+        "high": "高",
+        "xhigh": "超高",
+        "max": "最高",
+        "ultra": "极限"
+      },
+      "summary": {
+        "min": "输入不少于 {{value}}",
+        "max": "输入不超过 {{value}}",
+        "effort": "推理强度 {{value}}",
+        "time": "{{start}} 至 {{end}}"
+      },
+      "removeMemberTitle": "移除成员",
+      "removeMemberDescription": "有 {{count}} 条规则指向这个成员，移除后这些规则会一并删除。",
+      "removeMemberConfirm": "移除"
     }
   }
 }

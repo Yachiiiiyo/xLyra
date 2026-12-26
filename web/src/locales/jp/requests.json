@@ -171,7 +171,40 @@
     },
     "longContext": "長文脈課金",
     "longContextApplied": "長文脈レートを適用",
-    "routeGroup": "ルートグループ"
+    "routeGroup": "ルートグループ",
+    "routing": {
+      "title": "ルーティング",
+      "affinityApplied": "同じチャネルを使用",
+      "affinitySkipped": "チャネルを固定せず",
+      "rule": "一致したルール",
+      "ruleNumber": "ルール {{number}}",
+      "reasons": {
+        "response": "前の応答の続き",
+        "off": "オフ",
+        "no_record": "記録なし",
+        "unavailable": "元のチャネルは利用不可",
+        "cooling": "元のチャネルは冷却中",
+        "tool_call": "ツール呼び出し中",
+        "session": "元のチャネルに固定",
+        "cache_warm": "キャッシュが有効",
+        "new_turn": "新しいターンのため再割り当て",
+        "rule": "条件ルールを優先"
+      },
+      "factors": {
+        "firstOutput": "最初の出力まで",
+        "speed": "速度",
+        "health": "健全性",
+        "price": "価格",
+        "quota": "残り利用枠",
+        "weight": "実効ウェイト"
+      },
+      "bands": {
+        "fast": "速い",
+        "medium": "普通",
+        "slow": "遅い"
+      },
+      "noData": "データなし"
+    }
   },
   "modelMapping": {
     "responseNamespace": "上流の応答モデルはプロバイダーの接頭辞のみ異なります：{{model}}",

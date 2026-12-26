@@ -1,12 +1,21 @@
 import type {
   RouteGroup,
   RouteGroupAccess,
+  RouteGroupAffinity,
   RouteGroupAPIKey,
   RouteGroupInput,
   RouteGroupMember,
   RouteGroupStrategy,
   RouteGroupUsage,
 } from '@/features/routes/api/route-groups'
+import {
+  buildRuleInputs,
+  draftRules,
+  MAX_RULES,
+  validateRule,
+  type RuleDraft,
+  type RuleDraftErrors,
+} from '@/features/routes/lib/route-group-rules'
 
 export const MAX_MEMBERS = 50
 export const MAX_TIER = 100
@@ -25,8 +34,10 @@ export type RouteGroupDraft = {
   modelName: string
   strategy: RouteGroupStrategy
   access: RouteGroupAccess
+  affinity: RouteGroupAffinity
   timeoutSeconds: string
   members: MemberDraft[]
+  rules: RuleDraft[]
   apiKeyIds: string[]
 }
 
@@ -36,6 +47,12 @@ export type RouteGroupDraftErrors = {
   timeout?: 'timeoutRange'
   members?: 'membersRequired' | 'membersTooMany'
   byMember: Record<string, { weight?: 'weightRange'; tier?: 'tierRange'; target?: 'duplicateMember' }>
+  rules?: 'rulesTooMany'
+  byRule: Record<string, RuleDraftErrors>
+}
+
+export function usesWeight(strategy: RouteGroupStrategy) {
+  return strategy === 'weighted' || strategy === 'fastest' || strategy === 'smart'
 }
 
 export function draftFromGroup(group: RouteGroup | null): RouteGroupDraft {
@@ -46,8 +63,10 @@ export function draftFromGroup(group: RouteGroup | null): RouteGroupDraft {
     modelName: group?.model_name ?? '',
     strategy: group?.strategy ?? 'weighted',
     access: group?.access ?? 'all',
+    affinity: group?.affinity || 'auto',
     timeoutSeconds: group?.first_output_timeout_ms == null ? '' : String(group.first_output_timeout_ms / 1000),
     members: sortByTier((group?.members ?? []).map((member) => ({ ...member, key: member.id, weight: String(member.weight) }))),
+    rules: draftRules(group?.rules ?? []),
     apiKeyIds: (group?.api_keys ?? []).map((apiKey) => apiKey.id),
   }
 }
@@ -82,6 +101,13 @@ export function moveMember(members: MemberDraft[], sourceKey: string, targetKey:
   return next
 }
 
+export function removeMember(draft: Pick<RouteGroupDraft, 'members' | 'rules'>, key: string) {
+  return {
+    members: draft.members.filter((member) => member.key !== key),
+    rules: draft.rules.filter((rule) => rule.memberKey !== key),
+  }
+}
+
 export function memberTarget(member: Pick<MemberDraft, 'canonical_model_id' | 'site_model_id' | 'site_credential_id'>) {
   return member.site_model_id
     ? `site:${member.site_model_id}:${member.site_credential_id ?? ''}`
@@ -101,7 +127,7 @@ function parseTimeoutMs(value: string): number | null | false {
 }
 
 export function validateDraft(draft: RouteGroupDraft) {
-  const errors: RouteGroupDraftErrors = { byMember: {} }
+  const errors: RouteGroupDraftErrors = { byMember: {}, byRule: {} }
   if (!draft.name.trim()) errors.name = 'nameRequired'
   if (!draft.modelName.trim()) errors.modelName = 'modelNameRequired'
   if (parseTimeoutMs(draft.timeoutSeconds) === false) errors.timeout = 'timeoutRange'
@@ -115,14 +141,21 @@ export function validateDraft(draft: RouteGroupDraft) {
     if (seen.has(target)) issue.target = 'duplicateMember'
     seen.add(target)
     if (!Number.isInteger(member.tier) || member.tier < 1 || member.tier > MAX_TIER) issue.tier = 'tierRange'
-    if (draft.strategy === 'weighted' && parseWeight(member.weight) == null) issue.weight = 'weightRange'
+    if (usesWeight(draft.strategy) && parseWeight(member.weight) == null) issue.weight = 'weightRange'
     if (Object.keys(issue).length) errors.byMember[member.key] = issue
+  }
+  if (draft.rules.length > MAX_RULES) errors.rules = 'rulesTooMany'
+  const memberKeys = new Set(draft.members.map((member) => member.key))
+  for (const rule of draft.rules) {
+    const issue = validateRule(rule, memberKeys)
+    if (Object.keys(issue).length) errors.byRule[rule.key] = issue
   }
   return errors
 }
 
 export function hasDraftErrors(errors: RouteGroupDraftErrors) {
-  return Boolean(errors.name || errors.modelName || errors.timeout || errors.members || Object.keys(errors.byMember).length)
+  return Boolean(errors.name || errors.modelName || errors.timeout || errors.members || errors.rules
+    || Object.keys(errors.byMember).length || Object.keys(errors.byRule).length)
 }
 
 function sameIds(a: string[], b: string[]) {
@@ -134,6 +167,7 @@ function sameIds(a: string[], b: string[]) {
 export function buildRouteGroupInput(draft: RouteGroupDraft, original: RouteGroup | null): RouteGroupInput {
   const timeout = parseTimeoutMs(draft.timeoutSeconds)
   const keysUnchanged = original && sameIds(draft.apiKeyIds, (original.api_keys ?? []).map((apiKey) => apiKey.id))
+  const members = sortByTier(draft.members)
   return {
     name: draft.name.trim(),
     description: draft.description.trim(),
@@ -141,8 +175,9 @@ export function buildRouteGroupInput(draft: RouteGroupDraft, original: RouteGrou
     model_name: draft.modelName.trim(),
     strategy: draft.strategy,
     access: draft.access,
+    affinity: draft.affinity,
     first_output_timeout_ms: timeout === false ? null : timeout,
-    members: sortByTier(draft.members).map((member) => ({
+    members: members.map((member) => ({
       id: member.id,
       tier: member.tier,
       weight: parseWeight(member.weight) ?? 1,
@@ -151,6 +186,7 @@ export function buildRouteGroupInput(draft: RouteGroupDraft, original: RouteGrou
       site_model_id: member.site_model_id ?? undefined,
       site_credential_id: member.site_model_id ? member.site_credential_id ?? undefined : undefined,
     })),
+    rules: buildRuleInputs(draft.rules, members.map((member) => member.key)),
     api_key_ids: keysUnchanged ? undefined : draft.apiKeyIds,
   }
 }

@@ -19,15 +19,18 @@ import {
   updateRouteGroup,
   type RouteGroup,
   type RouteGroupAccess,
+  type RouteGroupAffinity,
   type RouteGroupInput,
   type RouteGroupStrategy,
 } from '@/features/routes/api/route-groups'
 import { RouteGroupMembersEditor } from '@/features/routes/components/route-group-members-editor'
+import { RouteGroupRulesEditor } from '@/features/routes/components/route-group-rules-editor'
 import {
   affectedRestrictedKeys,
   buildRouteGroupInput,
   draftFromGroup,
   hasDraftErrors,
+  removeMember,
   validateDraft,
   type RouteGroupDraft,
 } from '@/features/routes/lib/route-group-form'
@@ -35,7 +38,8 @@ import { routeGroupErrorMessage } from '@/features/routes/lib/route-group-errors
 import type { CanonicalModelItem } from '@/features/sites/api/sites'
 import { toast } from '@/lib/toast'
 
-const STRATEGIES: RouteGroupStrategy[] = ['weighted', 'ordered', 'cheapest']
+const STRATEGIES: RouteGroupStrategy[] = ['weighted', 'ordered', 'cheapest', 'fastest', 'smart']
+const AFFINITY_OPTIONS: RouteGroupAffinity[] = ['auto', 'session', 'off']
 const ACCESS_OPTIONS: RouteGroupAccess[] = ['all', 'selected']
 
 export function RouteGroupEditor({
@@ -53,6 +57,7 @@ export function RouteGroupEditor({
   const [draft, setDraft] = useState<RouteGroupDraft>(() => draftFromGroup(group))
   const [submitted, setSubmitted] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [removing, setRemoving] = useState<string | null>(null)
   const apiKeysQuery = useQuery({
     queryKey: downstreamAPIKeyQueryKeys.list(),
     queryFn: listDownstreamAPIKeys,
@@ -74,7 +79,7 @@ export function RouteGroupEditor({
   })
   const pending = saveMutation.isPending
   const errors = validateDraft(draft)
-  const visibleErrors = submitted ? errors : { byMember: errors.byMember }
+  const visibleErrors = submitted ? errors : { byMember: errors.byMember, byRule: {} }
   const affected = affectedRestrictedKeys(original, draft)
   const modelName = draft.modelName.trim().toLowerCase()
   const takesOver = Boolean(modelName) && canonicalModels.some((model) => model.status === 'active' && model.model_key.toLowerCase() === modelName)
@@ -98,6 +103,15 @@ export function RouteGroupEditor({
 
   function patch(value: Partial<RouteGroupDraft>) {
     setDraft((current) => ({ ...current, ...value }))
+  }
+
+  const removingRules = draft.rules.filter((rule) => rule.memberKey === removing).length
+  const strategies = STRATEGIES.includes(draft.strategy) ? STRATEGIES : [...STRATEGIES, draft.strategy]
+  const affinities = AFFINITY_OPTIONS.includes(draft.affinity) ? AFFINITY_OPTIONS : [...AFFINITY_OPTIONS, draft.affinity]
+
+  function requestRemove(key: string) {
+    if (draft.rules.some((rule) => rule.memberKey === key)) setRemoving(key)
+    else patch(removeMember(draft, key))
   }
 
   function save() {
@@ -138,14 +152,26 @@ export function RouteGroupEditor({
             <TextArea value={draft.description} onChange={(event) => patch({ description: event.target.value })} aria-label={t('groups.fields.description')} />
           </FormField>
           <Switch checked={draft.enabled} onCheckedChange={(enabled) => patch({ enabled })} label={t('groups.fields.enabled')} />
-          <FormField label={t('groups.fields.strategy')} description={t(`groups.strategies.${draft.strategy}.hint`)}>
+          <FormField label={t('groups.fields.strategy')} description={t(`groups.strategies.${draft.strategy}.hint`, { defaultValue: '' })}>
             <Select value={draft.strategy} onValueChange={(value) => patch({ strategy: value as RouteGroupStrategy })}>
               <SelectTrigger aria-label={t('groups.fields.strategy')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent searchable={false}>
-                {STRATEGIES.map((strategy) => (
-                  <SelectItem key={strategy} value={strategy}>{t(`groups.strategies.${strategy}.label`)}</SelectItem>
+                {strategies.map((strategy) => (
+                  <SelectItem key={strategy} value={strategy}>{t(`groups.strategies.${strategy}.label`, { defaultValue: strategy })}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FormField>
+          <FormField label={t('groups.fields.affinity')} description={t(`groups.affinity.${draft.affinity}.hint`, { defaultValue: '' })}>
+            <Select value={draft.affinity} onValueChange={(value) => patch({ affinity: value as RouteGroupAffinity })}>
+              <SelectTrigger aria-label={t('groups.fields.affinity')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent searchable={false}>
+                {affinities.map((affinity) => (
+                  <SelectItem key={affinity} value={affinity}>{t(`groups.affinity.${affinity}.label`, { defaultValue: affinity })}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -163,8 +189,21 @@ export function RouteGroupEditor({
               errors={visibleErrors.byMember}
               disabled={pending}
               onChange={(members) => patch({ members })}
+              onRemove={requestRemove}
             />
             {errorText(visibleErrors.members) ? <p role="alert" className="text-footnote text-danger">{errorText(visibleErrors.members)}</p> : null}
+          </section>
+
+          <section className="space-y-3 border-t border-separator pt-4">
+            <h3 className="text-body font-semibold text-label">{t('groups.rules.title')}</h3>
+            <RouteGroupRulesEditor
+              rules={draft.rules}
+              members={draft.members}
+              errors={visibleErrors.byRule}
+              disabled={pending}
+              onChange={(rules) => patch({ rules })}
+            />
+            {errorText(visibleErrors.rules) ? <p role="alert" className="text-footnote text-danger">{errorText(visibleErrors.rules)}</p> : null}
           </section>
 
           <section className="space-y-3 border-t border-separator pt-4">
@@ -209,6 +248,18 @@ export function RouteGroupEditor({
           pending={pending}
           onCancel={() => setConfirming(false)}
           onConfirm={save}
+        />
+        <ConfirmDialog
+          open={removing != null}
+          title={t('groups.rules.removeMemberTitle')}
+          description={t('groups.rules.removeMemberDescription', { count: removingRules })}
+          confirmLabel={t('groups.rules.removeMemberConfirm')}
+          destructive
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            if (removing != null) patch(removeMember(draft, removing))
+            setRemoving(null)
+          }}
         />
       </SheetContent>
     </Sheet>

@@ -198,7 +198,8 @@
       "keysSearch": "Key を検索",
       "noKeys": "Key がありません",
       "restrictedKey": "制限付き Key",
-      "unrestrictedKey": "制限なし Key"
+      "unrestrictedKey": "制限なし Key",
+      "affinity": "会話の固定"
     },
     "strategies": {
       "weighted": {
@@ -212,6 +213,14 @@
       "cheapest": {
         "label": "価格優先",
         "hint": "同じ層の中で最も安いものを優先します。"
+      },
+      "fastest": {
+        "label": "最速",
+        "hint": "同じ階層内では応答開始が速いものを優先し、速度が近いものはウェイトで分配します。"
+      },
+      "smart": {
+        "label": "スマート",
+        "hint": "同じ階層内で健全性・速度・価格・残り利用枠をもとにウェイトを調整します。"
       }
     },
     "access": {
@@ -263,7 +272,15 @@
       "membersTooMany": "メンバーは 50 件までです",
       "weightRange": "重みは 1～100 の整数にしてください",
       "tierRange": "層は 1～100 にしてください",
-      "duplicateMember": "このメンバーは追加済みです"
+      "duplicateMember": "このメンバーは追加済みです",
+      "rulesTooMany": "ルールは最大 20 件です",
+      "ruleMemberRequired": "メンバーを選択してください",
+      "ruleConditionRequired": "条件を 1 つ以上設定してください",
+      "ruleTokens": "0 以上の整数を入力してください",
+      "ruleTokenOrder": "最大値は最小値以上にしてください",
+      "ruleTimePair": "開始と終了の両方を指定してください",
+      "ruleTimeFormat": "時刻は HH:MM 形式で入力してください",
+      "ruleTimeSame": "終了時刻は開始時刻と異なる必要があります"
     },
     "errors": {
       "route_group_invalid": "ルートグループの設定が正しくありません。メンバーと設定を確認してください",
@@ -293,7 +310,27 @@
       "run": "プレビュー",
       "loadFailed": "プレビューを読み込めませんでした",
       "empty": "現在使える経路がありません",
-      "expectedShare": "予想 {{share}}"
+      "expectedShare": "予想 {{share}}",
+      "featuresHint": "リクエストの内容を指定して、適用されるルールを確認します。",
+      "unset": "指定しない",
+      "inputTokens": "入力長（トークン）",
+      "time": "時刻",
+      "matchedRule": "ルール {{number}} に一致",
+      "noRule": "一致するルールはありません",
+      "factors": {
+        "firstOutput": "最初の出力まで",
+        "speed": "速度",
+        "health": "健全性",
+        "price": "価格",
+        "quota": "残り利用枠",
+        "weight": "実効ウェイト"
+      },
+      "bands": {
+        "fast": "速い",
+        "medium": "普通",
+        "slow": "遅い"
+      },
+      "noData": "データなし"
     },
     "usage": {
       "title": "直近 24 時間の比率",
@@ -302,6 +339,73 @@
       "total": "成功したリクエスト：{{count}} 件",
       "configured": "設定 {{share}}",
       "actual": "実績 {{share}}（{{count}} 件）"
+    },
+    "affinity": {
+      "auto": {
+        "label": "自動",
+        "hint": "キャッシュが有効な間やツール呼び出し中は同じチャネルを使います。"
+      },
+      "session": {
+        "label": "固定",
+        "hint": "同じ会話はできるだけ元のチャネルを使い続けます。"
+      },
+      "off": {
+        "label": "オフ",
+        "hint": "毎回戦略に従って割り当てます。前の応答の続きは元のチャネルに戻ります。"
+      }
+    },
+    "rules": {
+      "title": "条件ルール",
+      "hint": "順に確認し、有効ですべての条件に一致する最初のルールの対象を優先します。",
+      "add": "ルールを追加",
+      "name": "ルール {{number}}",
+      "up": "ルール {{number}} を上へ",
+      "down": "ルール {{number}} を下へ",
+      "remove": "ルール {{number}} を削除",
+      "enable": "ルール {{number}} を有効にする",
+      "target": "優先する対象",
+      "targetFor": "ルール {{number}} の優先対象",
+      "selectTarget": "メンバーを選択",
+      "any": "指定なし",
+      "protocols": "リクエストの API 種別",
+      "minTokens": "最小入力長（トークン）",
+      "maxTokens": "最大入力長（トークン）",
+      "imageLabel": "画像",
+      "image": {
+        "any": "指定なし",
+        "with": "画像あり",
+        "without": "画像なし"
+      },
+      "efforts": "推論の強度",
+      "timeStart": "開始時刻",
+      "timeEnd": "終了時刻",
+      "timeHint": "時刻はサーバーのタイムゾーンで判定し、日付をまたげます。",
+      "protocolNames": {
+        "chat": "Chat Completions",
+        "responses": "Responses",
+        "messages": "Messages",
+        "gemini": "Gemini"
+      },
+      "effortNames": {
+        "auto": "自動",
+        "none": "思考なし",
+        "minimal": "最小",
+        "low": "低",
+        "medium": "中",
+        "high": "高",
+        "xhigh": "非常に高い",
+        "max": "最高",
+        "ultra": "ウルトラ"
+      },
+      "summary": {
+        "min": "入力 {{value}} 以上",
+        "max": "入力 {{value}} 以下",
+        "effort": "推論 {{value}}",
+        "time": "{{start}} ～ {{end}}"
+      },
+      "removeMemberTitle": "メンバーを削除",
+      "removeMemberDescription": "このメンバーを指すルールが {{count}} 件あります。削除するとルールも削除されます。",
+      "removeMemberConfirm": "削除"
     }
   }
 }

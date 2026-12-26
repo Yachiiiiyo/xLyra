@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nextProvider } from 'react-i18next'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { requestQueryKeys, type RequestLogItem } from '@/features/requests/api/requests'
+import { routeGroupQueryKeys } from '@/features/routes/api/route-groups'
 import translations from '@/locales/zh/requests.json'
 import { RequestDetailContent } from './request-detail-row'
 
@@ -146,5 +147,44 @@ describe('request detail failure rendering', () => {
     expect(markup).toContain('>失败原因</span>')
     expect(markup).toContain('>上游服务异常</span>')
     client.clear()
+  })
+})
+
+describe('request detail routing', () => {
+  function renderRouting(metadata: Record<string, unknown>) {
+    const item: RequestLogItem = { id: 'log-route', request_id: 'req-route', success: true, created_at: '', api_key: {}, site: {}, usage: {}, model: {} }
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    client.setQueryData(requestQueryKeys.detail(item.id), { request: { ...item, metadata } })
+    client.setQueryData(routeGroupQueryKeys.list(), { items: [{ rules: [{ id: 'rule-1', position: 0 }] }] })
+    const markup = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <I18nextProvider i18n={i18n}>
+          <RequestDetailContent item={item} />
+        </I18nextProvider>
+      </QueryClientProvider>,
+    )
+    client.clear()
+    return markup
+  }
+
+  it('explains stickiness, the matched rule and the seat factors', () => {
+    const html = renderRouting({
+      route_affinity: { applied: false, reason: 'rule' },
+      route_group: { rule_id: 'rule-1', strategy: 'fastest', factors: { health: 1, speed: 1, price: 1, quota: 1, first_output_ms: 300 } },
+    })
+
+    for (const text of ['未沿用原渠道', '条件规则优先', '命中规则', '规则 1', '300 ms']) expect(html).toContain(text)
+    expect(html).not.toContain('剩余额度')
+  })
+
+  it('shows unknown reasons and unknown rules as received', () => {
+    const html = renderRouting({ route_affinity: { applied: true, reason: 'brand_new' }, route_group: { rule_id: 'rule-gone' } })
+
+    expect(html).toContain('brand_new')
+    expect(html).toContain('rule-gone')
+  })
+
+  it('stays hidden without routing details', () => {
+    expect(renderRouting({})).not.toContain('>路由</div>')
   })
 })

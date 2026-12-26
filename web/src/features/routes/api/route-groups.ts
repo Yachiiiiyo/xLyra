@@ -1,7 +1,50 @@
 import { APIError, apiFetch } from '@/lib/http'
 import type { RouteCandidateItem } from '@/features/routes/api/routes'
 
-export type RouteGroupStrategy = 'ordered' | 'weighted' | 'cheapest'
+export type RouteGroupStrategy = 'ordered' | 'weighted' | 'cheapest' | 'fastest' | 'smart'
+export type RouteGroupAffinity = 'auto' | 'session' | 'off'
+
+export type RouteGroupRuleConditions = {
+  protocols?: string[]
+  min_input_tokens?: number
+  max_input_tokens?: number
+  has_image?: boolean
+  reasoning_efforts?: string[]
+  time_start?: string
+  time_end?: string
+}
+
+export type RouteGroupRule = {
+  id: string
+  member_id: string
+  member_index: number
+  position: number
+  enabled: boolean
+  conditions: RouteGroupRuleConditions
+}
+
+export type RouteGroupRuleInput = {
+  id?: string
+  member_index: number
+  enabled: boolean
+  conditions: RouteGroupRuleConditions
+}
+
+export type RouteRequestFeatures = {
+  protocol?: string
+  input_tokens?: number
+  has_image?: boolean
+  reasoning_effort?: string
+  time?: string
+}
+
+export type RouteSeatFactors = {
+  health: number
+  speed: number
+  price: number
+  quota: number
+  first_output_ms?: number | null
+}
 export type RouteGroupAccess = 'all' | 'selected'
 export type RouteGroupMemberKind = 'model' | 'site_model' | 'credential'
 
@@ -36,6 +79,8 @@ export type RouteGroup = {
   model_name: string
   strategy: RouteGroupStrategy
   access: RouteGroupAccess
+  affinity?: RouteGroupAffinity
+  rules?: RouteGroupRule[] | null
   first_output_timeout_ms?: number | null
   overrides_model?: boolean
   created_at?: string
@@ -61,8 +106,10 @@ export type RouteGroupInput = {
   model_name: string
   strategy: RouteGroupStrategy
   access: RouteGroupAccess
+  affinity: RouteGroupAffinity
   first_output_timeout_ms: number | null
   members: RouteGroupMemberInput[]
+  rules: RouteGroupRuleInput[]
   api_key_ids?: string[]
 }
 
@@ -84,6 +131,8 @@ export type RouteGroupCandidate = RouteCandidateItem & {
   member?: { id: string; tier: number; weight: number } | null
   credential_pinned?: boolean
   canonical_model?: { id: string; model_key: string }
+  factors?: RouteSeatFactors | null
+  effective_weight?: number | null
 }
 
 export type RouteExcludedCandidate = {
@@ -98,6 +147,7 @@ export type RouteExcludedCandidate = {
 export type RouteGroupPreviewResult = {
   items: RouteGroupCandidate[]
   excluded: RouteExcludedCandidate[]
+  rule: { id: string; position: number } | null
 }
 
 export const routeGroupQueryKeys = {
@@ -105,7 +155,8 @@ export const routeGroupQueryKeys = {
   list: () => [...routeGroupQueryKeys.all, 'list'] as const,
   memberOptions: (canonicalModelId: string) => [...routeGroupQueryKeys.all, 'member-options', canonicalModelId] as const,
   usage: (groupId: string) => [...routeGroupQueryKeys.all, 'usage', groupId] as const,
-  preview: (groupId: string, session: string) => [...routeGroupQueryKeys.all, 'preview', groupId, session] as const,
+  preview: (groupId: string, session: string, features: RouteRequestFeatures = {}) =>
+    [...routeGroupQueryKeys.all, 'preview', groupId, session, features] as const,
 }
 
 export async function listRouteGroups() {
@@ -137,25 +188,34 @@ export async function getRouteGroupUsage(groupId: string) {
   return apiFetch<RouteGroupUsage>(`/api/v1/route-groups/${groupId}/usage`)
 }
 
-export async function previewRouteGroup(groupId: string, session: string): Promise<RouteGroupPreviewResult> {
+export async function previewRouteGroup(
+  groupId: string,
+  session: string,
+  features: RouteRequestFeatures = {},
+): Promise<RouteGroupPreviewResult> {
   try {
     const result = await apiFetch<{
       selected: RouteGroupCandidate
       failover?: RouteGroupCandidate[] | null
       excluded?: RouteExcludedCandidate[] | null
+      rule?: RouteGroupPreviewResult['rule']
     }>('/api/v1/routes/select', {
       method: 'POST',
-      body: { route_group_id: groupId, session: session || undefined, failover_limit: 200 },
+      body: { route_group_id: groupId, session: session || undefined, failover_limit: 200, ...features },
     })
-    return { items: [result.selected, ...(result.failover ?? [])], excluded: result.excluded ?? [] }
+    return { items: [result.selected, ...(result.failover ?? [])], excluded: result.excluded ?? [], rule: result.rule ?? null }
   } catch (error) {
     if (!(error instanceof APIError) || error.code !== 'route_select_failed') throw error
     const params = new URLSearchParams({ group_id: groupId })
     if (session) params.set('session', session)
+    for (const [key, value] of Object.entries(features)) {
+      if (value !== undefined) params.set(key, String(value))
+    }
     const result = await apiFetch<{
       items?: RouteGroupCandidate[] | null
       excluded?: RouteExcludedCandidate[] | null
+      rule?: RouteGroupPreviewResult['rule']
     }>(`/api/v1/routes/candidates?${params.toString()}`)
-    return { items: result.items ?? [], excluded: result.excluded ?? [] }
+    return { items: result.items ?? [], excluded: result.excluded ?? [], rule: result.rule ?? null }
   }
 }

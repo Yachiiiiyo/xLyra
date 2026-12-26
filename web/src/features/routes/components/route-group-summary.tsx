@@ -15,7 +15,7 @@ export function RouteGroupSummary({ group }: { group: RouteGroup }) {
       <div className="truncate text-headline text-label">{group.name}</div>
       <div className="break-all font-mono text-footnote text-label-2">{group.model_name}</div>
       <div className="flex flex-wrap items-center gap-1.5">
-        <Badge variant="neutral">{t(`groups.strategies.${group.strategy}.label`)}</Badge>
+        <Badge variant="neutral">{t(`groups.strategies.${group.strategy}.label`, { defaultValue: group.strategy })}</Badge>
         <Badge variant="neutral">{t(`groups.access.${group.access}.label`)}</Badge>
         {group.overrides_model ? <Badge variant="warning">{t('groups.overridesModel')}</Badge> : null}
       </div>

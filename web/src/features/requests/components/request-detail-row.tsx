@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { StatusBadge } from '@/components/common/status-badge'
 import { getRequestLog, requestQueryKeys, type RequestLogItem } from '@/features/requests/api/requests'
 import { RequestResponseModelBadge } from './request-response-model-badge'
+import { RequestRoutingRow } from './request-routing-row'
 import {
   compactJoin,
   formatCurrency,
@@ -198,6 +199,8 @@ export function RequestDetailContent({ item }: { item: RequestLogItem }) {
           <PathLine label={t('detail.upstream')} value={detail.upstream_path} />
         </div>
       </DetailRow>
+
+      <RequestRoutingRow metadata={detailQuery.data?.request.metadata} />
 
       {failoverTrace ? (
         <DetailRow>

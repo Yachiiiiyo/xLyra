@@ -198,7 +198,8 @@
       "keysSearch": "Search keys",
       "noKeys": "No keys",
       "restrictedKey": "Restricted key",
-      "unrestrictedKey": "Unrestricted key"
+      "unrestrictedKey": "Unrestricted key",
+      "affinity": "Session stickiness"
     },
     "strategies": {
       "weighted": {
@@ -212,6 +213,14 @@
       "cheapest": {
         "label": "Cheapest first",
         "hint": "Prefers the lowest price within the same tier."
+      },
+      "fastest": {
+        "label": "Fastest",
+        "hint": "Within a tier, prefers channels that start answering sooner; similar speeds are split by weight."
+      },
+      "smart": {
+        "label": "Smart",
+        "hint": "Within a tier, adjusts weights by health, speed, price and remaining quota."
       }
     },
     "access": {
@@ -263,7 +272,15 @@
       "membersTooMany": "Up to 50 members",
       "weightRange": "Weight must be a whole number from 1 to 100",
       "tierRange": "Tier must be 1 to 100",
-      "duplicateMember": "This member is already added"
+      "duplicateMember": "This member is already added",
+      "rulesTooMany": "Up to 20 rules",
+      "ruleMemberRequired": "Select a member",
+      "ruleConditionRequired": "Set at least one condition",
+      "ruleTokens": "Enter a whole number of 0 or more",
+      "ruleTokenOrder": "The maximum cannot be below the minimum",
+      "ruleTimePair": "Set both start and end times",
+      "ruleTimeFormat": "Use the HH:MM format",
+      "ruleTimeSame": "End time must differ from start time"
     },
     "errors": {
       "route_group_invalid": "The route group is not valid. Check the members and settings.",
@@ -293,7 +310,27 @@
       "run": "Preview",
       "loadFailed": "Failed to load preview",
       "empty": "No channel is available right now",
-      "expectedShare": "Expected {{share}}"
+      "expectedShare": "Expected {{share}}",
+      "featuresHint": "Describe a request to see which rule applies.",
+      "unset": "Not set",
+      "inputTokens": "Input length (tokens)",
+      "time": "Time",
+      "matchedRule": "Matched rule {{number}}",
+      "noRule": "No rule matched",
+      "factors": {
+        "firstOutput": "First output",
+        "speed": "Speed",
+        "health": "Health",
+        "price": "Price",
+        "quota": "Remaining quota",
+        "weight": "Effective weight"
+      },
+      "bands": {
+        "fast": "fast",
+        "medium": "medium",
+        "slow": "slow"
+      },
+      "noData": "No data"
     },
     "usage": {
       "title": "Share over 24 hours",
@@ -302,6 +339,73 @@
       "total": "Successful requests: {{count}}",
       "configured": "Configured {{share}}",
       "actual": "Actual {{share}} ({{count}})"
+    },
+    "affinity": {
+      "auto": {
+        "label": "Automatic",
+        "hint": "Stays on the same channel while its cache is still useful or a tool call is in progress."
+      },
+      "session": {
+        "label": "Fixed",
+        "hint": "A conversation keeps using its original channel whenever possible."
+      },
+      "off": {
+        "label": "Off",
+        "hint": "Reassigns every time by strategy; follow-ups to a previous reply still return to their channel."
+      }
+    },
+    "rules": {
+      "title": "Conditional rules",
+      "hint": "Checked in order. The first enabled rule whose conditions all match puts its member first.",
+      "add": "Add rule",
+      "name": "Rule {{number}}",
+      "up": "Move rule {{number}} up",
+      "down": "Move rule {{number}} down",
+      "remove": "Remove rule {{number}}",
+      "enable": "Enable rule {{number}}",
+      "target": "Use first",
+      "targetFor": "Member used first by rule {{number}}",
+      "selectTarget": "Select a member",
+      "any": "Any",
+      "protocols": "Request API type",
+      "minTokens": "Minimum input length (tokens)",
+      "maxTokens": "Maximum input length (tokens)",
+      "imageLabel": "Images",
+      "image": {
+        "any": "Any",
+        "with": "With images",
+        "without": "Without images"
+      },
+      "efforts": "Reasoning effort",
+      "timeStart": "Start time",
+      "timeEnd": "End time",
+      "timeHint": "Times use the server time zone and may run past midnight.",
+      "protocolNames": {
+        "chat": "Chat Completions",
+        "responses": "Responses",
+        "messages": "Messages",
+        "gemini": "Gemini"
+      },
+      "effortNames": {
+        "auto": "Auto",
+        "none": "None",
+        "minimal": "Minimal",
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "xhigh": "Extra high",
+        "max": "Max",
+        "ultra": "Ultra"
+      },
+      "summary": {
+        "min": "Input at least {{value}}",
+        "max": "Input at most {{value}}",
+        "effort": "Reasoning {{value}}",
+        "time": "{{start}} to {{end}}"
+      },
+      "removeMemberTitle": "Remove member",
+      "removeMemberDescription": "Rules pointing to this member: {{count}}. Removing the member deletes them too.",
+      "removeMemberConfirm": "Remove"
     }
   }
 }

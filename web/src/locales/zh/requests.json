@@ -173,7 +173,40 @@
     },
     "longContext": "长上下文计价",
     "longContextApplied": "已按长上下文档计价",
-    "routeGroup": "路由组"
+    "routeGroup": "路由组",
+    "routing": {
+      "title": "路由",
+      "affinityApplied": "沿用原渠道",
+      "affinitySkipped": "未沿用原渠道",
+      "rule": "命中规则",
+      "ruleNumber": "规则 {{number}}",
+      "reasons": {
+        "response": "续接上一次回复",
+        "off": "已关闭",
+        "no_record": "暂无记录",
+        "unavailable": "原渠道不可用",
+        "cooling": "原渠道冷却中",
+        "tool_call": "工具调用进行中",
+        "session": "固定使用原渠道",
+        "cache_warm": "缓存仍有效",
+        "new_turn": "新一轮对话，重新分配",
+        "rule": "条件规则优先"
+      },
+      "factors": {
+        "firstOutput": "首字时间",
+        "speed": "速度",
+        "health": "健康",
+        "price": "价格",
+        "quota": "剩余额度",
+        "weight": "有效权重"
+      },
+      "bands": {
+        "fast": "快",
+        "medium": "中",
+        "slow": "慢"
+      },
+      "noData": "暂无数据"
+    }
   },
   "modelMapping": {
     "responseNamespace": "上游响应模型仅厂商前缀不同：{{model}}",
