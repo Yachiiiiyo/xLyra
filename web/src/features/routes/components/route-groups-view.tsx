@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Waypoints } from 'lucide-react'
+import { Plus, Split } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
+import { PageHeader } from '@/components/common/page-header'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { downstreamAPIKeyQueryKeys } from '@/features/api-keys/api/api-keys'
@@ -21,11 +22,13 @@ import { RouteGroupEditor } from '@/features/routes/components/route-group-edito
 import { RouteGroupPreview } from '@/features/routes/components/route-group-preview'
 import { RouteGroupsList } from '@/features/routes/components/route-groups-list'
 import { routeGroupErrorMessage } from '@/features/routes/lib/route-group-errors'
-import type { CanonicalModelItem } from '@/features/sites/api/sites'
+import { listCanonicalModels, sitesQueryKeys, type CanonicalModelItem } from '@/features/sites/api/sites'
 import { useMobileLayout } from '@/hooks/use-media-query'
 import { toast } from '@/lib/toast'
 
-export function RouteGroupsView({ canonicalModels }: { canonicalModels: CanonicalModelItem[] }) {
+const EMPTY_CANONICAL_MODELS: CanonicalModelItem[] = []
+
+export function RouteGroupsView() {
   const { t } = useTranslation('routes')
   const queryClient = useQueryClient()
   const isMobile = useMobileLayout()
@@ -36,6 +39,11 @@ export function RouteGroupsView({ canonicalModels }: { canonicalModels: Canonica
     queryKey: routeGroupQueryKeys.list(),
     queryFn: listRouteGroups,
   })
+  const canonicalModelsQuery = useQuery({
+    queryKey: [...sitesQueryKeys.all, 'canonical-models'],
+    queryFn: listCanonicalModels,
+  })
+  const canonicalModels = canonicalModelsQuery.data?.items ?? EMPTY_CANONICAL_MODELS
   const statusMutation = useMutation({
     mutationFn: ({ groupId, enabled }: { groupId: string; enabled: boolean }) => updateRouteGroupStatus(groupId, enabled),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: routeGroupQueryKeys.all }),
@@ -53,11 +61,6 @@ export function RouteGroupsView({ canonicalModels }: { canonicalModels: Canonica
     },
     onError: (error) => toast.error(t('groups.toast.deleteFailed'), { description: routeGroupErrorMessage(error, t) }),
   })
-
-  if (groupsQuery.isLoading) return <Skeleton className="h-40 w-full" />
-  if (groupsQuery.isError) {
-    return <ErrorState title={t('groups.loadFailed')} description={groupsQuery.error.message} />
-  }
 
   const groups = groupsQuery.data?.items ?? []
   const createButton = (
@@ -78,14 +81,21 @@ export function RouteGroupsView({ canonicalModels }: { canonicalModels: Canonica
   }
 
   return (
-    <div className="space-y-4">
-      {groups.length ? (
-        <>
-          <div className="flex justify-end">{createButton}</div>
-          {isMobile ? <MobileRouteGroupsList {...listProps} /> : <RouteGroupsList {...listProps} />}
-        </>
+    <div className="space-y-6 max-lg:space-y-4">
+      <PageHeader
+        eyebrow={t('groups.page.eyebrow')}
+        title={t('groups.page.title')}
+        description={t('groups.page.description')}
+        actions={groups.length ? createButton : undefined}
+      />
+      {groupsQuery.isLoading ? (
+        <Skeleton className="h-40 w-full" />
+      ) : groupsQuery.isError ? (
+        <ErrorState title={t('groups.loadFailed')} description={groupsQuery.error.message} />
+      ) : groups.length ? (
+        isMobile ? <MobileRouteGroupsList {...listProps} /> : <RouteGroupsList {...listProps} />
       ) : (
-        <EmptyState icon={Waypoints} title={t('groups.empty.title')} description={t('groups.empty.description')} action={createButton} />
+        <EmptyState icon={Split} title={t('groups.empty.title')} description={t('groups.empty.description')} action={createButton} />
       )}
 
       {editing ? (

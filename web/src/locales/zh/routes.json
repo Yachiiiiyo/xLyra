@@ -141,10 +141,6 @@
     "priceOriginalTokens": "原价 输入 {{input}} · 输出 {{output}}",
     "priceOriginalPerRequest": "原价 {{price}}/次"
   },
-  "views": {
-    "models": "模型",
-    "groups": "路由组"
-  },
   "excluded": {
     "title": "未参与",
     "reasons": {
@@ -161,6 +157,11 @@
     }
   },
   "groups": {
+    "page": {
+      "eyebrow": "资源",
+      "title": "路由组",
+      "description": "把多个站点或模型组合成一个对外的模型名，按设定的策略分配请求。"
+    },
     "createTitle": "新建路由组",
     "editTitle": "编辑路由组",
     "loadFailed": "路由组读取失败",

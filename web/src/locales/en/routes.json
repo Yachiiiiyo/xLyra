@@ -141,10 +141,6 @@
     "priceOriginalTokens": "Was input {{input}} · output {{output}}",
     "priceOriginalPerRequest": "Was {{price}}/req"
   },
-  "views": {
-    "models": "Models",
-    "groups": "Route groups"
-  },
   "excluded": {
     "title": "Not used",
     "reasons": {
@@ -161,6 +157,11 @@
     }
   },
   "groups": {
+    "page": {
+      "eyebrow": "Resources",
+      "title": "Route Groups",
+      "description": "Combine sites or models behind one model name and split requests by the strategy you choose."
+    },
     "createTitle": "New route group",
     "editTitle": "Edit route group",
     "loadFailed": "Failed to load route groups",

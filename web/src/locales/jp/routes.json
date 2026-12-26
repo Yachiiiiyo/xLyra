@@ -141,10 +141,6 @@
     "priceOriginalTokens": "元価格 入力 {{input}} · 出力 {{output}}",
     "priceOriginalPerRequest": "元価格 {{price}}/回"
   },
-  "views": {
-    "models": "モデル",
-    "groups": "ルートグループ"
-  },
   "excluded": {
     "title": "対象外",
     "reasons": {
@@ -161,6 +157,11 @@
     }
   },
   "groups": {
+    "page": {
+      "eyebrow": "リソース",
+      "title": "ルートグループ",
+      "description": "複数のサイトやモデルを 1 つの公開モデル名にまとめ、設定した戦略でリクエストを振り分けます。"
+    },
     "createTitle": "ルートグループを作成",
     "editTitle": "ルートグループを編集",
     "loadFailed": "ルートグループを読み込めませんでした",

@@ -49,6 +49,7 @@
     "operations": "运维",
     "system": "系统",
     "routes": "路由",
+    "routeGroups": "路由组",
     "requests": "请求",
     "trafficFlow": "实时流图",
     "agent": "Agent",

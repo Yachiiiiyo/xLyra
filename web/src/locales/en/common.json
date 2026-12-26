@@ -49,6 +49,7 @@
     "operations": "Operations",
     "system": "System",
     "routes": "Routes",
+    "routeGroups": "Route Groups",
     "requests": "Requests",
     "trafficFlow": "Traffic Flow",
     "agent": "Agent",

@@ -4,11 +4,11 @@ import { LoaderCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { MultiSelect } from '@/components/ui/multi-select'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { TextArea } from '@/components/ui/textarea'
 import { downstreamAPIKeyQueryKeys, listDownstreamAPIKeys } from '@/features/api-keys/api/api-keys'
@@ -131,51 +131,55 @@ export function RouteGroupEditor({
   const errorText = (code?: string) => (code ? t(`groups.validation.${code}`) : undefined)
 
   return (
-    <Sheet open onOpenChange={(open) => { if (!open && !pending) onClose() }}>
-      <SheetContent swipeDismiss={false} onOpenAutoFocus={(event) => event.preventDefault()}>
-        <SheetHeader>
-          <SheetTitle>{t(original ? 'groups.editTitle' : 'groups.createTitle')}</SheetTitle>
-        </SheetHeader>
-        <SheetBody className="space-y-4">
-          <FormField label={t('groups.fields.name')} required error={errorText(visibleErrors.name)}>
-            <Input value={draft.name} onChange={(event) => patch({ name: event.target.value })} aria-label={t('groups.fields.name')} />
-          </FormField>
-          <FormField
-            label={t('groups.fields.modelName')}
-            required
-            error={errorText(visibleErrors.modelName)}
-            description={t(takesOver ? 'groups.fields.takesOver' : 'groups.fields.modelNameHint')}
-          >
-            <Input value={draft.modelName} onChange={(event) => patch({ modelName: event.target.value })} aria-label={t('groups.fields.modelName')} spellCheck={false} />
-          </FormField>
+    <Dialog open onOpenChange={(open) => { if (!open && !pending) onClose() }}>
+      <DialogContent size="form" swipeDismiss={false} onOpenAutoFocus={(event) => event.preventDefault()}>
+        <DialogHeader>
+          <DialogTitle>{t(original ? 'groups.editTitle' : 'groups.createTitle')}</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="space-y-4">
+          <div className="grid items-start gap-4 lg:grid-cols-2">
+            <FormField label={t('groups.fields.name')} required error={errorText(visibleErrors.name)}>
+              <Input value={draft.name} onChange={(event) => patch({ name: event.target.value })} aria-label={t('groups.fields.name')} />
+            </FormField>
+            <FormField
+              label={t('groups.fields.modelName')}
+              required
+              error={errorText(visibleErrors.modelName)}
+              description={t(takesOver ? 'groups.fields.takesOver' : 'groups.fields.modelNameHint')}
+            >
+              <Input value={draft.modelName} onChange={(event) => patch({ modelName: event.target.value })} aria-label={t('groups.fields.modelName')} spellCheck={false} />
+            </FormField>
+          </div>
           <FormField label={t('groups.fields.description')}>
             <TextArea value={draft.description} onChange={(event) => patch({ description: event.target.value })} aria-label={t('groups.fields.description')} />
           </FormField>
           <Switch checked={draft.enabled} onCheckedChange={(enabled) => patch({ enabled })} label={t('groups.fields.enabled')} />
-          <FormField label={t('groups.fields.strategy')} description={t(`groups.strategies.${draft.strategy}.hint`, { defaultValue: '' })}>
-            <Select value={draft.strategy} onValueChange={(value) => patch({ strategy: value as RouteGroupStrategy })}>
-              <SelectTrigger aria-label={t('groups.fields.strategy')}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent searchable={false}>
-                {strategies.map((strategy) => (
-                  <SelectItem key={strategy} value={strategy}>{t(`groups.strategies.${strategy}.label`, { defaultValue: strategy })}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FormField>
-          <FormField label={t('groups.fields.affinity')} description={t(`groups.affinity.${draft.affinity}.hint`, { defaultValue: '' })}>
-            <Select value={draft.affinity} onValueChange={(value) => patch({ affinity: value as RouteGroupAffinity })}>
-              <SelectTrigger aria-label={t('groups.fields.affinity')}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent searchable={false}>
-                {affinities.map((affinity) => (
-                  <SelectItem key={affinity} value={affinity}>{t(`groups.affinity.${affinity}.label`, { defaultValue: affinity })}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FormField>
+          <div className="grid items-start gap-4 lg:grid-cols-2">
+            <FormField label={t('groups.fields.strategy')} description={t(`groups.strategies.${draft.strategy}.hint`, { defaultValue: '' })}>
+              <Select value={draft.strategy} onValueChange={(value) => patch({ strategy: value as RouteGroupStrategy })}>
+                <SelectTrigger aria-label={t('groups.fields.strategy')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent searchable={false}>
+                  {strategies.map((strategy) => (
+                    <SelectItem key={strategy} value={strategy}>{t(`groups.strategies.${strategy}.label`, { defaultValue: strategy })}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormField>
+            <FormField label={t('groups.fields.affinity')} description={t(`groups.affinity.${draft.affinity}.hint`, { defaultValue: '' })}>
+              <Select value={draft.affinity} onValueChange={(value) => patch({ affinity: value as RouteGroupAffinity })}>
+                <SelectTrigger aria-label={t('groups.fields.affinity')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent searchable={false}>
+                  {affinities.map((affinity) => (
+                    <SelectItem key={affinity} value={affinity}>{t(`groups.affinity.${affinity}.label`, { defaultValue: affinity })}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormField>
+          </div>
           <FormField label={t('groups.fields.timeout')} description={t('groups.fields.timeoutHint')} error={errorText(errors.timeout)}>
             <Input type="text" inputMode="decimal" value={draft.timeoutSeconds} onChange={(event) => patch({ timeoutSeconds: event.target.value })} aria-label={t('groups.fields.timeout')} />
           </FormField>
@@ -206,7 +210,7 @@ export function RouteGroupEditor({
             {errorText(visibleErrors.rules) ? <p role="alert" className="text-footnote text-danger">{errorText(visibleErrors.rules)}</p> : null}
           </section>
 
-          <section className="space-y-3 border-t border-separator pt-4">
+          <section className="grid items-start gap-4 border-t border-separator pt-4 lg:grid-cols-2">
             <FormField label={t('groups.fields.access')} description={t(`groups.access.${draft.access}.hint`)}>
               <Select value={draft.access} onValueChange={(value) => patch({ access: value as RouteGroupAccess })}>
                 <SelectTrigger aria-label={t('groups.fields.access')}>
@@ -230,8 +234,8 @@ export function RouteGroupEditor({
               />
             </FormField>
           </section>
-        </SheetBody>
-        <SheetFooter
+        </DialogBody>
+        <DialogFooter
           confirm={(
             <Button onClick={submit} disabled={pending}>
               {pending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : null}
@@ -261,7 +265,7 @@ export function RouteGroupEditor({
             setRemoving(null)
           }}
         />
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   )
 }

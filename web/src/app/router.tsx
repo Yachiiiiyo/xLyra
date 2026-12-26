@@ -41,6 +41,7 @@ const PortalSettingsPage = lazyNamed(() => import('@/routes/settings/global/port
 const ProfileSettingsPage = lazyNamed(() => import('@/routes/settings/global/profile-settings-page'), 'ProfileSettingsPage')
 const RateLimitSettingsPage = lazyNamed(() => import('@/routes/settings/global/rate-limit-settings-page'), 'RateLimitSettingsPage')
 const RequestsPage = lazyNamed(() => import('@/routes/requests'), 'RequestsPage')
+const RouteGroupsPage = lazyNamed(() => import('@/routes/route-groups'), 'RouteGroupsPage')
 const RoutesPage = lazyNamed(() => import('@/routes/routing'), 'RoutesPage')
 const SiteGroupsSettingsPage = lazyNamed(() => import('@/routes/settings/global/site-groups-settings-page'), 'SiteGroupsSettingsPage')
 const SitesPage = lazyNamed(() => import('@/routes/sites'), 'SitesPage')
@@ -84,6 +85,7 @@ export const appRouter = createBrowserRouter([
       { path: 'models', element: lazyElement(<ModelsPage />) },
       { path: 'oauth', element: lazyElement(<OAuthPage />) },
       { path: 'api-keys', element: lazyElement(<APIKeysPage />) },
+      { path: 'route-groups', element: lazyElement(<RouteGroupsPage />) },
       { path: 'routes', element: lazyElement(<RoutesPage />) },
       { path: 'requests', element: lazyElement(<RequestsPage />) },
       { path: 'audit', element: lazyElement(<AuditLogsPage />) },

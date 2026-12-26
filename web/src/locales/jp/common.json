@@ -49,6 +49,7 @@
     "operations": "操作",
     "system": "システム",
     "routes": "ルート",
+    "routeGroups": "ルートグループ",
     "requests": "リクエスト",
     "trafficFlow": "トラフィックフロー",
     "agent": "Agent",

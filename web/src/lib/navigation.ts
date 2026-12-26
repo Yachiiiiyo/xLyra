@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   ShieldEllipsis,
   Sparkles,
+  Split,
   Puzzle,
   Waypoints,
   type LucideIcon,
@@ -125,6 +126,12 @@ export function getAppNavSections(t: TFunction, features: NavFeatures = {}): App
           label: t('nav.models'),
           icon: DatabaseZap,
           description: 'Normalize aliases and inspect canonical model coverage.',
+        },
+        {
+          to: '/route-groups',
+          label: t('nav.routeGroups'),
+          icon: Split,
+          description: 'Combine models and sites behind one model name.',
         },
         {
           to: '/api-keys',
