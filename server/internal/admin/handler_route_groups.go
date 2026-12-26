@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -22,6 +23,13 @@ type routeGroupMemberRequest struct {
 	SiteCredentialID *string `json:"site_credential_id"`
 }
 
+type routeGroupRuleRequest struct {
+	ID          *string         `json:"id"`
+	MemberIndex *int            `json:"member_index"`
+	Enabled     *bool           `json:"enabled"`
+	Conditions  json.RawMessage `json:"conditions"`
+}
+
 type routeGroupRequest struct {
 	Name                 string                    `json:"name"`
 	Description          string                    `json:"description"`
@@ -33,6 +41,7 @@ type routeGroupRequest struct {
 	FirstOutputTimeoutMS *int                      `json:"first_output_timeout_ms"`
 	Members              []routeGroupMemberRequest `json:"members"`
 	APIKeyIDs            *[]string                 `json:"api_key_ids"`
+	Rules                *[]routeGroupRuleRequest  `json:"rules"`
 }
 
 func (h Handler) ListRouteGroups(w http.ResponseWriter, r *http.Request) {
@@ -265,6 +274,22 @@ func (h Handler) routeGroupInput(w http.ResponseWriter, r *http.Request) (routee
 		}
 		input.APIKeyIDs = &ids
 	}
+	if payload.Rules != nil {
+		rules := []routeengine.RouteGroupRuleInput{}
+		for _, rule := range *payload.Rules {
+			index := -1
+			if rule.MemberIndex != nil {
+				index = *rule.MemberIndex
+			}
+			rules = append(rules, routeengine.RouteGroupRuleInput{
+				ID:          parse(rule.ID),
+				MemberIndex: index,
+				Enabled:     rule.Enabled == nil || *rule.Enabled,
+				Conditions:  rule.Conditions,
+			})
+		}
+		input.Rules = &rules
+	}
 	if !valid {
 		h.writeError(w, r, http.StatusBadRequest, routeengine.RouteGroupErrorInvalid, "ids must be valid uuids")
 		return routeengine.RouteGroupInput{}, false
@@ -300,6 +325,17 @@ func routeGroupPayload(view routeengine.RouteGroupView) map[string]any {
 	for _, apiKey := range view.APIKeys {
 		apiKeys = append(apiKeys, map[string]any{"id": apiKey.ID.String(), "name": apiKey.Name, "restricted": apiKey.Restricted})
 	}
+	rules := make([]map[string]any, 0, len(view.Rules))
+	for _, item := range view.Rules {
+		rules = append(rules, map[string]any{
+			"id":           item.Rule.ID.String(),
+			"member_id":    item.Rule.MemberID.String(),
+			"member_index": item.MemberIndex,
+			"position":     item.Rule.Position,
+			"enabled":      item.Rule.Enabled,
+			"conditions":   jsonRaw(item.Rule.Conditions),
+		})
+	}
 	group := view.Group
 	return map[string]any{
 		"id":                      group.ID.String(),
@@ -315,6 +351,7 @@ func routeGroupPayload(view routeengine.RouteGroupView) map[string]any {
 		"created_at":              timeString(group.CreatedAt),
 		"updated_at":              timeString(group.UpdatedAt),
 		"members":                 members,
+		"rules":                   rules,
 		"api_keys":                apiKeys,
 	}
 }

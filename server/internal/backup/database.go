@@ -69,6 +69,7 @@ var exportTables = []string{
 	"api_key_site_model_permissions",
 	"route_groups",
 	"route_group_members",
+	"route_group_rules",
 	"api_key_route_group_permissions",
 	"canonical_model_aliases",
 	"site_api_key_models",
@@ -110,6 +111,7 @@ var backupTables = []backupTable{
 	{Name: "api_key_site_model_permissions", Model: &store.APIKeySiteModelPermission{}, NewSlice: func() any { return &[]store.APIKeySiteModelPermission{} }},
 	{Name: "route_groups", Model: &store.RouteGroup{}, NewSlice: func() any { return &[]store.RouteGroup{} }},
 	{Name: "route_group_members", Model: &store.RouteGroupMember{}, NewSlice: func() any { return &[]store.RouteGroupMember{} }},
+	{Name: "route_group_rules", Model: &store.RouteGroupRule{}, NewSlice: func() any { return &[]store.RouteGroupRule{} }},
 	{Name: "api_key_route_group_permissions", Model: &store.APIKeyRouteGroupPermission{}, NewSlice: func() any { return &[]store.APIKeyRouteGroupPermission{} }},
 	{Name: "canonical_model_aliases", Model: &store.CanonicalModelAlias{}, NewSlice: func() any { return &[]store.CanonicalModelAlias{} }},
 	{Name: "site_api_key_models", Model: &store.SiteAPIKeyModel{}, NewSlice: func() any { return &[]store.SiteAPIKeyModel{} }},
@@ -140,6 +142,7 @@ var importDeleteOrder = []string{
 	"site_api_key_models",
 	"canonical_model_aliases",
 	"api_key_route_group_permissions",
+	"route_group_rules",
 	"route_group_members",
 	"route_groups",
 	"api_key_site_model_permissions",
@@ -811,6 +814,10 @@ func routeGroupRowsWithParents(table string, rows []map[string]any, tables map[s
 		rows = rowsWithOptionalParent(rows, "canonical_model_id", rowIDSet(tables["canonical_models"]))
 		rows = rowsWithOptionalParent(rows, "site_model_id", rowIDSet(tables["site_models"]))
 		rows = rowsWithOptionalParent(rows, "site_credential_id", rowIDSet(tables["site_credentials"]))
+	case "route_group_rules":
+		members := routeGroupRowsWithParents("route_group_members", cloneRows(tables["route_group_members"]), tables)
+		rows = rowsWithExistingParent(rows, "group_id", rowIDSet(tables["route_groups"]))
+		rows = rowsWithExistingParent(rows, "member_id", rowIDSet(members))
 	case "api_key_route_group_permissions":
 		rows = rowsWithExistingParent(rows, "api_key_id", rowIDSet(tables["api_keys"]))
 		rows = rowsWithExistingParent(rows, "route_group_id", rowIDSet(tables["route_groups"]))

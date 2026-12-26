@@ -169,7 +169,18 @@ func (h Handler) ListRouteCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 
 	debug := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("debug")), "true")
+	featureRequest, err := routeFeatureRequestFromQuery(r.URL.Query())
+	if err != nil {
+		h.writeError(w, r, http.StatusBadRequest, "invalid_route_query", err.Error())
+		return
+	}
+	features, err := featureRequest.features(h.timeZone.Location)
+	if err != nil {
+		h.writeError(w, r, http.StatusBadRequest, "invalid_route_query", err.Error())
+		return
+	}
 	result, err := h.router.Preview(r.Context(), routeengine.CandidateQuery{
+		Features:   features,
 		ModelKey:   modelKey,
 		GroupID:    groupID,
 		Debug:      debug,
@@ -226,7 +237,7 @@ func (h Handler) FailoverRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query, err := payload.toCandidateQuery()
+	query, err := payload.toCandidateQuery(h.timeZone.Location)
 	if err != nil {
 		h.writeError(w, r, http.StatusBadRequest, "invalid_route_query", err.Error())
 		return
@@ -474,6 +485,10 @@ func addRouteGroupPreview(response map[string]any, preview routeengine.Preview, 
 		"model_name": group.ModelName,
 		"strategy":   group.Strategy,
 		"affinity":   group.AffinityMode(),
+	}
+	response["rule"] = nil
+	if rule := preview.Rule(); rule != nil {
+		response["rule"] = map[string]any{"id": rule.ID.String(), "position": rule.Position}
 	}
 	if canonical.ID == uuid.Nil {
 		response["canonical_model"] = nil

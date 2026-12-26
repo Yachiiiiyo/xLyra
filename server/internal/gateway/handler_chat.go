@@ -152,13 +152,14 @@ func (h Handler) serveEndpoint(
 	}
 
 	affinity := h.newRequestAffinity(ctx, apiKey.ID, request, startedAt)
-	setup := h.setupRoute(ctx, apiKey.ID, endpoint, request, imageIntent, bridge != nil, affinity)
+	features := h.ruleFeatures(request, startedAt)
+	setup := h.setupRoute(ctx, apiKey.ID, endpoint, request, imageIntent, bridge != nil, affinity, features)
 	if setup.failure != nil && softFallbackTarget != "" {
 		fallbackCtx := withModelMapping(ctx, originalModel, softFallbackTarget, store.APIKeyModelRuleModeSoft)
 		fallbackRequest := request
 		fallbackRequest.RequestedModel = softFallbackTarget
 		fallbackIntent := codexImageIntentForRequest(fallbackRequest)
-		fallbackSetup := h.setupRoute(fallbackCtx, apiKey.ID, endpoint, fallbackRequest, fallbackIntent, bridge != nil, affinity)
+		fallbackSetup := h.setupRoute(fallbackCtx, apiKey.ID, endpoint, fallbackRequest, fallbackIntent, bridge != nil, affinity, features)
 		ctx = fallbackCtx
 		r = r.WithContext(ctx)
 		request = fallbackRequest
@@ -181,6 +182,7 @@ func (h Handler) serveEndpoint(
 	plan := setup.plan
 	ctx = withRoutePick(ctx, plan.Pick)
 	ctx = withRouteGroup(ctx, plan.Group, append([]routeengine.Candidate{plan.Selected}, plan.Failover...))
+	ctx = withRouteRule(ctx, plan.Rule)
 	ctx = withRouteAffinity(ctx, plan.Affinity)
 	r = r.WithContext(ctx)
 
@@ -246,6 +248,7 @@ func (h Handler) serveEndpoint(
 		plan = next.plan
 		ctx = withRoutePick(ctx, plan.Pick)
 		ctx = withRouteGroup(ctx, plan.Group, append([]routeengine.Candidate{plan.Selected}, plan.Failover...))
+		ctx = withRouteRule(ctx, plan.Rule)
 		ctx = withRouteAffinity(ctx, plan.Affinity)
 		if plan.Group == nil {
 			ctx = h.withCacheObservation(ctx, apiKey.ID, plan.CanonicalModel.ID, request)
@@ -266,7 +269,7 @@ func (h Handler) serveEndpoint(
 		fallbackRequest := request
 		fallbackRequest.RequestedModel = target
 		fallbackIntent := codexImageIntentForRequest(fallbackRequest)
-		fallbackSetup := h.setupRoute(fallbackCtx, apiKey.ID, endpoint, fallbackRequest, fallbackIntent, bridge != nil, affinity)
+		fallbackSetup := h.setupRoute(fallbackCtx, apiKey.ID, endpoint, fallbackRequest, fallbackIntent, bridge != nil, affinity, features)
 		if fallbackSetup.failure != nil {
 			if h.logger != nil {
 				h.logger.InfoContext(ctx, "soft model mapping fallback unavailable", "scope", "gateway", "request_id", requestID, "original_model", originalModel, "fallback_model", target, "reason", fallbackSetup.failure.code)
@@ -396,7 +399,7 @@ func (h Handler) serveEndpoint(
 					return
 				}
 				replans++
-				next := h.setupRoute(ctx, apiKey.ID, endpoint, request, imageIntent, bridge != nil, affinity)
+				next := h.setupRoute(ctx, apiKey.ID, endpoint, request, imageIntent, bridge != nil, affinity, features)
 				if next.failure == nil {
 					adoptPlan(ctx, next)
 					attempts = slices.DeleteFunc(attempts, func(candidate routeengine.Candidate) bool {
@@ -629,6 +632,7 @@ func (h Handler) setupRoute(
 	imageIntent codexImageGenerationIntent,
 	bridged bool,
 	affinity *requestAffinity,
+	features func() routeengine.RuleFeatures,
 ) routeSetup {
 	access, err := h.auth.ResolveAPIKeyRouteAccess(ctx, apiKeyID, request.RequestedModel)
 	if err != nil {
@@ -681,6 +685,7 @@ func (h Handler) setupRoute(
 		Spread:              true,
 		SpreadSeed:          routeAffinitySeed(request),
 		Affinity:            affinity.input(ctx, access.RouteGroup),
+		Features:            features,
 	})
 	if err != nil {
 		if errors.Is(err, routeengine.ErrNoRouteCandidates) {

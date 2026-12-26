@@ -1085,9 +1085,14 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 			limit = v
 		}
 		debug := boolParam(req.Params, "debug", action == "test")
+		features, ce := routeRuleFeatures(req.Params)
+		if ce != nil {
+			return callResult{}, ce
+		}
 		// Query full candidate set first so routable counts are never skewed by --limit.
 		session, _ := req.Params["session"].(string)
 		candidates, err := routerSvc.Preview(ctx, routeengine.CandidateQuery{
+			Features:     features,
 			ModelKey:     modelKey,
 			GroupID:      groupID,
 			EndpointType: stringParam(req.Params, "endpoint_type"),
@@ -1126,6 +1131,9 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 				}
 			}
 		}
+		if rule := candidates.Rule(); rule != nil {
+			out["rule"] = rule
+		}
 		return callResult{Data: out}, nil
 
 	case "select":
@@ -1147,6 +1155,9 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 			Debug:        boolParam(req.Params, "debug", false),
 		}
 		query.SpreadSeed, _ = req.Params["session"].(string)
+		if query.Features, ce = routeRuleFeatures(req.Params); ce != nil {
+			return callResult{}, ce
+		}
 		if rawKey := strings.TrimSpace(stringParam(req.Params, "api_key")); rawKey != "" && groupID == uuid.Nil {
 			if e.Deps().Auth == nil {
 				return callResult{}, newCallError(http.StatusServiceUnavailable, ErrCodeInternal, "auth service is unavailable")
@@ -1174,13 +1185,17 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 		if err != nil {
 			return callResult{}, newCallError(http.StatusNotFound, ErrCodeNotFound, err.Error())
 		}
-		return callResult{Data: map[string]any{
+		out := map[string]any{
 			"canonical_model": ctlCanonicalModelBase(plan.CanonicalModel),
 			"selected":        preview.WithShare(plan.Selected),
 			"failover":        preview.WithShares(plan.Failover),
 			"failover_count":  len(plan.Failover),
 			"excluded":        preview.Excluded,
-		}}, nil
+		}
+		if rule := preview.Rule(); rule != nil {
+			out["rule"] = rule
+		}
+		return callResult{Data: out}, nil
 
 	case "failover":
 		modelKey := strings.TrimSpace(stringParam(req.Params, "model"))
@@ -1206,8 +1221,13 @@ func (e *Engine) handleRoute(ctx context.Context, action string, req CallRequest
 			}
 			excludedSites = append(excludedSites, resolvedSite.ID)
 		}
+		features, ce := routeRuleFeatures(req.Params)
+		if ce != nil {
+			return callResult{}, ce
+		}
 		session, _ := req.Params["session"].(string)
 		preview, err := routerSvc.Preview(ctx, routeengine.CandidateQuery{
+			Features:       features,
 			ModelKey:       modelKey,
 			GroupID:        groupID,
 			EndpointType:   stringParam(req.Params, "endpoint_type"),

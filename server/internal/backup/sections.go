@@ -57,6 +57,7 @@ var sections = []Section{
 			"site_model_pricings",
 			"route_groups",
 			"route_group_members",
+			"route_group_rules",
 		},
 		ConfigPaths:   []string{"network"},
 		DefaultManual: true,
@@ -286,7 +287,11 @@ var tableFKChildren = map[string][]string{
 		"site_group_sites",
 		"api_key_site_group_permissions",
 	},
+	"route_group_members": {
+		"route_group_rules",
+	},
 	"route_groups": {
+		"route_group_rules",
 		"route_group_members",
 		"api_key_route_group_permissions",
 	},

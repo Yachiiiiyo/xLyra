@@ -24,6 +24,7 @@ type RouteKeyUsage struct {
 type RouteGroupCandidates struct {
 	Group     RouteGroup
 	Members   []RouteGroupMember
+	Rules     []RouteGroupRule
 	Models    map[uuid.UUID]CanonicalModel
 	Rows      map[uuid.UUID][]RouteCandidateRow
 	Pins      map[RouteSeatKey]RouteCandidateRow
@@ -35,6 +36,7 @@ type RouteGroupCandidates struct {
 type routeGroupStatic struct {
 	group   RouteGroup
 	members []RouteGroupMember
+	rules   []RouteGroupRule
 }
 
 func (r RouteCandidateRepository) loadGroup(ctx context.Context, groupID uuid.UUID) (routeGroupStatic, error) {
@@ -69,6 +71,9 @@ func (r RouteCandidateRepository) loadGroup(ctx context.Context, groupID uuid.UU
 			}
 		}
 	}
+	if data.rules, err = repo.Rules(ctx, groupID); err != nil {
+		return data, err
+	}
 	data.group = group
 	data.members = members
 	return data, nil
@@ -90,6 +95,7 @@ func (s *Store) RouteGroupCandidates(ctx context.Context, groupID uuid.UUID) (Ro
 	result := RouteGroupCandidates{
 		Group:    group.group,
 		Members:  slices.Clone(group.members),
+		Rules:    slices.Clone(group.rules),
 		Models:   map[uuid.UUID]CanonicalModel{},
 		Rows:     map[uuid.UUID][]RouteCandidateRow{},
 		Pins:     map[RouteSeatKey]RouteCandidateRow{},

@@ -45,6 +45,7 @@ type CandidateQuery struct {
 	Spread     bool
 	SpreadSeed string
 	Affinity   *AffinityInput
+	Features   func() RuleFeatures
 }
 
 type CandidateList struct {
@@ -80,6 +81,7 @@ type SelectionPlan struct {
 	Pick           RoutePick
 	Group          *store.RouteGroup
 	Affinity       *AffinityResult
+	Rule           *RuleHit
 }
 
 type CandidateSite struct {
@@ -410,6 +412,7 @@ func selectionPlan(result routeResult, failoverLimit int) (SelectionPlan, error)
 		Pick:           result.Pick,
 		Group:          result.Group,
 		Affinity:       result.Affinity,
+		Rule:           result.Rule,
 	}, nil
 }
 

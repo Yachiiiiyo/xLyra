@@ -90,7 +90,7 @@ func TestRouteSelectionRequestValidation(t *testing.T) {
 		ExcludeSiteModelIDs: []uuid.UUID{siteModelID},
 		Limit:               3,
 		FailoverLimit:       2,
-	}).toCandidateQuery()
+	}).toCandidateQuery(nil)
 	if err != nil {
 		t.Fatalf("toCandidateQuery returned error: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestRouteSelectionRequestValidation(t *testing.T) {
 		{ModelKey: "gpt-5", Limit: -1},
 		{ModelKey: "gpt-5", FailoverLimit: -1},
 	} {
-		if _, err := req.toCandidateQuery(); err == nil {
+		if _, err := req.toCandidateQuery(nil); err == nil {
 			t.Fatalf("expected invalid route selection request to fail: %#v", req)
 		}
 	}

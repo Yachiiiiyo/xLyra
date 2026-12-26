@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -25,6 +26,7 @@ const (
 	routeGroupMinFirstOutput  = 1000
 	routeGroupMaxFirstOutput  = 600000
 	routeGroupMaxTierOrWeight = 100
+	routeGroupMaxRules        = 20
 
 	RouteGroupMemberKindModel      = "model"
 	RouteGroupMemberKindSiteModel  = "site_model"
@@ -54,6 +56,18 @@ type RouteGroupMemberInput struct {
 	SiteCredentialID uuid.UUID
 }
 
+type RouteGroupRuleInput struct {
+	ID          uuid.UUID
+	MemberIndex int
+	Enabled     bool
+	Conditions  []byte
+}
+
+type RouteGroupRuleView struct {
+	Rule        store.RouteGroupRule
+	MemberIndex int
+}
+
 type RouteGroupInput struct {
 	Name                 string
 	Description          string
@@ -65,6 +79,7 @@ type RouteGroupInput struct {
 	FirstOutputTimeoutMS *int
 	Members              []RouteGroupMemberInput
 	APIKeyIDs            *[]uuid.UUID
+	Rules                *[]RouteGroupRuleInput
 }
 
 type RouteGroupMemberView struct {
@@ -89,6 +104,7 @@ type RouteGroupView struct {
 	Members        []RouteGroupMemberView
 	APIKeys        []RouteGroupAPIKeyView
 	OverridesModel bool
+	Rules          []RouteGroupRuleView
 }
 
 type RouteGroupMemberOption struct {
@@ -173,12 +189,16 @@ func (s *Service) saveRouteGroup(ctx context.Context, id uuid.UUID, input RouteG
 		repo := store.NewRouteGroupRepository(tx)
 		group := store.RouteGroup{}
 		var existing []store.RouteGroupMember
+		var existingRules []store.RouteGroupRule
 		if id != uuid.Nil {
 			var err error
 			if group, err = repo.GetByID(ctx, id); err != nil {
 				return err
 			}
 			if existing, err = repo.Members(ctx, id); err != nil {
+				return err
+			}
+			if existingRules, err = repo.Rules(ctx, id); err != nil {
 				return err
 			}
 		}
@@ -191,6 +211,12 @@ func (s *Service) saveRouteGroup(ctx context.Context, id uuid.UUID, input RouteG
 		members, err := checkRouteGroupMembers(ctx, tx, input.Members, existing)
 		if err != nil {
 			return err
+		}
+		var rules []store.RouteGroupRule
+		if input.Rules != nil {
+			if rules, err = checkRouteGroupRules(*input.Rules, len(members), existingRules); err != nil {
+				return err
+			}
 		}
 		if input.APIKeyIDs != nil {
 			if err := checkRouteGroupAPIKeys(ctx, tx, *input.APIKeyIDs); err != nil {
@@ -209,8 +235,21 @@ func (s *Service) saveRouteGroup(ctx context.Context, id uuid.UUID, input RouteG
 			return err
 		}
 		id = group.ID
-		if err := repo.SaveMembers(ctx, group.ID, members); err != nil {
+		memberIDs, err := repo.SaveMembers(ctx, group.ID, members)
+		if err != nil {
 			return err
+		}
+		if input.Rules != nil {
+			for index := range rules {
+				rules[index].MemberID = memberIDs[(*input.Rules)[index].MemberIndex]
+			}
+		} else {
+			rules = slices.DeleteFunc(slices.Clone(existingRules), func(rule store.RouteGroupRule) bool { return !slices.Contains(memberIDs, rule.MemberID) })
+		}
+		if len(rules) > 0 || len(existingRules) > 0 {
+			if err := repo.SaveRules(ctx, group.ID, rules); err != nil {
+				return err
+			}
 		}
 		if input.APIKeyIDs != nil {
 			return repo.SetGroupAPIKeys(ctx, group.ID, *input.APIKeyIDs)
@@ -268,6 +307,43 @@ func applyRouteGroupInput(group *store.RouteGroup, input RouteGroupInput) error 
 	group.Affinity = affinity
 	group.FirstOutputTimeoutMS = input.FirstOutputTimeoutMS
 	return nil
+}
+
+func checkRouteGroupRules(inputs []RouteGroupRuleInput, members int, existing []store.RouteGroupRule) ([]store.RouteGroupRule, error) {
+	if len(inputs) > routeGroupMaxRules {
+		return nil, invalidRouteGroup("a route group allows at most %d rules", routeGroupMaxRules)
+	}
+	known := map[uuid.UUID]store.RouteGroupRule{}
+	for _, rule := range existing {
+		known[rule.ID] = rule
+	}
+	result := make([]store.RouteGroupRule, 0, len(inputs))
+	for index, input := range inputs {
+		position := index + 1
+		rule := store.RouteGroupRule{Enabled: input.Enabled}
+		if input.ID != uuid.Nil {
+			previous, ok := known[input.ID]
+			if !ok {
+				return nil, invalidRouteGroup("rule %d: id does not belong to this group or is repeated", position)
+			}
+			delete(known, input.ID)
+			rule.ID, rule.CreatedAt = previous.ID, previous.CreatedAt
+		}
+		if input.MemberIndex < 0 || input.MemberIndex >= members {
+			return nil, invalidRouteGroup("rule %d: member_index is out of range", position)
+		}
+		conditions, err := ParseRuleConditions(input.Conditions)
+		if err != nil {
+			return nil, invalidRouteGroup("rule %d: %s", position, err.Error())
+		}
+		encoded, err := json.Marshal(conditions)
+		if err != nil {
+			return nil, err
+		}
+		rule.Conditions = store.JSON(encoded)
+		result = append(result, rule)
+	}
+	return result, nil
 }
 
 func checkRouteGroupName(ctx context.Context, tx *gorm.DB, group store.RouteGroup) error {
@@ -552,6 +628,10 @@ func (s *Service) routeGroupViews(ctx context.Context, groups []store.RouteGroup
 	if err != nil {
 		return nil, err
 	}
+	rules, err := repo.Rules(ctx, ids...)
+	if err != nil {
+		return nil, err
+	}
 	targets, err := s.loadRouteGroupTargets(ctx, members)
 	if err != nil {
 		return nil, err
@@ -577,10 +657,16 @@ func (s *Service) routeGroupViews(ctx context.Context, groups []store.RouteGroup
 	canonicalModels := store.NewCanonicalModelRepository(s.db.DB())
 	result := make([]RouteGroupView, 0, len(groups))
 	for _, group := range groups {
-		view := RouteGroupView{Group: group, Members: []RouteGroupMemberView{}, APIKeys: []RouteGroupAPIKeyView{}}
+		view := RouteGroupView{Group: group, Members: []RouteGroupMemberView{}, APIKeys: []RouteGroupAPIKeyView{}, Rules: []RouteGroupRuleView{}}
 		for _, member := range members {
 			if member.GroupID == group.ID {
 				view.Members = append(view.Members, targets.view(member))
+			}
+		}
+		for _, rule := range rules {
+			index := slices.IndexFunc(view.Members, func(item RouteGroupMemberView) bool { return item.Member.ID == rule.MemberID })
+			if rule.GroupID == group.ID && index >= 0 {
+				view.Rules = append(view.Rules, RouteGroupRuleView{Rule: rule, MemberIndex: index})
 			}
 		}
 		for _, permission := range permissions {

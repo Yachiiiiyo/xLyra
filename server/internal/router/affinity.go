@@ -19,6 +19,7 @@ const (
 	AffinityReasonSession     = "session"
 	AffinityReasonCacheWarm   = "cache_warm"
 	AffinityReasonNewTurn     = "new_turn"
+	AffinityReasonRule        = "rule"
 
 	affinityWarmTokens = 1024
 	affinityWarmWindow = 5 * time.Minute
@@ -95,11 +96,14 @@ func affinitySeat(seats []Candidate, record AffinityRecord) int {
 	return found
 }
 
-func applyAffinity(result *planResult, mode string, input *AffinityInput, seats []Candidate) {
+func applyAffinity(result *planResult, mode string, input *AffinityInput, seats []Candidate, ruleMember uuid.UUID) {
 	if input == nil {
 		return
 	}
 	decision, index := decideAffinity(mode, *input, seats)
+	if decision.Applied && !decision.Forced && ruleMember != uuid.Nil && seats[index].Group.MemberID != ruleMember {
+		decision = AffinityResult{Reason: AffinityReasonRule}
+	}
 	result.Affinity = &decision
 	if !decision.Applied {
 		return

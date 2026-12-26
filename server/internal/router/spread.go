@@ -25,6 +25,7 @@ const (
 	RoutePickSticky   = "sticky"
 	RoutePickRandom   = "random"
 	RoutePickAffinity = "affinity"
+	RoutePickRule     = "rule"
 
 	// spreadMinModelSamples is how many recent requests a model needs before its
 	// success rate may lower its share.

@@ -2,6 +2,7 @@ package agentctl
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -79,7 +80,19 @@ func ctlRouteGroup(view routeengine.RouteGroupView) map[string]any {
 			"credential_pinned": item.Member.SiteCredentialID.Valid,
 		})
 	}
+	rules := make([]map[string]any, 0, len(view.Rules))
+	for _, item := range view.Rules {
+		rules = append(rules, map[string]any{
+			"id":           item.Rule.ID.String(),
+			"member_id":    item.Rule.MemberID.String(),
+			"member_index": item.MemberIndex,
+			"position":     item.Rule.Position,
+			"enabled":      item.Rule.Enabled,
+			"conditions":   json.RawMessage(item.Rule.Conditions),
+		})
+	}
 	return map[string]any{
+		"rules":                   rules,
 		"id":                      view.Group.ID.String(),
 		"name":                    view.Group.Name,
 		"model_name":              view.Group.ModelName,

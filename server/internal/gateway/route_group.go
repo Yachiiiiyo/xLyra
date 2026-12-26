@@ -18,6 +18,7 @@ type routeGroupContextKey struct{}
 type routeGroupInfo struct {
 	group *store.RouteGroup
 	seats []map[string]any
+	rule  *routeengine.RuleHit
 }
 
 func withRouteGroup(ctx context.Context, group *store.RouteGroup, candidates []routeengine.Candidate) context.Context {
@@ -48,6 +49,15 @@ func withRouteGroup(ctx context.Context, group *store.RouteGroup, candidates []r
 	return context.WithValue(ctx, routeGroupContextKey{}, routeGroupInfo{group: group, seats: seats})
 }
 
+func withRouteRule(ctx context.Context, rule *routeengine.RuleHit) context.Context {
+	info, ok := routeGroupFromContext(ctx)
+	if !ok || rule == nil {
+		return ctx
+	}
+	info.rule = rule
+	return context.WithValue(ctx, routeGroupContextKey{}, info)
+}
+
 func mergeSeatFactors(payload map[string]any, seat *routeengine.GroupSeat) {
 	if seat.Factors != nil {
 		payload["factors"] = seat.Factors
@@ -74,6 +84,9 @@ func mergeRouteGroupMetadata(metadata map[string]any, ctx context.Context, candi
 		"model_name": info.group.ModelName,
 		"strategy":   info.group.Strategy,
 		"seats":      info.seats,
+	}
+	if info.rule != nil {
+		payload["rule_id"] = info.rule.ID.String()
 	}
 	if candidate != nil && candidate.Group != nil {
 		payload["member_id"] = candidate.Group.MemberID.String()

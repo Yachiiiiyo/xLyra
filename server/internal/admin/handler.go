@@ -183,6 +183,7 @@ type routeSelectionRequest struct {
 	Limit               int         `json:"limit"`
 	FailoverLimit       int         `json:"failover_limit"`
 	Session             string      `json:"session"`
+	routeFeatureRequest
 }
 
 type routeCooldownRequest struct {
@@ -481,7 +482,7 @@ func (h Handler) decodeRouteSelectionRequest(w http.ResponseWriter, r *http.Requ
 		return routeengine.CandidateQuery{}, false
 	}
 
-	query, err := payload.toCandidateQuery()
+	query, err := payload.toCandidateQuery(h.timeZone.Location)
 	if err != nil {
 		h.writeError(w, r, http.StatusBadRequest, "invalid_route_query", err.Error())
 		return routeengine.CandidateQuery{}, false
@@ -489,7 +490,7 @@ func (h Handler) decodeRouteSelectionRequest(w http.ResponseWriter, r *http.Requ
 	return query, true
 }
 
-func (r routeSelectionRequest) toCandidateQuery() (routeengine.CandidateQuery, error) {
+func (r routeSelectionRequest) toCandidateQuery(location *time.Location) (routeengine.CandidateQuery, error) {
 	if strings.TrimSpace(r.ModelKey) == "" && r.RouteGroupID == uuid.Nil {
 		return routeengine.CandidateQuery{}, fmt.Errorf("model_key is required")
 	}
@@ -504,6 +505,11 @@ func (r routeSelectionRequest) toCandidateQuery() (routeengine.CandidateQuery, e
 		FailoverLimit:       r.FailoverLimit,
 		SpreadSeed:          r.Session,
 	}
+	features, err := r.routeFeatureRequest.features(location)
+	if err != nil {
+		return routeengine.CandidateQuery{}, err
+	}
+	query.Features = features
 
 	if query.Limit < 0 {
 		return routeengine.CandidateQuery{}, fmt.Errorf("limit must be >= 0")

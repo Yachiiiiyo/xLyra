@@ -21,7 +21,7 @@ const (
 	routeSnapshotMaxEntries  = 4096
 )
 
-var routeSnapshotTables = regexp.MustCompile(`\b(canonical_models|site_models|sites|site_api_key_models|site_credentials|site_model_pricings|site_model_endpoint_overrides|route_groups|route_group_members)\b`)
+var routeSnapshotTables = regexp.MustCompile(`\b(canonical_models|site_models|sites|site_api_key_models|site_credentials|site_model_pricings|site_model_endpoint_overrides|route_groups|route_group_members|route_group_rules)\b`)
 
 type routeSnapshot struct {
 	revision atomic.Uint64

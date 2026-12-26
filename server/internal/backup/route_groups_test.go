@@ -86,6 +86,7 @@ func TestParseArchiveRouteGroups(t *testing.T) {
 	}{
 		{name: "current archive", tables: TablesOf(sections), rows: 1},
 		{name: "archive from before route groups", tables: slices.DeleteFunc(TablesOf(sections), isRouteGroupTable)},
+		{name: "archive from before route group rules", tables: slices.DeleteFunc(TablesOf(sections), func(table string) bool { return table == "route_group_rules" }), rows: 1},
 	} {
 		payload, dump, err := parseArchive(write(tc.tables))
 		if err != nil {
@@ -118,5 +119,30 @@ func TestImportRouteGroupsWithoutAffinityDefaultsToAuto(t *testing.T) {
 	}
 	if _, ok := backupTableByName("route_affinities"); ok {
 		t.Fatal("route affinities must not be backed up")
+	}
+}
+
+func TestImportRouteGroupRulesDropsDanglingRows(t *testing.T) {
+	tables := map[string][]map[string]any{
+		"route_groups": {{"id": "g"}},
+		"route_group_members": {
+			{"id": "kept", "group_id": "g"},
+			{"id": "orphan", "group_id": "gone"},
+		},
+	}
+	rows := routeGroupRowsWithParents("route_group_rules", []map[string]any{
+		{"id": "ok", "group_id": "g", "member_id": "kept"},
+		{"id": "no-group", "group_id": "gone", "member_id": "kept"},
+		{"id": "no-member", "group_id": "g", "member_id": "gone"},
+		{"id": "dropped-member", "group_id": "g", "member_id": "orphan"},
+	}, tables)
+	if len(rows) != 1 || rows[0]["id"] != "ok" {
+		t.Fatalf("rules = %v", rows)
+	}
+	if _, ok := backupTableByName("route_group_rules"); !ok {
+		t.Fatal("route group rules must be backed up")
+	}
+	if slices.Index(importDeleteOrder, "route_group_rules") > slices.Index(importDeleteOrder, "route_group_members") {
+		t.Fatal("rules must be cleared before members")
 	}
 }

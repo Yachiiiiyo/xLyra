@@ -79,6 +79,7 @@ type groupPlanInput struct {
 	Logger          *slog.Logger
 	Now             time.Time
 	FirstOutput     map[uuid.UUID]time.Duration
+	Features        *RuleFeatures
 }
 
 type seatPartition struct {
@@ -96,7 +97,13 @@ func (s *Service) groupRoute(ctx context.Context, query CandidateQuery, preview 
 	if data.Group.Strategy == store.RouteGroupStrategyFastest || data.Group.Strategy == store.RouteGroupStrategySmart {
 		firstOutput = s.firstOutput.medians(now)
 	}
+	var features *RuleFeatures
+	if query.Features != nil && slices.ContainsFunc(data.Rules, func(rule store.RouteGroupRule) bool { return rule.Enabled }) {
+		value := query.Features()
+		features = &value
+	}
 	planned := planGroupCandidates(groupPlanInput{
+		Features:        features,
 		Now:             now,
 		FirstOutput:     firstOutput,
 		Data:            data,
@@ -144,7 +151,7 @@ func planGroupCandidates(input groupPlanInput) planResult {
 	seats = rankCandidates(seats, rankQuery)
 	if allCooling(seats) {
 		result.Items = coolingSeats(seats, data, query.Limit, input.Preview)
-		applyAffinity(&result, group.Affinity, query.Affinity, result.Items)
+		applyAffinity(&result, group.Affinity, query.Affinity, result.Items, uuid.Nil)
 		return result
 	}
 
@@ -199,19 +206,40 @@ func planGroupCandidates(input groupPlanInput) planResult {
 	for _, key := range keys {
 		ordered = append(ordered, applyStrategy(strategy, partitions[key], options, group, input.Logger)...)
 	}
-	ordered = dedupeSeats(ordered, data)
-	if len(ordered) > 0 {
-		if input.Preview {
-			assignExpectedShares(ordered, group.Strategy)
+	hit := matchRouteRule(data.Rules, input.Features)
+	if hit != nil {
+		var usable bool
+		if ordered, usable = leadWithMember(ordered, hit.MemberID); !usable {
+			hit = nil
 		}
-		result.Pick = groupPick(ordered, group.Strategy, query)
+	}
+	ordered = dedupeSeats(ordered, data)
+	ruleMember := uuid.Nil
+	var leaders []int
+	if hit != nil {
+		if leaders = ruleLeaders(ordered, hit.MemberID, group.Strategy); len(leaders) > 0 {
+			result.Rule, ruleMember = hit, hit.MemberID
+		}
+	}
+	if len(ordered) > 0 {
+		if result.Rule != nil {
+			if input.Preview {
+				assignRuleShares(ordered, leaders, group.Strategy)
+			}
+			result.Pick = RoutePick{Mode: RoutePickRule, TierSize: len(leaders)}
+		} else {
+			if input.Preview {
+				assignExpectedShares(ordered, group.Strategy)
+			}
+			result.Pick = groupPick(ordered, group.Strategy, query)
+		}
 	}
 	ordered = capSeatsPerMember(ordered)
 	for index := range ordered {
 		ordered[index].Rank = index + 1
 	}
 	result.Items = ordered
-	applyAffinity(&result, group.Affinity, query.Affinity, ordered)
+	applyAffinity(&result, group.Affinity, query.Affinity, ordered, ruleMember)
 	result.Items = truncateCandidates(result.Items, query.Limit)
 	return result
 }

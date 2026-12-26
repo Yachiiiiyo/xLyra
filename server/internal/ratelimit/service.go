@@ -486,6 +486,10 @@ func EstimateTokens(payload map[string]any) int64 {
 	return promptTokens + outputTokens
 }
 
+func EstimatePromptTokens(payload map[string]any) int64 {
+	return estimatePromptTokens(payload)
+}
+
 func estimatePromptTokens(payload map[string]any) int64 {
 	cloned := make(map[string]any, len(payload))
 	for key, value := range payload {

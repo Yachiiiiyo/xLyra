@@ -40,6 +40,10 @@ func (p Preview) Plan(failoverLimit int) (SelectionPlan, error) {
 	return selectionPlan(p.result, failoverLimit)
 }
 
+func (p Preview) Rule() *RuleHit {
+	return p.result.Rule
+}
+
 func (p Preview) Share(siteModelID uuid.UUID) float64 {
 	return p.result.ExpectedShares[siteModelID]
 }

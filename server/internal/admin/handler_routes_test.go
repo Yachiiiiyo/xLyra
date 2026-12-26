@@ -339,7 +339,7 @@ func TestRouteSelectionRequestToCandidateQueryValidatesAndCopiesFields(t *testin
 		ExcludeSiteModelIDs: excludeSiteModelIDs,
 		Limit:               5,
 		FailoverLimit:       2,
-	}).toCandidateQuery()
+	}).toCandidateQuery(nil)
 	if err != nil {
 		t.Fatalf("toCandidateQuery returned error: %v", err)
 	}
@@ -363,7 +363,7 @@ func TestRouteSelectionRequestToCandidateQueryValidatesAndCopiesFields(t *testin
 		{ModelKey: "gpt-5", Limit: -1},
 		{ModelKey: "gpt-5", FailoverLimit: -1},
 	} {
-		if _, err := payload.toCandidateQuery(); err == nil {
+		if _, err := payload.toCandidateQuery(nil); err == nil {
 			t.Fatalf("expected invalid payload to fail: %#v", payload)
 		}
 	}
