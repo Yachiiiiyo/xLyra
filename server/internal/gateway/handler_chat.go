@@ -557,7 +557,19 @@ func (h Handler) runChatCandidate(
 		}
 	}
 
-	result := h.forwardGatewayRequest(withFirstOutputPlan(withFailoverDeadline(withCredentialProtocolResolver(ctx, input.resolver), input.failoverDeadline), input.hasNext), w, input.requestID, input.attempt, input.apiKeyID, input.canonicalModelID, candidate, attemptRequest, input.reservation, protocol)
+	history := &thinkingHistory{}
+	forward := func() gatewayAttemptResult {
+		forwardCtx := withThinkingHistory(withFirstOutputPlan(withFailoverDeadline(withCredentialProtocolResolver(ctx, input.resolver), input.failoverDeadline), input.hasNext), history)
+		return h.forwardGatewayRequest(forwardCtx, w, input.requestID, input.attempt, input.apiKeyID, input.canonicalModelID, candidate, attemptRequest, input.reservation, protocol)
+	}
+	result := forward()
+	if canRetryWithoutThinking(ctx, history, result, input.failoverDeadline) {
+		if h.logger != nil {
+			h.logger.InfoContext(ctx, "upstream rejected the thinking history, retrying without it", "scope", "gateway", "request_id", input.requestID, "site", candidate.Site.Slug, "model", candidate.Model.UpstreamName, "upstream_status", result.upstreamStatusCode)
+		}
+		history.strip = true
+		result = forward()
+	}
 	if bridge != nil && result.errorType != "downstream_client_cancelled" && bridgeRescueEligible(result) {
 		h.logger.InfoContext(ctx, "image bridge rescue after upstream image rejection", "scope", "gateway", "request_id", input.requestID, "site", candidate.Site.Slug, "upstream_status", result.upstreamStatusCode)
 		return forwardBridged()

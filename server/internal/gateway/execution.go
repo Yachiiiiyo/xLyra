@@ -415,6 +415,7 @@ credentialLoop:
 				result = recordCredentialAttempt(result, nil, false)
 				return result
 			}
+			payload = applyThinkingHistory(ctx, payload)
 			sanitizeDSMLInRequestPayload(payload)
 			result = applyRequestBillingMetadata(result, payload, request.Payload, candidate)
 			if validationErr := validatePayloadParams(payload, protocol.ProtocolName(), candidate); validationErr != nil {

@@ -60,6 +60,7 @@ type attemptFixture struct {
 	persist   bool
 	written   []store.RouteCooldown
 	keysGone  bool
+	payloads  []map[string]any
 }
 
 func (f *attemptFixture) writtenFor(tx *gorm.DB) []store.RouteCooldown {
@@ -130,6 +131,9 @@ func (f *attemptFixture) serveUpstream(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&payload)
 		model, _ = payload["model"].(string)
 	}
+	f.mu.Lock()
+	f.payloads = append(f.payloads, payload)
+	f.mu.Unlock()
 	f.record("call %s %s %s", slug, model, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	reply := f.nextReply(slug)
 	if reply.hang {
