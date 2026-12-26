@@ -30,6 +30,7 @@ type downstreamSSESession struct {
 	boundary  bool
 	tail      []byte
 	nextWrite time.Time
+	sniffer   *responseIDSniffer
 
 	idleInterval time.Duration
 	activity     chan struct{}
@@ -59,7 +60,12 @@ func newDownstreamSSESessionWithIntervals(
 	header := dst.Header().Clone()
 	setDownstreamSSEHeaders(header)
 	setDownstreamSSEHeaders(dst.Header())
+	var sniffer *responseIDSniffer
+	if path == gatewayEndpointResponses {
+		sniffer = &responseIDSniffer{}
+	}
 	session := &downstreamSSESession{
+		sniffer:      sniffer,
 		dst:          dst,
 		header:       header,
 		path:         path,
@@ -133,9 +139,21 @@ func (s *downstreamSSESession) Write(body []byte) (int, error) {
 		return written, err
 	}
 	s.trackBoundaryLocked(body)
+	if s.sniffer != nil {
+		s.sniffer.observe(body)
+	}
 	s.nextWrite = time.Now().Add(s.idleInterval)
 	s.signalActivityLocked()
 	return written, nil
+}
+
+func (s *downstreamSSESession) responseID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sniffer == nil {
+		return ""
+	}
+	return s.sniffer.id
 }
 
 func (s *downstreamSSESession) Flush() {

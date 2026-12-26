@@ -86,6 +86,7 @@ func ctlRouteGroup(view routeengine.RouteGroupView) map[string]any {
 		"enabled":                 view.Group.Enabled,
 		"strategy":                view.Group.Strategy,
 		"access":                  view.Group.Access,
+		"affinity":                view.Group.AffinityMode(),
 		"first_output_timeout_ms": view.Group.FirstOutputTimeoutMS,
 		"overrides_model":         view.OverridesModel,
 		"members":                 members,

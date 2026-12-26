@@ -88,12 +88,13 @@ func (l *responsesWebSocketControlLimiter) generated() {
 }
 
 type responsesWebSocketMetadata struct {
-	ConnectionID     string
-	TurnIndex        int
-	ConnectionReused bool
-	StateMode        string
-	HadPrevious      bool
-	ConnectionAgeMS  int64
+	ConnectionID       string
+	TurnIndex          int
+	ConnectionReused   bool
+	StateMode          string
+	HadPrevious        bool
+	ConnectionAgeMS    int64
+	PreviousResponseID string
 }
 
 type responsesWebSocketMetadataContextKey struct{}
@@ -599,6 +600,7 @@ func (h Handler) ResponsesWebSocket(maxMessageBytes int64) http.HandlerFunc {
 			expandedInput, hadPrevious, stateMode, expandErr := state.expand(payload)
 			metadata.HadPrevious = hadPrevious
 			metadata.StateMode = stateMode
+			metadata.PreviousResponseID = strings.TrimSpace(anyString(payload["previous_response_id"]))
 			turnCtx = withResponsesWebSocketMetadata(turnCtx, metadata)
 			if expandErr != nil {
 				state.evict()

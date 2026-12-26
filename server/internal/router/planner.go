@@ -47,6 +47,7 @@ type planResult struct {
 	Excluded       []ExcludedCandidate
 	ExpectedShares map[uuid.UUID]float64
 	Group          *store.RouteGroup
+	Affinity       *AffinityResult
 }
 
 func planCandidates(input planInput) planResult {
@@ -82,13 +83,19 @@ func planCandidates(input planInput) planResult {
 		if input.Preview && query.Spread {
 			result.ExpectedShares = leadShares(result.Items)
 		}
+		applyAffinity(&result, store.RouteGroupAffinityOff, query.Affinity, result.Items)
 		result.Items = truncateCandidates(result.Items, limit)
 		return result
 	}
+	ranked := result.Items
 	if !input.Preview {
 		result.Items = truncateCandidates(result.Items, limit)
 	}
 	if !query.Spread {
+		applyAffinity(&result, store.RouteGroupAffinityOff, query.Affinity, ranked)
+		if !input.Preview {
+			result.Items = truncateCandidates(result.Items, limit)
+		}
 		return result
 	}
 	if input.Preview {
@@ -99,9 +106,8 @@ func planCandidates(input planInput) planResult {
 	} else {
 		result.Items, result.Pick = spreadCandidates(result.Items, query.SpreadSeed, input.Random)
 	}
-	if input.Preview {
-		result.Items = truncateCandidates(result.Items, limit)
-	}
+	applyAffinity(&result, store.RouteGroupAffinityOff, query.Affinity, ranked)
+	result.Items = truncateCandidates(result.Items, limit)
 	return result
 }
 

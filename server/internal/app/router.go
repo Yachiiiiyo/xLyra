@@ -201,6 +201,13 @@ func NewRouterWithGatewayWithOAuth(ctx context.Context, tasks *sync.WaitGroup, c
 	if siteService != nil {
 		gatewayHandler = gatewayHandler.WithPluginAccountRefresher(pluginAccountRefresher{sites: siteService})
 	}
+	if tasks != nil && db != nil {
+		tasks.Add(1)
+		go func() {
+			defer tasks.Done()
+			gatewayHandler.RunRouteAffinityWriter(ctx)
+		}()
+	}
 	agentLLMHandler := agentllm.NewHandler(logger.With("thread", "agent-llm"), db, gatewayHandler)
 	agentLLMHandler.SetImageModelsSource(func() []agentproxy.ImageModelSelection {
 		return agentproxy.ImageModelsFromConfig(confFile)

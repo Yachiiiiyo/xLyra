@@ -151,13 +151,14 @@ func (h Handler) serveEndpoint(
 		}
 	}
 
-	setup := h.setupRoute(ctx, apiKey.ID, endpoint, request, imageIntent, bridge != nil)
+	affinity := h.newRequestAffinity(ctx, apiKey.ID, request, startedAt)
+	setup := h.setupRoute(ctx, apiKey.ID, endpoint, request, imageIntent, bridge != nil, affinity)
 	if setup.failure != nil && softFallbackTarget != "" {
 		fallbackCtx := withModelMapping(ctx, originalModel, softFallbackTarget, store.APIKeyModelRuleModeSoft)
 		fallbackRequest := request
 		fallbackRequest.RequestedModel = softFallbackTarget
 		fallbackIntent := codexImageIntentForRequest(fallbackRequest)
-		fallbackSetup := h.setupRoute(fallbackCtx, apiKey.ID, endpoint, fallbackRequest, fallbackIntent, bridge != nil)
+		fallbackSetup := h.setupRoute(fallbackCtx, apiKey.ID, endpoint, fallbackRequest, fallbackIntent, bridge != nil, affinity)
 		ctx = fallbackCtx
 		r = r.WithContext(ctx)
 		request = fallbackRequest
@@ -180,6 +181,7 @@ func (h Handler) serveEndpoint(
 	plan := setup.plan
 	ctx = withRoutePick(ctx, plan.Pick)
 	ctx = withRouteGroup(ctx, plan.Group, append([]routeengine.Candidate{plan.Selected}, plan.Failover...))
+	ctx = withRouteAffinity(ctx, plan.Affinity)
 	r = r.WithContext(ctx)
 
 	reservation, limitErr, limitAcquireErr := h.acquireRateLimit(ctx, apiKey.ID, endpoint, request, startedAt)
@@ -211,9 +213,10 @@ func (h Handler) serveEndpoint(
 			h.settleRateLimit(settlementCtx, reservation, actualRateLimitTokens)
 		}()
 	}
+	var streamSession *downstreamSSESession
 	if requestUsesDownstreamSSE(request) {
 		streamCtx, cancelStream := context.WithCancel(ctx)
-		streamSession := newDownstreamSSESession(streamCtx, w, request.DownstreamPath, cancelStream)
+		streamSession = newDownstreamSSESession(streamCtx, w, request.DownstreamPath, cancelStream)
 		defer cancelStream()
 		defer streamSession.Close()
 		ctx = streamCtx
@@ -243,6 +246,7 @@ func (h Handler) serveEndpoint(
 		plan = next.plan
 		ctx = withRoutePick(ctx, plan.Pick)
 		ctx = withRouteGroup(ctx, plan.Group, append([]routeengine.Candidate{plan.Selected}, plan.Failover...))
+		ctx = withRouteAffinity(ctx, plan.Affinity)
 		if plan.Group == nil {
 			ctx = h.withCacheObservation(ctx, apiKey.ID, plan.CanonicalModel.ID, request)
 			ctx = h.withCacheShadowAffinity(ctx, apiKey.ID, plan.CanonicalModel.ID, request, plan, resolver)
@@ -262,7 +266,7 @@ func (h Handler) serveEndpoint(
 		fallbackRequest := request
 		fallbackRequest.RequestedModel = target
 		fallbackIntent := codexImageIntentForRequest(fallbackRequest)
-		fallbackSetup := h.setupRoute(fallbackCtx, apiKey.ID, endpoint, fallbackRequest, fallbackIntent, bridge != nil)
+		fallbackSetup := h.setupRoute(fallbackCtx, apiKey.ID, endpoint, fallbackRequest, fallbackIntent, bridge != nil, affinity)
 		if fallbackSetup.failure != nil {
 			if h.logger != nil {
 				h.logger.InfoContext(ctx, "soft model mapping fallback unavailable", "scope", "gateway", "request_id", requestID, "original_model", originalModel, "fallback_model", target, "reason", fallbackSetup.failure.code)
@@ -289,6 +293,7 @@ func (h Handler) serveEndpoint(
 		skips = chatCandidateSkips{}
 		var roundFailure *gatewayAttemptResult
 		var failures roundFailures
+		var servedSiteModelID uuid.UUID
 		retryLead := firstRound
 		firstRound = false
 		outcome := h.runAttemptLoop(ctx, attemptLoop{
@@ -326,6 +331,7 @@ func (h Handler) serveEndpoint(
 			},
 			settle: func(candidate routeengine.Candidate, result gatewayAttemptResult, _ int) attemptStep {
 				if result.success {
+					servedSiteModelID = candidate.Model.SiteModelID
 					return attemptAccept
 				}
 				roundFailure = &result
@@ -346,6 +352,15 @@ func (h Handler) serveEndpoint(
 			// failed attempts retried via failover must not be added on top.
 			actualRateLimitTokens = rateLimitTokenCount(outcome.result)
 			inflight.AddTokens(requestID, inflightTokenAmount(outcome.result))
+			responseID := ""
+			if request.DownstreamPath == gatewayEndpointResponses {
+				if request.Stream && streamSession != nil {
+					responseID = streamSession.responseID()
+				} else {
+					responseID = bufferedResponseID(outcome.result.body)
+				}
+			}
+			affinity.record(ctx, plan.Group, servedSiteModelID, outcome.result, responseID)
 			if !request.Stream {
 				copyUpstreamResponse(w, outcome.result)
 			}
@@ -381,7 +396,7 @@ func (h Handler) serveEndpoint(
 					return
 				}
 				replans++
-				next := h.setupRoute(ctx, apiKey.ID, endpoint, request, imageIntent, bridge != nil)
+				next := h.setupRoute(ctx, apiKey.ID, endpoint, request, imageIntent, bridge != nil, affinity)
 				if next.failure == nil {
 					adoptPlan(ctx, next)
 					attempts = slices.DeleteFunc(attempts, func(candidate routeengine.Candidate) bool {
@@ -613,6 +628,7 @@ func (h Handler) setupRoute(
 	request gatewayRequest,
 	imageIntent codexImageGenerationIntent,
 	bridged bool,
+	affinity *requestAffinity,
 ) routeSetup {
 	access, err := h.auth.ResolveAPIKeyRouteAccess(ctx, apiKeyID, request.RequestedModel)
 	if err != nil {
@@ -664,6 +680,7 @@ func (h Handler) setupRoute(
 		FailoverLimit:       failoverLimit,
 		Spread:              true,
 		SpreadSeed:          routeAffinitySeed(request),
+		Affinity:            affinity.input(ctx, access.RouteGroup),
 	})
 	if err != nil {
 		if errors.Is(err, routeengine.ErrNoRouteCandidates) {

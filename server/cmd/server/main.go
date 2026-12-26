@@ -196,6 +196,22 @@ func run() int {
 	go func() {
 		defer backgroundTasks.Done()
 		repository := store.NewCacheObservationRepository(db.DB())
+		affinities := store.NewRouteAffinityRepository(db.DB())
+		cleanupAffinities := func() {
+			ctx, cancel := context.WithTimeout(backgroundCtx, 5*time.Minute)
+			defer cancel()
+			now := time.Now()
+			for {
+				deleted, err := affinities.DeleteExpired(ctx, now, 5000)
+				if err != nil {
+					logger.Warn("route affinity cleanup failed", "error", err)
+					return
+				}
+				if deleted < 5000 {
+					return
+				}
+			}
+		}
 		cleanup := func() {
 			ctx, cancel := context.WithTimeout(backgroundCtx, 5*time.Minute)
 			defer cancel()
@@ -212,6 +228,7 @@ func run() int {
 			}
 		}
 		cleanup()
+		cleanupAffinities()
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		for {
@@ -220,6 +237,7 @@ func run() int {
 				return
 			case <-ticker.C:
 				cleanup()
+				cleanupAffinities()
 			}
 		}
 	}()

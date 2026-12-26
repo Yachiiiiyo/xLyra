@@ -32,7 +32,7 @@ func routePickMetadata(ctx context.Context) any {
 // message identify the conversation. An empty seed (nothing identifying) means
 // the choice is random.
 func routeAffinitySeed(request gatewayRequest) string {
-	if hint := gatewayRequestConversationHint(request); hint != "" {
+	if hint := gatewaySessionHeaderHint(request); hint != "" {
 		return "hint:" + hint
 	}
 	if key := strings.TrimSpace(anyString(request.Payload["prompt_cache_key"])); key != "" {

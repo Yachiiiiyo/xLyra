@@ -43,6 +43,7 @@ type Handler struct {
 	sleep                func(context.Context, time.Duration) bool
 	jitter               *cooldownJitter
 	successes            *recentSuccesses
+	affinities           *routeAffinityStore
 }
 
 // WithPluginAccountRefresher installs the plugin account-pool token refresher.
@@ -107,5 +108,6 @@ func newHandlerWithTimeZone(logger *slog.Logger, authService *auth.Service, rout
 		oauth: oauthService, rateLimits: ratelimit.NewService(db), modelsCache: newModelsCache(), noRoutes: newNoRouteSuppressionCache(), breaker: breaker,
 		userBalanceThrottle: newUserBalanceThrottle(), credentialSelector: newCredentialWindowSelector(time.Minute), confFile: confFile,
 		usage: usageService, timeZone: timeZone, cacheObservationKey: cacheObservationKey(masterKey),
+		affinities: newRouteAffinityStore(db, logger),
 	}
 }

@@ -158,6 +158,9 @@ func (h Handler) forwardGatewayRequest(
 	if err == nil {
 		credentials, err = h.preparePluginAccountCredentials(ctx, candidate, credentials)
 	}
+	if err == nil {
+		credentials = preferAffinityCredential(ctx, candidate, credentials)
+	}
 	if err != nil {
 		startedAt := time.Now()
 		result := gatewayAttemptResult{
@@ -226,7 +229,11 @@ credentialLoop:
 			if selector == nil {
 				selector = newCredentialWindowSelector(time.Minute)
 			}
-			selected, release, ok := selector.selectCredential(grokCandidates)
+			pool := grokCandidates
+			if credentialIndex == 0 {
+				pool = grokAffinityPool(ctx, candidate, grokCandidates)
+			}
+			selected, release, ok := selector.selectCredential(pool)
 			if !ok {
 				break
 			}

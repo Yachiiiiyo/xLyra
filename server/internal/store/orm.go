@@ -121,6 +121,7 @@ func (APIKeySiteModelPermission) TableName() string {
 }
 func (RouteGroup) TableName() string       { return "route_groups" }
 func (RouteGroupMember) TableName() string { return "route_group_members" }
+func (RouteAffinity) TableName() string    { return "route_affinities" }
 func (APIKeyRouteGroupPermission) TableName() string {
 	return "api_key_route_group_permissions"
 }

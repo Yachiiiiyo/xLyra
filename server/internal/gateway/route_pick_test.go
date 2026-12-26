@@ -51,8 +51,13 @@ func TestRouteAffinitySeedPrefersExplicitSessionIdentity(t *testing.T) {
 		t.Fatalf("seed = %q, want the prompt cache key", got)
 	}
 	request.Payload["previous_response_id"] = "resp_9"
-	if got := routeAffinitySeed(request); got != "hint:previous_response_id:resp_9" {
-		t.Fatalf("seed = %q, want the session hint to win", got)
+	if got := routeAffinitySeed(request); got != "cache-key:cache-123" {
+		t.Fatalf("seed = %q, want the previous response reference ignored", got)
+	}
+	request.DownstreamHeaders = http.Header{}
+	request.DownstreamHeaders.Set(codexGatewaySessionHeader, "session-9")
+	if got := routeAffinitySeed(request); got != "hint:"+codexGatewaySessionHeader+":session-9" {
+		t.Fatalf("seed = %q, want the session header to win", got)
 	}
 	if got := routeAffinitySeed(gatewayRequest{}); got != "" {
 		t.Fatalf("seed = %q, want empty for a request that identifies nothing", got)

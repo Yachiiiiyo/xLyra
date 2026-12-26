@@ -102,3 +102,21 @@ func TestParseArchiveRouteGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestImportRouteGroupsWithoutAffinityDefaultsToAuto(t *testing.T) {
+	rows := routeGroupRowsWithParents("route_groups", []map[string]any{
+		{"id": "old"},
+		{"id": "empty", "affinity": ""},
+		{"id": "kept", "affinity": "off"},
+	}, nil)
+	got := []any{rows[0]["affinity"], rows[1]["affinity"], rows[2]["affinity"]}
+	if !slices.Equal(got, []any{"auto", "auto", "off"}) {
+		t.Fatalf("affinity = %v", got)
+	}
+	if slices.Contains(TablesOf([]string{sectionGatewaySites, sectionGatewayKeys}), "route_affinities") {
+		t.Fatal("route affinities must not be backed up")
+	}
+	if _, ok := backupTableByName("route_affinities"); ok {
+		t.Fatal("route affinities must not be backed up")
+	}
+}

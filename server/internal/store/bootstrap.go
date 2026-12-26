@@ -762,6 +762,7 @@ func bootstrapModels() []any {
 		&RouteGroup{},
 		&RouteGroupMember{},
 		&APIKeyRouteGroupPermission{},
+		&RouteAffinity{},
 		&CanonicalModelAlias{},
 		&SiteAPIKeyModel{},
 		&SitePricingGroup{},

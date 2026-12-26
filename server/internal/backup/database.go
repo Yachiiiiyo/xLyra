@@ -800,6 +800,12 @@ func normalizeImportDump(dump databaseDump) databaseDump {
 
 func routeGroupRowsWithParents(table string, rows []map[string]any, tables map[string][]map[string]any) []map[string]any {
 	switch table {
+	case "route_groups":
+		for _, row := range rows {
+			if stringValue(row["affinity"]) == "" {
+				row["affinity"] = store.RouteGroupAffinityAuto
+			}
+		}
 	case "route_group_members":
 		rows = rowsWithExistingParent(rows, "group_id", rowIDSet(tables["route_groups"]))
 		rows = rowsWithOptionalParent(rows, "canonical_model_id", rowIDSet(tables["canonical_models"]))

@@ -129,6 +129,7 @@ func planGroupCandidates(input groupPlanInput) planResult {
 	seats = rankCandidates(seats, rankQuery)
 	if allCooling(seats) {
 		result.Items = coolingSeats(seats, data, query.Limit, input.Preview)
+		applyAffinity(&result, group.Affinity, query.Affinity, result.Items)
 		return result
 	}
 
@@ -191,10 +192,9 @@ func planGroupCandidates(input groupPlanInput) planResult {
 	for index := range ordered {
 		ordered[index].Rank = index + 1
 	}
-	if query.Limit > 0 && len(ordered) > query.Limit {
-		ordered = ordered[:query.Limit]
-	}
 	result.Items = ordered
+	applyAffinity(&result, group.Affinity, query.Affinity, ordered)
+	result.Items = truncateCandidates(result.Items, query.Limit)
 	return result
 }
 

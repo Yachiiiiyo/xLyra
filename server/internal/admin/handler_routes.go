@@ -469,6 +469,7 @@ func addRouteGroupPreview(response map[string]any, preview routeengine.Preview, 
 		"name":       group.Name,
 		"model_name": group.ModelName,
 		"strategy":   group.Strategy,
+		"affinity":   group.AffinityMode(),
 	}
 	if canonical.ID == uuid.Nil {
 		response["canonical_model"] = nil

@@ -61,6 +61,7 @@ type RouteGroupInput struct {
 	ModelName            string
 	Strategy             string
 	Access               string
+	Affinity             string
 	FirstOutputTimeoutMS *int
 	Members              []RouteGroupMemberInput
 	APIKeyIDs            *[]uuid.UUID
@@ -247,6 +248,14 @@ func applyRouteGroupInput(group *store.RouteGroup, input RouteGroupInput) error 
 	default:
 		return invalidRouteGroup("access must be all or selected")
 	}
+	affinity := strings.TrimSpace(input.Affinity)
+	switch affinity {
+	case "":
+		affinity = group.AffinityMode()
+	case store.RouteGroupAffinityAuto, store.RouteGroupAffinitySession, store.RouteGroupAffinityOff:
+	default:
+		return invalidRouteGroup("affinity must be auto, session or off")
+	}
 	if timeout := input.FirstOutputTimeoutMS; timeout != nil && (*timeout < routeGroupMinFirstOutput || *timeout > routeGroupMaxFirstOutput) {
 		return invalidRouteGroup("first_output_timeout_ms must be between %d and %d", routeGroupMinFirstOutput, routeGroupMaxFirstOutput)
 	}
@@ -256,6 +265,7 @@ func applyRouteGroupInput(group *store.RouteGroup, input RouteGroupInput) error 
 	group.ModelName = modelName
 	group.Strategy = strategy
 	group.Access = access
+	group.Affinity = affinity
 	group.FirstOutputTimeoutMS = input.FirstOutputTimeoutMS
 	return nil
 }

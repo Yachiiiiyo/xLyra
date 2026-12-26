@@ -19,6 +19,10 @@ const (
 
 	RouteGroupAccessAll      = "all"
 	RouteGroupAccessSelected = "selected"
+
+	RouteGroupAffinityAuto    = "auto"
+	RouteGroupAffinitySession = "session"
+	RouteGroupAffinityOff     = "off"
 )
 
 var ErrRouteGroupNotFound = errors.New("route group not found")
@@ -31,9 +35,17 @@ type RouteGroup struct {
 	ModelName            string
 	Strategy             string
 	Access               string
+	Affinity             string
 	FirstOutputTimeoutMS *int `gorm:"column:first_output_timeout_ms"`
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+}
+
+func (g RouteGroup) AffinityMode() string {
+	if g.Affinity == "" {
+		return RouteGroupAffinityAuto
+	}
+	return g.Affinity
 }
 
 type RouteGroupMember struct {

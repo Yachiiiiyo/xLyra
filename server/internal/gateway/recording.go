@@ -31,6 +31,7 @@ func (h Handler) recordAttempt(
 	mergeGatewayPipelineMetadata(metadata, ctx)
 	h.appendCacheObservationMetadata(ctx, metadata, candidate, result)
 	mergeRouteGroupMetadata(metadata, ctx, &candidate)
+	mergeRouteAffinityMetadata(metadata, ctx)
 	routeGroupID, routeGroupMemberID := routeGroupRecordIDs(ctx, &candidate)
 	internal, parentLogID := bridgeRecordingFromContext(ctx)
 	requestLog, _, err := h.recorder.RecordGatewayRequest(recordCtx, GatewayRequestRecord{

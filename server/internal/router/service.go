@@ -43,6 +43,7 @@ type CandidateQuery struct {
 	// SpreadSeed makes the shuffle stable for one conversation; empty means random.
 	Spread     bool
 	SpreadSeed string
+	Affinity   *AffinityInput
 }
 
 type CandidateList struct {
@@ -77,6 +78,7 @@ type SelectionPlan struct {
 	Failover       []Candidate
 	Pick           RoutePick
 	Group          *store.RouteGroup
+	Affinity       *AffinityResult
 }
 
 type CandidateSite struct {
@@ -205,7 +207,9 @@ func (s *Service) route(ctx context.Context, query CandidateQuery) (routeResult,
 	case PlannerShadow:
 		result, err := s.legacyRoute(ctx, query)
 		if err == nil {
-			s.shadow(ctx, query, result)
+			shadowQuery := query
+			shadowQuery.Affinity = nil
+			s.shadow(ctx, shadowQuery, result)
 		}
 		return result, err
 	default:
@@ -404,6 +408,7 @@ func selectionPlan(result routeResult, failoverLimit int) (SelectionPlan, error)
 		Failover:       failover,
 		Pick:           result.Pick,
 		Group:          result.Group,
+		Affinity:       result.Affinity,
 	}, nil
 }
 
