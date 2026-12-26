@@ -84,7 +84,7 @@ func planCandidates(input planInput) planResult {
 		if input.Preview && query.Spread {
 			result.ExpectedShares = leadShares(result.Items)
 		}
-		applyAffinity(&result, store.RouteGroupAffinityOff, query.Affinity, result.Items, uuid.Nil)
+		applyAffinity(&result, store.RouteGroupAffinityOff, query.Affinity, result.Items, nil)
 		result.Items = truncateCandidates(result.Items, limit)
 		return result
 	}
@@ -93,7 +93,7 @@ func planCandidates(input planInput) planResult {
 		result.Items = truncateCandidates(result.Items, limit)
 	}
 	if !query.Spread {
-		applyAffinity(&result, store.RouteGroupAffinityOff, query.Affinity, ranked, uuid.Nil)
+		applyAffinity(&result, store.RouteGroupAffinityOff, query.Affinity, ranked, nil)
 		if !input.Preview {
 			result.Items = truncateCandidates(result.Items, limit)
 		}
@@ -107,7 +107,7 @@ func planCandidates(input planInput) planResult {
 	} else {
 		result.Items, result.Pick = spreadCandidates(result.Items, query.SpreadSeed, input.Random)
 	}
-	applyAffinity(&result, store.RouteGroupAffinityOff, query.Affinity, ranked, uuid.Nil)
+	applyAffinity(&result, store.RouteGroupAffinityOff, query.Affinity, ranked, nil)
 	result.Items = truncateCandidates(result.Items, limit)
 	return result
 }

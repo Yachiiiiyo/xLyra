@@ -146,3 +146,22 @@ func TestImportRouteGroupRulesDropsDanglingRows(t *testing.T) {
 		t.Fatal("rules must be cleared before members")
 	}
 }
+
+func TestImportRouteGroupRulesWithoutScopeDefaultsToMember(t *testing.T) {
+	tables := map[string][]map[string]any{
+		"route_groups":        {{"id": "g"}},
+		"route_group_members": {{"id": "m", "group_id": "g"}},
+	}
+	rows := routeGroupRowsWithParents("route_group_rules", []map[string]any{
+		{"id": "old", "group_id": "g", "member_id": "m"},
+		{"id": "empty", "group_id": "g", "member_id": "m", "scope": ""},
+		{"id": "kept", "group_id": "g", "member_id": "m", "scope": "model"},
+	}, tables)
+	if len(rows) != 3 {
+		t.Fatalf("rules = %v", rows)
+	}
+	got := []any{rows[0]["scope"], rows[1]["scope"], rows[2]["scope"]}
+	if !slices.Equal(got, []any{"member", "member", "model"}) {
+		t.Fatalf("scope = %v", got)
+	}
+}

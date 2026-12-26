@@ -160,128 +160,119 @@
     "page": {
       "eyebrow": "资源",
       "title": "路由组",
-      "description": "把多个站点或模型组合成一个对外的模型名，按设定的策略分配请求。"
+      "description": "管理对外模型名及其使用的模型和站点。"
     },
     "createTitle": "新建路由组",
     "editTitle": "编辑路由组",
     "loadFailed": "路由组读取失败",
-    "tier": "第 {{tier}} 层",
+    "catalogFailed": "模型与站点读取失败",
     "allSites": "全部站点",
-    "more": "等另外 {{count}} 个",
-    "overridesModel": "接管同名模型",
-    "empty": {
-      "title": "还没有路由组",
-      "description": "路由组是一个对外的模型名，背后可以放多个站点或模型。请求这个名称时，按你设定的顺序和比例分配。"
-    },
     "actions": {
       "create": "新建路由组",
-      "edit": "编辑 {{name}}",
-      "delete": "删除 {{name}}",
-      "details": "查看 {{name}} 的详情",
+      "edit": "编辑",
+      "delete": "删除",
+      "menu": "路由组操作",
       "enable": "启用 {{name}}",
       "save": "保存",
-      "cancel": "取消"
+      "cancel": "取消",
+      "close": "关闭"
+    },
+    "sections": {
+      "basics": "基础信息",
+      "models": "模型与站点",
+      "advanced": "高级设置",
+      "legacy": "当前配置跨模型分配请求，调整后将改为按模型顺序使用"
     },
     "fields": {
-      "name": "名称",
       "modelName": "对外模型名",
-      "modelNameHint": "客户端用这个名称发请求。",
-      "takesOver": "这是已有模型的名称：有权使用该组的 Key 请求它时会走本组，不再走原来的模型。",
-      "description": "说明",
-      "enabled": "启用",
-      "strategy": "策略",
+      "modelNamePlaceholder": "例如 coding",
+      "takesOver": "与已有模型重名，将优先使用此路由组",
+      "keys": "可用密钥",
+      "keysHint": "留空时，未限制范围的密钥均可使用",
+      "keysPlaceholder": "选择密钥",
+      "keysSearch": "搜索密钥",
+      "noKeys": "暂无密钥",
+      "onlyKeys": "仅限所选密钥",
+      "strategy": "负载均衡策略",
+      "affinity": "会话保持",
       "timeout": "首次输出超时（秒）",
-      "timeoutHint": "可不填；留空则沿用站点设置。",
-      "members": "成员",
-      "access": "可用范围",
-      "keys": "选定的 Key",
-      "keysPlaceholder": "选择 Key",
-      "keysSearch": "搜索 Key",
-      "noKeys": "暂无 Key",
-      "restrictedKey": "受限 Key",
-      "unrestrictedKey": "不受限 Key",
-      "affinity": "会话保持"
+      "timeoutPlaceholder": "沿用站点设置"
     },
     "strategies": {
-      "weighted": {
-        "label": "按权重",
-        "hint": "同一层内按权重分配请求。"
-      },
-      "ordered": {
-        "label": "按顺序",
-        "hint": "按列表顺序使用，前一个不可用时换下一个。"
-      },
-      "cheapest": {
-        "label": "价格优先",
-        "hint": "同一层内优先使用价格最低的。"
-      },
-      "fastest": {
-        "label": "最快",
-        "hint": "同一层内优先使用首字返回快的，速度相近的按权重分配。"
-      },
-      "smart": {
-        "label": "智能",
-        "hint": "同一层内综合健康、速度、价格和剩余额度调整权重。"
-      }
+      "smart": "智能",
+      "weighted": "平均分配",
+      "cheapest": "价格优先",
+      "fastest": "速度优先"
     },
-    "access": {
-      "all": {
-        "label": "所有 Key",
-        "hint": "不受限的 Key 自动可用；受限的 Key 需要在下面选中。"
-      },
-      "selected": {
-        "label": "仅指定 Key",
-        "hint": "只有下面选中的 Key 可用。"
-      }
+    "affinity": {
+      "auto": "自动",
+      "session": "固定",
+      "off": "关闭"
     },
-    "members": {
-      "hint": "先用第 1 层；第 1 层都不可用时才用下一层。",
-      "drag": "拖动排序 {{name}}，也可用上下方向键",
+    "models": {
+      "select": "选择模型",
+      "search": "搜索模型",
+      "list": "模型",
+      "empty": "暂无模型",
+      "siteCount": "{{count}} 个站点",
+      "noSite": "未选择站点",
+      "sites": "站点",
+      "selectSites": "选择站点",
+      "searchSites": "搜索站点",
+      "siteGroups": "站点分组",
+      "apply": "应用到其他模型",
+      "sitesOf": "{{name}} 使用的站点",
+      "drag": "拖动 {{name}} 调整顺序",
       "up": "上移 {{name}}",
       "down": "下移 {{name}}",
-      "remove": "移除 {{name}}",
-      "tier": "层级",
-      "tierFor": "{{name}} 的层级",
-      "weight": "权重",
-      "weightFor": "{{name}} 的权重",
-      "share": "占 {{share}}",
-      "enableFor": "启用 {{name}}"
+      "remove": "移除 {{name}}"
     },
-    "add": {
-      "kind": "添加方式",
-      "kinds": {
-        "model": "模型（全部站点）",
-        "site_model": "指定站点的模型",
-        "credential": "指定站点的模型和 Key"
-      },
-      "model": "模型",
-      "selectModel": "选择模型",
-      "siteModel": "站点",
-      "selectSiteModel": "选择站点",
-      "noSiteModels": "没有站点提供这个模型",
-      "credential": "上游 Key",
-      "selectCredential": "选择上游 Key",
-      "noCredentials": "没有可选的 Key",
-      "loadFailed": "读取失败",
-      "action": "添加成员"
+    "site": {
+      "first": "首选",
+      "failover": "故障切换",
+      "balance": "负载均衡",
+      "switchFor": "{{name}} 的切换方式",
+      "weight": "权重 {{value}}",
+      "disabled": "已停用",
+      "enable": "启用",
+      "unavailable": "不可用"
+    },
+    "preview": {
+      "title": "路由预览",
+      "reset": "重置",
+      "request": "请求条件",
+      "default": "默认",
+      "simulate": "模拟故障",
+      "restore": "取消模拟故障",
+      "hit": "命中",
+      "failed": "故障",
+      "budget": "单次请求最多尝试 {{count}} 次",
+      "empty": "暂无可用站点",
+      "none": "无可用站点"
+    },
+    "list": {
+      "search": "搜索路由组...",
+      "primary": "首选",
+      "backups": "备用",
+      "status": "状态",
+      "modelCount": "{{count}} 个模型",
+      "keysAll": "不限",
+      "keysNone": "未选择",
+      "keyCount": "{{count}} 个密钥",
+      "empty": "暂无路由组",
+      "noMatch": "没有符合条件的路由组"
+    },
+    "details": {
+      "search": "搜索模型或站点...",
+      "empty": "暂无模型"
     },
     "validation": {
-      "nameRequired": "请输入名称",
       "modelNameRequired": "请输入对外模型名",
+      "modelsRequired": "请选择模型",
+      "sitesRequired": "请为每个模型选择站点",
       "timeoutRange": "请输入 1 到 600 秒，或留空",
-      "membersRequired": "至少添加一个成员",
-      "membersTooMany": "最多 50 个成员",
-      "weightRange": "权重需为 1 到 100 的整数",
-      "tierRange": "层级需为 1 到 100",
-      "duplicateMember": "这个成员已经添加过",
-      "rulesTooMany": "最多 20 条规则",
-      "ruleMemberRequired": "请选择成员",
-      "ruleConditionRequired": "至少设置一个条件",
-      "ruleTokens": "请输入不小于 0 的整数",
-      "ruleTokenOrder": "最多值不能小于最少值",
-      "ruleTimePair": "开始和结束时间需同时填写",
-      "ruleTimeFormat": "时间格式为 时:分",
-      "ruleTimeSame": "结束时间不能与开始时间相同"
+      "membersTooMany": "最多 200 个成员",
+      "tokens": "请输入不小于 0 的整数"
     },
     "errors": {
       "route_group_invalid": "路由组配置无效，请检查成员和设置",
@@ -294,7 +285,7 @@
     },
     "delete": {
       "title": "删除路由组",
-      "description": "删除「{{name}}」后，请求这个名称不再走本组；若有同名模型，会恢复走原来的模型。此操作无法撤销。",
+      "description": "确定删除「{{name}}」？此操作不可撤销。",
       "confirm": "删除"
     },
     "toast": {
@@ -305,82 +296,22 @@
       "statusFailed": "状态更新失败",
       "deleteFailed": "删除失败"
     },
-    "preview": {
-      "title": "当前分配",
-      "sessionPlaceholder": "会话标识（可不填）",
-      "run": "预览",
-      "loadFailed": "预览读取失败",
-      "empty": "当前没有可用的通道",
-      "expectedShare": "预期 {{share}}",
-      "featuresHint": "填写请求情况，查看会命中哪条规则。",
-      "unset": "不指定",
-      "inputTokens": "输入长度（token）",
-      "time": "时间",
-      "matchedRule": "命中规则 {{number}}",
-      "noRule": "没有命中规则",
-      "factors": {
-        "firstOutput": "首字时间",
-        "speed": "速度",
-        "health": "健康",
-        "price": "价格",
-        "quota": "剩余额度",
-        "weight": "有效权重"
-      },
-      "bands": {
-        "fast": "快",
-        "medium": "中",
-        "slow": "慢"
-      },
-      "noData": "暂无数据"
-    },
-    "usage": {
-      "title": "近 24 小时占比",
-      "hint": "按成功请求计算，在同一层内比较。请求少时与配置偏差会较大。",
-      "loadFailed": "占比读取失败",
-      "total": "共 {{count}} 次成功请求",
-      "configured": "配置 {{share}}",
-      "actual": "实际 {{share}}（{{count}} 次）"
-    },
-    "affinity": {
-      "auto": {
-        "label": "自动",
-        "hint": "缓存还有用或工具调用进行中时，沿用原来的渠道。"
-      },
-      "session": {
-        "label": "固定",
-        "hint": "同一会话尽量一直使用原来的渠道。"
-      },
-      "off": {
-        "label": "关闭",
-        "hint": "每次按策略重新分配；续接上一次回复时仍回到原渠道。"
-      }
-    },
     "rules": {
       "title": "条件规则",
-      "hint": "按顺序检查，第一条启用且全部条件符合的规则生效，优先使用它指向的成员。",
       "add": "添加规则",
-      "name": "规则 {{number}}",
-      "up": "上移规则 {{number}}",
-      "down": "下移规则 {{number}}",
-      "remove": "删除规则 {{number}}",
-      "enable": "启用规则 {{number}}",
-      "target": "优先使用",
-      "targetFor": "规则 {{number}} 优先使用",
-      "selectTarget": "选择成员",
-      "any": "不限",
-      "protocols": "请求接口类型",
-      "minTokens": "最少输入长度（token）",
-      "maxTokens": "最多输入长度（token）",
-      "imageLabel": "图片",
+      "condition": "条件",
+      "target": "优先模型",
+      "remove": "删除规则",
+      "tokens": "最少输入长度（token）",
+      "kinds": {
+        "image": "带图片",
+        "long": "长输入",
+        "effort": "高推理强度"
+      },
       "image": {
-        "any": "不限",
         "with": "带图片",
         "without": "不带图片"
       },
-      "efforts": "推理强度",
-      "timeStart": "开始时间",
-      "timeEnd": "结束时间",
-      "timeHint": "时间按服务器时区计算，可以跨过零点。",
       "protocolNames": {
         "chat": "Chat Completions",
         "responses": "Responses",
@@ -403,10 +334,7 @@
         "max": "输入不超过 {{value}}",
         "effort": "推理强度 {{value}}",
         "time": "{{start}} 至 {{end}}"
-      },
-      "removeMemberTitle": "移除成员",
-      "removeMemberDescription": "有 {{count}} 条规则指向这个成员，移除后这些规则会一并删除。",
-      "removeMemberConfirm": "移除"
+      }
     }
   }
 }

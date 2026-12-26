@@ -225,6 +225,7 @@ type ruleStore struct {
 	members []store.RouteGroupMember
 	rules   []store.RouteGroupRule
 	models  []store.CanonicalModel
+	pinned  []store.SiteModel
 }
 
 func newRuleStoreService(t *testing.T, data *ruleStore) *Service {
@@ -253,6 +254,16 @@ func newRuleStoreService(t *testing.T, data *ruleStore) *Service {
 				}
 			}
 			_ = tx.AddError(gorm.ErrRecordNotFound)
+		case *store.SiteModel:
+			for _, model := range data.pinned {
+				if mentions(tx, model.ID) {
+					*dest = model
+					return
+				}
+			}
+			_ = tx.AddError(gorm.ErrRecordNotFound)
+		case *[]store.SiteModel:
+			*dest = slices.Clone(data.pinned)
 		case *store.CanonicalModelAlias:
 			_ = tx.AddError(gorm.ErrRecordNotFound)
 		case *[]store.CanonicalModel:
@@ -347,6 +358,7 @@ func TestSaveRouteGroupRules(t *testing.T) {
 		{rule(2)},
 		{rule(-1)},
 		{{MemberIndex: 0, Conditions: []byte(`{}`)}},
+		{{MemberIndex: 0, Scope: "tier", Conditions: []byte(`{"has_image":true}`)}},
 		{{ID: uuid.New(), MemberIndex: 0, Conditions: []byte(`{"has_image":true}`)}},
 		slices.Repeat([]RouteGroupRuleInput{rule(0)}, routeGroupMaxRules+1),
 	} {
@@ -360,5 +372,135 @@ func TestSaveRouteGroupRules(t *testing.T) {
 	}
 	if len(view.Rules) != 0 || len(data.rules) != 0 {
 		t.Fatalf("cleared rules = %#v", data.rules)
+	}
+}
+
+func pinnedModelData(counts ...int) store.RouteGroupCandidates {
+	specs := []testMember{}
+	for model, count := range counts {
+		names := []string{}
+		for index := range count {
+			names = append(names, string(rune('a'+model))+strconv.Itoa(index+1))
+		}
+		specs = append(specs, testMember{sites: sites(names...)})
+	}
+	data := testGroupData("smart", specs...)
+	data.Members = nil
+	for model := range counts {
+		canonicalID := testID(2, model)
+		for _, row := range data.Rows[canonicalID] {
+			position := len(data.Members)
+			data.Members = append(data.Members, store.RouteGroupMember{
+				ID: testID(5, position), Position: position, Tier: position + 1, Weight: 1, Enabled: true,
+				CanonicalModelID: uuid.NullUUID{UUID: canonicalID, Valid: true},
+				SiteModelID:      uuid.NullUUID{UUID: row.SiteModelID, Valid: true},
+			})
+		}
+	}
+	return data
+}
+
+func TestGroupPlanReservesAttemptsForFallbackModels(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		counts []int
+		want   []string
+	}{
+		{[]int{8}, []string{"a1", "a2", "a3", "a4", "a5", "a6"}},
+		{[]int{8, 1}, []string{"a1", "a2", "a3", "a4", "a5", "b1"}},
+		{[]int{8, 8, 8, 8}, []string{"a1", "a2", "a3", "a4", "b1", "c1"}},
+		{[]int{2, 8, 8, 8}, []string{"a1", "a2", "b1", "b2", "c1", "d1"}},
+		{[]int{2, 2}, []string{"a1", "a2", "b1", "b2"}},
+		{[]int{1, 1, 1, 1, 1, 1, 1, 1}, []string{"a1", "b1", "c1", "d1", "e1", "f1"}},
+	} {
+		data := pinnedModelData(tc.counts...)
+		result := planGroupCandidates(groupPlanInput{Data: data})
+		names := seatNames(result.Items)
+		if len(names) != len(data.Members) || !slices.Equal(names[:min(len(names), groupAttemptCap)], tc.want) {
+			t.Errorf("%v: order = %v, want %v", tc.counts, names, tc.want)
+		}
+	}
+}
+
+func TestGroupPlanReservationSkipsCoolingSites(t *testing.T) {
+	t.Parallel()
+	data := pinnedModelData(6, 3)
+	for _, index := range []int{0, 1} {
+		member := data.Members[index]
+		row := data.Rows[member.CanonicalModelID.UUID][index]
+		data.Cooldowns = append(data.Cooldowns, store.RouteCooldown{SiteID: row.SiteID, SiteModelID: member.SiteModelID, Scope: "model", Source: "gateway", Reason: "upstream_transient_error"})
+	}
+	names := seatNames(planGroupCandidates(groupPlanInput{Data: data, Preview: true}).Items)
+	if !slices.Equal(names[:6], []string{"a3", "a4", "a5", "a6", "b1", "b2"}) {
+		t.Fatalf("order = %v", names)
+	}
+}
+
+func TestGroupPlanModelScopedRule(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	plan := func(rule store.RouteGroupRule, input *AffinityInput) planResult {
+		data := pinnedModelData(2, 3)
+		data.Group.Affinity = store.RouteGroupAffinitySession
+		data.Rules = []store.RouteGroupRule{rule}
+		return planGroupCandidates(groupPlanInput{Data: data, Features: &RuleFeatures{HasImage: true}, Preview: true, Query: CandidateQuery{Affinity: input}})
+	}
+	rule := testRule(0, 2, `{"has_image":true}`)
+	if got := seatNames(plan(rule, nil).Items); !slices.Equal(got, []string{"b1", "a1", "a2", "b2", "b3"}) {
+		t.Fatalf("member scope order = %v", got)
+	}
+	rule.Scope = store.RouteGroupRuleScopeModel
+	result := plan(rule, nil)
+	if got := seatNames(result.Items); !slices.Equal(got, []string{"b1", "b2", "b3", "a1", "a2"}) || result.Pick.Mode != RoutePickRule || result.Pick.TierSize != 1 {
+		t.Fatalf("model scope order = %v, pick = %#v", got, result.Pick)
+	}
+	if result.Items[0].Group.ExpectedShare != 1 || result.Items[1].Group.ExpectedShare != 0 {
+		t.Fatal("the first site of the model must take the whole share")
+	}
+	session := func(site int) *AffinityInput {
+		return &AffinityInput{Session: &AffinityRecord{SiteModelID: testID(4, site), UpdatedAt: now}, Now: now}
+	}
+	if got := plan(rule, session(5)); got.Items[0].Site.Name != "b3" || got.Affinity.Reason != AffinityReasonSession {
+		t.Fatalf("session inside the model = %#v, %v", got.Affinity, seatNames(got.Items))
+	}
+	if got := plan(rule, session(1)); got.Items[0].Site.Name != "b1" || got.Affinity.Reason != AffinityReasonRule {
+		t.Fatalf("session outside the model = %#v, %v", got.Affinity, seatNames(got.Items))
+	}
+}
+
+func TestUpdateRouteGroupWithoutRulesMovesModelRules(t *testing.T) {
+	t.Parallel()
+	canonicalID := testID(2, 0)
+	data := &ruleStore{models: []store.CanonicalModel{{ID: canonicalID, ModelKey: "model-a", Status: "active"}}}
+	for index := range 3 {
+		data.pinned = append(data.pinned, store.SiteModel{ID: testID(4, index), CanonicalID: uuid.NullUUID{UUID: canonicalID, Valid: true}})
+	}
+	service := newRuleStoreService(t, data)
+	member := func(index int) RouteGroupMemberInput {
+		return RouteGroupMemberInput{Tier: index + 1, Weight: 1, Enabled: true, SiteModelID: testID(4, index)}
+	}
+	input := RouteGroupInput{
+		Name: "team", ModelName: "team-model",
+		Members: []RouteGroupMemberInput{member(0), member(1), member(2)},
+		Rules: &[]RouteGroupRuleInput{
+			{MemberIndex: 0, Scope: store.RouteGroupRuleScopeModel, Enabled: true, Conditions: []byte(`{"has_image":true}`)},
+			{MemberIndex: 0, Enabled: true, Conditions: []byte(`{"has_image":false}`)},
+		},
+	}
+	if _, err := service.CreateRouteGroup(context.Background(), input); err != nil {
+		t.Fatal(err)
+	}
+	first, second, third := data.members[0], data.members[1], data.members[2]
+	kept := func(item store.RouteGroupMember) RouteGroupMemberInput {
+		return RouteGroupMemberInput{ID: item.ID, Tier: item.Tier, Weight: 1, Enabled: true, SiteModelID: item.SiteModelID.UUID}
+	}
+	input.Rules = nil
+	input.Members = []RouteGroupMemberInput{kept(third), kept(second)}
+	view, err := service.UpdateRouteGroup(context.Background(), data.group.ID, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Rules) != 1 || view.Rules[0].Rule.Scope != store.RouteGroupRuleScopeModel || view.Rules[0].Rule.MemberID != second.ID || second.ID == first.ID {
+		t.Fatalf("rules = %#v", view.Rules)
 	}
 }

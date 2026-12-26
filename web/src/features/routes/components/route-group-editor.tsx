@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { LoaderCircle } from 'lucide-react'
+import { ChevronDown, LoaderCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
+import { ErrorState } from '@/components/common/error-state'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
@@ -10,58 +11,61 @@ import { Input } from '@/components/ui/input'
 import { MultiSelect } from '@/components/ui/multi-select'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { TextArea } from '@/components/ui/textarea'
 import { downstreamAPIKeyQueryKeys, listDownstreamAPIKeys } from '@/features/api-keys/api/api-keys'
-import { isRestrictedAPIKey } from '@/features/api-keys/lib/api-key-route-groups'
 import {
   createRouteGroup,
   routeGroupQueryKeys,
   updateRouteGroup,
   type RouteGroup,
-  type RouteGroupAccess,
   type RouteGroupAffinity,
   type RouteGroupInput,
   type RouteGroupStrategy,
 } from '@/features/routes/api/route-groups'
-import { RouteGroupMembersEditor } from '@/features/routes/components/route-group-members-editor'
-import { RouteGroupRulesEditor } from '@/features/routes/components/route-group-rules-editor'
+import { RouteGroupModelCard } from '@/features/routes/components/route-group-model-card'
+import { RouteGroupRoutePreview } from '@/features/routes/components/route-group-route-preview'
+import { RouteGroupRulesField } from '@/features/routes/components/route-group-rules-field'
+import { selectableModels, takesOverModel, type RouteGroupCatalog } from '@/features/routes/lib/route-group-catalog'
+import { routeGroupErrorMessage } from '@/features/routes/lib/route-group-errors'
 import {
   affectedRestrictedKeys,
   buildRouteGroupInput,
   draftFromGroup,
   hasDraftErrors,
-  removeMember,
+  isPreserved,
   validateDraft,
+  withAPIKeys,
+  withModels,
   type RouteGroupDraft,
 } from '@/features/routes/lib/route-group-form'
-import { routeGroupErrorMessage } from '@/features/routes/lib/route-group-errors'
-import type { CanonicalModelItem } from '@/features/sites/api/sites'
+import { followSites, modelName, move, type ModelDraft } from '@/features/routes/lib/route-group-sites'
+import { useReorder } from '@/features/routes/lib/use-reorder'
+import { getProviderCatalogEntry } from '@/lib/brands'
 import { toast } from '@/lib/toast'
+import { cn } from '@/lib/utils'
 
-const STRATEGIES: RouteGroupStrategy[] = ['weighted', 'ordered', 'cheapest', 'fastest', 'smart']
+const STRATEGIES: RouteGroupStrategy[] = ['smart', 'weighted', 'cheapest', 'fastest']
 const AFFINITY_OPTIONS: RouteGroupAffinity[] = ['auto', 'session', 'off']
-const ACCESS_OPTIONS: RouteGroupAccess[] = ['all', 'selected']
 
 export function RouteGroupEditor({
   group,
-  canonicalModels,
+  catalog,
+  catalogError,
   onClose,
 }: {
   group: RouteGroup | null
-  canonicalModels: CanonicalModelItem[]
+  catalog: RouteGroupCatalog | undefined
+  catalogError: Error | null
   onClose: () => void
 }) {
   const { t } = useTranslation('routes')
   const queryClient = useQueryClient()
   const [original] = useState(group)
   const [draft, setDraft] = useState<RouteGroupDraft>(() => draftFromGroup(group))
+  const [open, setOpen] = useState<string[]>(() => (draft.models.length === 1 ? [draft.models[0].key] : []))
+  const [advanced, setAdvanced] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [confirming, setConfirming] = useState(false)
-  const [removing, setRemoving] = useState<string | null>(null)
-  const apiKeysQuery = useQuery({
-    queryKey: downstreamAPIKeyQueryKeys.list(),
-    queryFn: listDownstreamAPIKeys,
-  })
+  const apiKeysQuery = useQuery({ queryKey: downstreamAPIKeyQueryKeys.list(), queryFn: listDownstreamAPIKeys })
   const saveMutation = useMutation({
     mutationFn: (input: RouteGroupInput) => (original ? updateRouteGroup(original.id, input) : createRouteGroup(input)),
     onSuccess: async () => {
@@ -79,39 +83,48 @@ export function RouteGroupEditor({
   })
   const pending = saveMutation.isPending
   const errors = validateDraft(draft)
-  const visibleErrors = submitted ? errors : { byMember: errors.byMember, byRule: {} }
+  const visible = submitted ? errors : {}
   const affected = affectedRestrictedKeys(original, draft)
-  const modelName = draft.modelName.trim().toLowerCase()
-  const takesOver = Boolean(modelName) && canonicalModels.some((model) => model.status === 'active' && model.model_key.toLowerCase() === modelName)
+  const preserved = isPreserved(draft)
 
   const apiKeys = apiKeysQuery.data?.items ?? []
   const listedKeyIds = new Set(apiKeys.map((apiKey) => apiKey.id))
-  const keyOptions = [
-    ...apiKeys.map((apiKey) => ({
-      value: apiKey.id,
-      label: apiKey.name,
-      description: t(isRestrictedAPIKey(apiKey) ? 'groups.fields.restrictedKey' : 'groups.fields.unrestrictedKey'),
+  const keyOptions = [...apiKeys, ...(original?.api_keys ?? []).filter((apiKey) => !listedKeyIds.has(apiKey.id))]
+    .map((apiKey) => ({ value: apiKey.id, label: apiKey.name }))
+
+  const selectable = selectableModels(catalog)
+  const modelChoices = [
+    ...selectable.map((model) => ({
+      value: model.key,
+      label: model.key,
+      icon: getProviderCatalogEntry(model.provider)?.iconPath,
+      badge: <span className="text-footnote text-label-3 tabular-nums">{t('groups.models.siteCount', { count: new Set(model.options.map((option) => option.siteId)).size })}</span>,
     })),
-    ...(original?.api_keys ?? [])
-      .filter((apiKey) => !listedKeyIds.has(apiKey.id))
-      .map((apiKey) => ({
-        value: apiKey.id,
-        label: apiKey.name,
-        description: t(apiKey.restricted ? 'groups.fields.restrictedKey' : 'groups.fields.unrestrictedKey'),
-      })),
+    ...draft.models
+      .filter((model) => !selectable.some((item) => item.key === model.key))
+      .map((model) => ({ value: model.key, label: modelName(model) })),
   ]
 
   function patch(value: Partial<RouteGroupDraft>) {
     setDraft((current) => ({ ...current, ...value }))
   }
 
-  const removingRules = draft.rules.filter((rule) => rule.memberKey === removing).length
-  const strategies = STRATEGIES.includes(draft.strategy) ? STRATEGIES : [...STRATEGIES, draft.strategy]
-  const affinities = AFFINITY_OPTIONS.includes(draft.affinity) ? AFFINITY_OPTIONS : [...AFFINITY_OPTIONS, draft.affinity]
+  function setModels(models: ModelDraft[]) {
+    setDraft((current) => withModels(current, models))
+  }
 
-  function requestRemove(key: string) {
-    if (draft.rules.some((rule) => rule.memberKey === key)) setRemoving(key)
-    else patch(removeMember(draft, key))
+  const reorder = useReorder('model', (from, to) => setModels(move(draft.models, from, to)), (name) => t('groups.models.drag', { name }))
+
+  function chooseModels(keys: string[]) {
+    const kept = draft.models.filter((model) => keys.includes(model.key))
+    const source = draft.models.find((model) => model.sites.length)
+    const added = keys.filter((key) => !draft.models.some((model) => model.key === key)).map((key) => {
+      const model: ModelDraft = { key, modelKey: key, sites: [] }
+      return { ...model, sites: followSites(model, source, catalog) }
+    })
+    const models = [...kept, ...added]
+    setModels(models)
+    if (added.length) setOpen([(models.find((model) => !model.sites.length) ?? added[0]).key])
   }
 
   function save() {
@@ -120,120 +133,131 @@ export function RouteGroupEditor({
 
   function submit() {
     setSubmitted(true)
+    if (errors.sites) setOpen([errors.sites[0]])
+    if (errors.timeout || errors.tokens) setAdvanced(true)
     if (hasDraftErrors(errors)) return
-    if (affected.length) {
-      setConfirming(true)
-      return
-    }
-    save()
+    if (affected.length) setConfirming(true)
+    else save()
   }
 
-  const errorText = (code?: string) => (code ? t(`groups.validation.${code}`) : undefined)
+  const showRules = draft.models.length > 1 || draft.rules.length > 0
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !pending) onClose() }}>
-      <DialogContent size="form" swipeDismiss={false} onOpenAutoFocus={(event) => event.preventDefault()}>
-        <DialogHeader>
-          <DialogTitle>{t(original ? 'groups.editTitle' : 'groups.createTitle')}</DialogTitle>
-        </DialogHeader>
-        <DialogBody className="space-y-4">
-          <div className="grid items-start gap-4 lg:grid-cols-2">
-            <FormField label={t('groups.fields.name')} required error={errorText(visibleErrors.name)}>
-              <Input value={draft.name} onChange={(event) => patch({ name: event.target.value })} aria-label={t('groups.fields.name')} />
-            </FormField>
-            <FormField
-              label={t('groups.fields.modelName')}
-              required
-              error={errorText(visibleErrors.modelName)}
-              description={t(takesOver ? 'groups.fields.takesOver' : 'groups.fields.modelNameHint')}
-            >
-              <Input value={draft.modelName} onChange={(event) => patch({ modelName: event.target.value })} aria-label={t('groups.fields.modelName')} spellCheck={false} />
-            </FormField>
+    <Dialog open onOpenChange={(next) => { if (!next && !pending) onClose() }}>
+      <DialogContent size="form" swipeDismiss={false} aria-describedby={undefined} onOpenAutoFocus={(event) => event.preventDefault()}>
+        <DialogHeader><DialogTitle>{t(original ? 'groups.editTitle' : 'groups.createTitle')}</DialogTitle></DialogHeader>
+        <DialogBody>
+          <div className={cn('grid items-start gap-5', !preserved && 'lg:grid-cols-[minmax(0,1fr)_15.5rem]')}>
+            <div className="min-w-0">
+              <FormSection title={t('groups.sections.basics')}>
+                <FormField
+                  label={t('groups.fields.modelName')}
+                  required
+                  error={visible.modelName ? t(`groups.validation.${visible.modelName}`) : undefined}
+                  description={takesOverModel(catalog, draft.modelName) ? t('groups.fields.takesOver') : undefined}
+                >
+                  <Input value={draft.modelName} placeholder={t('groups.fields.modelNamePlaceholder')} spellCheck={false} aria-label={t('groups.fields.modelName')} onChange={(event) => patch({ modelName: event.target.value })} />
+                </FormField>
+                <FormField label={t('groups.fields.keys')} description={draft.access === 'all' && !draft.apiKeyIds.length ? t('groups.fields.keysHint') : undefined}>
+                  <MultiSelect
+                    value={draft.apiKeyIds}
+                    options={keyOptions}
+                    placeholder={t('groups.fields.keysPlaceholder')}
+                    searchPlaceholder={t('groups.fields.keysSearch')}
+                    emptyText={t('groups.fields.noKeys')}
+                    onChange={(apiKeyIds) => setDraft((current) => withAPIKeys(current, apiKeyIds))}
+                  />
+                </FormField>
+                {draft.apiKeyIds.length || draft.access === 'selected' ? (
+                  <Switch label={t('groups.fields.onlyKeys')} checked={draft.access === 'selected'} onCheckedChange={(checked) => patch({ access: checked ? 'selected' : 'all' })} />
+                ) : null}
+              </FormSection>
+
+              <FormSection
+                title={t('groups.sections.models')}
+                divided
+                action={catalog ? (
+                  <MultiSelect
+                    className="w-auto"
+                    triggerVariant="filter"
+                    triggerLabel={t('groups.models.select')}
+                    value={draft.models.map((model) => model.key)}
+                    options={modelChoices}
+                    searchPlaceholder={t('groups.models.search')}
+                    onChange={chooseModels}
+                  />
+                ) : null}
+              >
+                {preserved ? <p className="text-footnote text-label-2">{t('groups.sections.legacy')}</p> : null}
+                {catalogError ? <ErrorState title={t('groups.catalogFailed')} description={catalogError.message} /> : null}
+                {draft.models.length ? (
+                  <ol className="space-y-2" aria-label={t('groups.models.list')}>
+                    {draft.models.map((model, index) => (
+                      <RouteGroupModelCard
+                        key={model.key}
+                        model={model}
+                        catalog={catalog}
+                        index={index}
+                        total={draft.models.length}
+                        open={open.includes(model.key)}
+                        invalid={Boolean(visible.sites?.includes(model.key))}
+                        drag={reorder}
+                        onToggle={() => setOpen(open.includes(model.key) ? [] : [model.key])}
+                        onChange={(next) => setModels(draft.models.map((item) => (item.key === model.key ? next : item)))}
+                        onMove={(to) => setModels(move(draft.models, index, to))}
+                        onRemove={() => setModels(draft.models.filter((item) => item.key !== model.key))}
+                        onApply={() => setModels(draft.models.map((item) => (item.key === model.key ? item : { ...item, sites: followSites(item, model, catalog) })))}
+                      />
+                    ))}
+                  </ol>
+                ) : (
+                  <div className="rounded-inner border border-separator px-4 py-8 text-center text-callout text-label-3">{t('groups.models.empty')}</div>
+                )}
+                {visible.models ? <p role="alert" className="text-footnote text-danger">{t(`groups.validation.${visible.models}`)}</p> : null}
+                {visible.sites ? <p role="alert" className="text-footnote text-danger">{t('groups.validation.sitesRequired')}</p> : null}
+                {visible.members ? <p role="alert" className="text-footnote text-danger">{t(`groups.validation.${visible.members}`)}</p> : null}
+              </FormSection>
+
+              <FormSection
+                divided
+                title={(
+                  <button type="button" className="flex w-full items-center gap-1.5 text-left text-body font-semibold text-label" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+                    <ChevronDown className={cn('size-4 transition-transform', !advanced && '-rotate-90')} />{t('groups.sections.advanced')}
+                  </button>
+                )}
+              >
+                {advanced ? (
+                  <div className="space-y-4">
+                    <div className="grid items-start gap-4 lg:grid-cols-2">
+                      <FormField label={t('groups.fields.strategy')}>
+                        <Select value={draft.strategy} onValueChange={(value) => patch({ strategy: value as RouteGroupStrategy })}>
+                          <SelectTrigger aria-label={t('groups.fields.strategy')}><SelectValue /></SelectTrigger>
+                          <SelectContent searchable={false}>
+                            {STRATEGIES.map((strategy) => <SelectItem key={strategy} value={strategy}>{t(`groups.strategies.${strategy}`)}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                      </FormField>
+                      <FormField label={t('groups.fields.affinity')}>
+                        <Select value={draft.affinity} onValueChange={(value) => patch({ affinity: value as RouteGroupAffinity })}>
+                          <SelectTrigger aria-label={t('groups.fields.affinity')}><SelectValue /></SelectTrigger>
+                          <SelectContent searchable={false}>
+                            {AFFINITY_OPTIONS.map((affinity) => <SelectItem key={affinity} value={affinity}>{t(`groups.affinity.${affinity}`)}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                      </FormField>
+                      <FormField label={t('groups.fields.timeout')} error={errors.timeout ? t(`groups.validation.${errors.timeout}`) : undefined}>
+                        <Input inputMode="decimal" value={draft.timeoutSeconds} placeholder={t('groups.fields.timeoutPlaceholder')} aria-label={t('groups.fields.timeout')} onChange={(event) => patch({ timeoutSeconds: event.target.value })} />
+                      </FormField>
+                    </div>
+                    {showRules ? (
+                      <RouteGroupRulesField rules={draft.rules} models={draft.models} catalog={catalog} invalid={visible.tokens ?? []} onChange={(rules) => patch({ rules })} />
+                    ) : null}
+                  </div>
+                ) : null}
+              </FormSection>
+            </div>
+            {preserved ? null : <RouteGroupRoutePreview models={draft.models} rules={draft.rules} catalog={catalog} />}
           </div>
-          <FormField label={t('groups.fields.description')}>
-            <TextArea value={draft.description} onChange={(event) => patch({ description: event.target.value })} aria-label={t('groups.fields.description')} />
-          </FormField>
-          <Switch checked={draft.enabled} onCheckedChange={(enabled) => patch({ enabled })} label={t('groups.fields.enabled')} />
-          <div className="grid items-start gap-4 lg:grid-cols-2">
-            <FormField label={t('groups.fields.strategy')} description={t(`groups.strategies.${draft.strategy}.hint`, { defaultValue: '' })}>
-              <Select value={draft.strategy} onValueChange={(value) => patch({ strategy: value as RouteGroupStrategy })}>
-                <SelectTrigger aria-label={t('groups.fields.strategy')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent searchable={false}>
-                  {strategies.map((strategy) => (
-                    <SelectItem key={strategy} value={strategy}>{t(`groups.strategies.${strategy}.label`, { defaultValue: strategy })}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </FormField>
-            <FormField label={t('groups.fields.affinity')} description={t(`groups.affinity.${draft.affinity}.hint`, { defaultValue: '' })}>
-              <Select value={draft.affinity} onValueChange={(value) => patch({ affinity: value as RouteGroupAffinity })}>
-                <SelectTrigger aria-label={t('groups.fields.affinity')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent searchable={false}>
-                  {affinities.map((affinity) => (
-                    <SelectItem key={affinity} value={affinity}>{t(`groups.affinity.${affinity}.label`, { defaultValue: affinity })}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </FormField>
-          </div>
-          <FormField label={t('groups.fields.timeout')} description={t('groups.fields.timeoutHint')} error={errorText(errors.timeout)}>
-            <Input type="text" inputMode="decimal" value={draft.timeoutSeconds} onChange={(event) => patch({ timeoutSeconds: event.target.value })} aria-label={t('groups.fields.timeout')} />
-          </FormField>
-
-          <section className="space-y-3 border-t border-separator pt-4">
-            <h3 className="text-body font-semibold text-label">{t('groups.fields.members')}</h3>
-            <RouteGroupMembersEditor
-              members={draft.members}
-              strategy={draft.strategy}
-              canonicalModels={canonicalModels}
-              errors={visibleErrors.byMember}
-              disabled={pending}
-              onChange={(members) => patch({ members })}
-              onRemove={requestRemove}
-            />
-            {errorText(visibleErrors.members) ? <p role="alert" className="text-footnote text-danger">{errorText(visibleErrors.members)}</p> : null}
-          </section>
-
-          <section className="space-y-3 border-t border-separator pt-4">
-            <h3 className="text-body font-semibold text-label">{t('groups.rules.title')}</h3>
-            <RouteGroupRulesEditor
-              rules={draft.rules}
-              members={draft.members}
-              errors={visibleErrors.byRule}
-              disabled={pending}
-              onChange={(rules) => patch({ rules })}
-            />
-            {errorText(visibleErrors.rules) ? <p role="alert" className="text-footnote text-danger">{errorText(visibleErrors.rules)}</p> : null}
-          </section>
-
-          <section className="grid items-start gap-4 border-t border-separator pt-4 lg:grid-cols-2">
-            <FormField label={t('groups.fields.access')} description={t(`groups.access.${draft.access}.hint`)}>
-              <Select value={draft.access} onValueChange={(value) => patch({ access: value as RouteGroupAccess })}>
-                <SelectTrigger aria-label={t('groups.fields.access')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent searchable={false}>
-                  {ACCESS_OPTIONS.map((access) => (
-                    <SelectItem key={access} value={access}>{t(`groups.access.${access}.label`)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </FormField>
-            <FormField label={t('groups.fields.keys')}>
-              <MultiSelect
-                value={draft.apiKeyIds}
-                options={keyOptions}
-                placeholder={t('groups.fields.keysPlaceholder')}
-                searchPlaceholder={t('groups.fields.keysSearch')}
-                emptyText={t('groups.fields.noKeys')}
-                onChange={(apiKeyIds) => patch({ apiKeyIds })}
-              />
-            </FormField>
-          </section>
         </DialogBody>
         <DialogFooter
           confirm={(
@@ -253,19 +277,19 @@ export function RouteGroupEditor({
           onCancel={() => setConfirming(false)}
           onConfirm={save}
         />
-        <ConfirmDialog
-          open={removing != null}
-          title={t('groups.rules.removeMemberTitle')}
-          description={t('groups.rules.removeMemberDescription', { count: removingRules })}
-          confirmLabel={t('groups.rules.removeMemberConfirm')}
-          destructive
-          onCancel={() => setRemoving(null)}
-          onConfirm={() => {
-            if (removing != null) patch(removeMember(draft, removing))
-            setRemoving(null)
-          }}
-        />
       </DialogContent>
     </Dialog>
+  )
+}
+
+function FormSection({ title, action, divided, children }: { title: ReactNode; action?: ReactNode; divided?: boolean; children?: ReactNode }) {
+  return (
+    <section className={cn('space-y-4 py-5', divided ? 'border-t border-separator' : 'pt-0')}>
+      <div className="flex items-center justify-between gap-3">
+        {typeof title === 'string' ? <h3 className="text-body font-semibold text-label">{title}</h3> : title}
+        {action}
+      </div>
+      {children}
+    </section>
   )
 }

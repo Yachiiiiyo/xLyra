@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -84,7 +85,7 @@ func TestDevPostgresMigrationsInitializeNewSchema(t *testing.T) {
 	if !migrator.HasColumn(&JSPluginVersion{}, "Origin") {
 		t.Fatal("js_plugin_versions.origin column was not created")
 	}
-	assertAppliedMigrationVersions(t, db, []int64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22})
+	assertAppliedMigrationVersions(t, db, embeddedMigrationVersions(t))
 }
 
 func TestDevPostgresMigrationsUpgradeExistingSchema(t *testing.T) {
@@ -113,7 +114,7 @@ func TestDevPostgresMigrationsUpgradeExistingSchema(t *testing.T) {
 	if !db.Migrator().HasColumn(&OAuthConnection{}, "RefreshLeaseID") {
 		t.Fatal("refresh lease column was not added by upgrade migration")
 	}
-	assertAppliedMigrationVersions(t, db, []int64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22})
+	assertAppliedMigrationVersions(t, db, embeddedMigrationVersions(t))
 }
 
 func TestDevPostgresMigrationsAreRepeatable(t *testing.T) {
@@ -127,7 +128,7 @@ func TestDevPostgresMigrationsAreRepeatable(t *testing.T) {
 	if err := ensureDatabaseInitializedOnce(ctx, cfg); err != nil {
 		t.Fatalf("second migration run: %v", err)
 	}
-	assertAppliedMigrationVersions(t, db, []int64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22})
+	assertAppliedMigrationVersions(t, db, embeddedMigrationVersions(t))
 }
 
 func TestDevPostgresFailedMigrationIsNotRecordedAndCanRetry(t *testing.T) {
@@ -258,6 +259,24 @@ func runMigrations(ctx context.Context, db *sql.DB, migrationFS fs.FS) error {
 	}
 	goose.SetBaseFS(migrationFS)
 	return goose.UpContext(ctx, db, ".")
+}
+
+func embeddedMigrationVersions(t *testing.T) []int64 {
+	t.Helper()
+	names, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("list embedded migrations: %v", err)
+	}
+	versions := []int64{0}
+	for _, name := range names {
+		version, err := goose.NumericComponent(name)
+		if err != nil {
+			t.Fatalf("parse migration version: %v", err)
+		}
+		versions = append(versions, version)
+	}
+	slices.Sort(versions)
+	return versions
 }
 
 func assertAppliedMigrationVersions(t *testing.T, db *gorm.DB, want []int64) {

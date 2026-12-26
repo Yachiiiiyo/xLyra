@@ -21,12 +21,13 @@ const (
 	RouteGroupErrorNameTaken     = "route_group_name_taken"
 	RouteGroupErrorAliasConflict = "route_group_alias_conflict"
 
-	routeGroupMaxMembers      = 50
-	routeGroupUsageWindow     = 24 * time.Hour
-	routeGroupMinFirstOutput  = 1000
-	routeGroupMaxFirstOutput  = 600000
-	routeGroupMaxTierOrWeight = 100
-	routeGroupMaxRules        = 20
+	routeGroupMaxMembers     = 200
+	routeGroupUsageWindow    = 24 * time.Hour
+	routeGroupMinFirstOutput = 1000
+	routeGroupMaxFirstOutput = 600000
+	routeGroupMaxTier        = 200
+	routeGroupMaxWeight      = 100
+	routeGroupMaxRules       = 20
 
 	RouteGroupMemberKindModel      = "model"
 	RouteGroupMemberKindSiteModel  = "site_model"
@@ -59,6 +60,7 @@ type RouteGroupMemberInput struct {
 type RouteGroupRuleInput struct {
 	ID          uuid.UUID
 	MemberIndex int
+	Scope       string
 	Enabled     bool
 	Conditions  []byte
 }
@@ -244,7 +246,13 @@ func (s *Service) saveRouteGroup(ctx context.Context, id uuid.UUID, input RouteG
 				rules[index].MemberID = memberIDs[(*input.Rules)[index].MemberIndex]
 			}
 		} else {
-			rules = slices.DeleteFunc(slices.Clone(existingRules), func(rule store.RouteGroupRule) bool { return !slices.Contains(memberIDs, rule.MemberID) })
+			saved := slices.Clone(members)
+			for index := range saved {
+				saved[index].ID, saved[index].GroupID, saved[index].Position = memberIDs[index], group.ID, index
+			}
+			if rules, err = repo.RetargetRules(ctx, existingRules, existing, saved); err != nil {
+				return err
+			}
 		}
 		if len(rules) > 0 || len(existingRules) > 0 {
 			if err := repo.SaveRules(ctx, group.ID, rules); err != nil {
@@ -332,6 +340,14 @@ func checkRouteGroupRules(inputs []RouteGroupRuleInput, members int, existing []
 		if input.MemberIndex < 0 || input.MemberIndex >= members {
 			return nil, invalidRouteGroup("rule %d: member_index is out of range", position)
 		}
+		switch strings.TrimSpace(input.Scope) {
+		case "", store.RouteGroupRuleScopeMember:
+			rule.Scope = store.RouteGroupRuleScopeMember
+		case store.RouteGroupRuleScopeModel:
+			rule.Scope = store.RouteGroupRuleScopeModel
+		default:
+			return nil, invalidRouteGroup("rule %d: scope must be member or model", position)
+		}
 		conditions, err := ParseRuleConditions(input.Conditions)
 		if err != nil {
 			return nil, invalidRouteGroup("rule %d: %s", position, err.Error())
@@ -390,11 +406,11 @@ func checkRouteGroupMembers(ctx context.Context, tx *gorm.DB, inputs []RouteGrou
 			}
 			delete(known, input.ID)
 		}
-		if input.Tier < 1 || input.Tier > routeGroupMaxTierOrWeight {
-			return nil, invalidRouteGroup("member %d: tier must be between 1 and %d", position, routeGroupMaxTierOrWeight)
+		if input.Tier < 1 || input.Tier > routeGroupMaxTier {
+			return nil, invalidRouteGroup("member %d: tier must be between 1 and %d", position, routeGroupMaxTier)
 		}
-		if input.Weight < 1 || input.Weight > routeGroupMaxTierOrWeight {
-			return nil, invalidRouteGroup("member %d: weight must be between 1 and %d", position, routeGroupMaxTierOrWeight)
+		if input.Weight < 1 || input.Weight > routeGroupMaxWeight {
+			return nil, invalidRouteGroup("member %d: weight must be between 1 and %d", position, routeGroupMaxWeight)
 		}
 		if (input.CanonicalModelID == uuid.Nil) == (input.SiteModelID == uuid.Nil) {
 			return nil, invalidRouteGroup("member %d: exactly one of canonical_model_id and site_model_id is required", position)

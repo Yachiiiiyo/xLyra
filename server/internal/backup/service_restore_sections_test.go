@@ -116,8 +116,8 @@ func TestImportRestoreFullRoundTripSummary(t *testing.T) {
 	if len(summary.ClearedSections) != 0 {
 		t.Fatalf("cleared sections = %#v, want empty", summary.ClearedSections)
 	}
-	if summary.Tables != 29 {
-		t.Fatalf("tables = %d, want 29", summary.Tables)
+	if want := len(TablesOf(wantSections)); summary.Tables != want {
+		t.Fatalf("tables = %d, want %d", summary.Tables, want)
 	}
 }
 

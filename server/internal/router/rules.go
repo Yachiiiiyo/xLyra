@@ -48,6 +48,7 @@ type RuleHit struct {
 	ID       uuid.UUID `json:"id"`
 	Position int       `json:"position"`
 	MemberID uuid.UUID `json:"member_id"`
+	scope    string
 }
 
 func ParseRuleConditions(raw []byte) (RuleConditions, error) {
@@ -150,16 +151,39 @@ func matchRouteRule(rules []store.RouteGroupRule, features *RuleFeatures) *RuleH
 		if err != nil || !conditions.matches(*features) {
 			continue
 		}
-		return &RuleHit{ID: rule.ID, Position: rule.Position, MemberID: rule.MemberID}
+		return &RuleHit{ID: rule.ID, Position: rule.Position, MemberID: rule.MemberID, scope: rule.Scope}
 	}
 	return nil
 }
 
-func leadWithMember(seats []Candidate, memberID uuid.UUID) ([]Candidate, bool) {
+type ruleTarget struct {
+	member uuid.UUID
+	model  uuid.UUID
+}
+
+func ruleTargetOf(hit RuleHit, members []store.RouteGroupMember) ruleTarget {
+	if hit.scope == store.RouteGroupRuleScopeModel {
+		for _, member := range members {
+			if member.ID == hit.MemberID && member.CanonicalModelID.Valid {
+				return ruleTarget{model: member.CanonicalModelID.UUID}
+			}
+		}
+	}
+	return ruleTarget{member: hit.MemberID}
+}
+
+func (t ruleTarget) covers(seat Candidate) bool {
+	if t.model != uuid.Nil {
+		return seat.Group.CanonicalModel.ID == t.model
+	}
+	return seat.Group.MemberID == t.member
+}
+
+func leadWithTarget(seats []Candidate, target ruleTarget) ([]Candidate, bool) {
 	lead := make([]Candidate, 0, len(seats))
 	rest := make([]Candidate, 0, len(seats))
 	for _, seat := range seats {
-		if seat.Group.MemberID == memberID && !seat.Cooling {
+		if target.covers(seat) && !seat.Cooling {
 			lead = append(lead, seat)
 		} else {
 			rest = append(rest, seat)
@@ -168,15 +192,18 @@ func leadWithMember(seats []Candidate, memberID uuid.UUID) ([]Candidate, bool) {
 	return append(lead, rest...), len(lead) > 0
 }
 
-func ruleLeaders(seats []Candidate, memberID uuid.UUID, strategy string) []int {
+func targetPrefix(seats []Candidate, target ruleTarget) []Candidate {
 	end := 0
-	for end < len(seats) && seats[end].Group.MemberID == memberID && !seats[end].Cooling {
+	for end < len(seats) && target.covers(seats[end]) && !seats[end].Cooling {
 		end++
 	}
-	if end == 0 {
+	return seats[:end]
+}
+
+func ruleLeaders(prefix []Candidate, strategy string) []int {
+	if len(prefix) == 0 {
 		return nil
 	}
-	prefix := seats[:end]
 	band := []Candidate{}
 	indexes := contenders(prefix, strategy)
 	for _, index := range indexes {
@@ -189,12 +216,16 @@ func ruleLeaders(seats []Candidate, memberID uuid.UUID, strategy string) []int {
 	return result
 }
 
-func assignRuleShares(seats []Candidate, leaders []int, strategy string) {
+func clearShares(seats []Candidate) {
 	for index := range seats {
 		group := *seats[index].Group
 		group.ExpectedShare = 0
 		seats[index].Group = &group
 	}
+}
+
+func assignRuleShares(seats []Candidate, leaders []int, strategy string) {
+	clearShares(seats)
 	distributeShare(seats, leaders, 1, shareWeight(strategy))
 }
 

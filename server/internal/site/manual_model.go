@@ -147,6 +147,9 @@ func (s *Service) DeleteManualSiteModel(ctx context.Context, siteID uuid.UUID, m
 		if err := cooldownRepo.DeleteBySiteModel(ctx, siteID, modelID); err != nil {
 			return err
 		}
+		if err := store.NewRouteGroupRepository(tx).DeleteMembersBySiteModels(ctx, []uuid.UUID{modelID}); err != nil {
+			return err
+		}
 		if err := repo.Delete(ctx, modelID); err != nil {
 			return err
 		}

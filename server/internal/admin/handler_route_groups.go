@@ -26,6 +26,7 @@ type routeGroupMemberRequest struct {
 type routeGroupRuleRequest struct {
 	ID          *string         `json:"id"`
 	MemberIndex *int            `json:"member_index"`
+	Scope       string          `json:"scope"`
 	Enabled     *bool           `json:"enabled"`
 	Conditions  json.RawMessage `json:"conditions"`
 }
@@ -284,6 +285,7 @@ func (h Handler) routeGroupInput(w http.ResponseWriter, r *http.Request) (routee
 			rules = append(rules, routeengine.RouteGroupRuleInput{
 				ID:          parse(rule.ID),
 				MemberIndex: index,
+				Scope:       rule.Scope,
 				Enabled:     rule.Enabled == nil || *rule.Enabled,
 				Conditions:  rule.Conditions,
 			})
@@ -331,6 +333,7 @@ func routeGroupPayload(view routeengine.RouteGroupView) map[string]any {
 			"id":           item.Rule.ID.String(),
 			"member_id":    item.Rule.MemberID.String(),
 			"member_index": item.MemberIndex,
+			"scope":        item.Rule.Scope,
 			"position":     item.Rule.Position,
 			"enabled":      item.Rule.Enabled,
 			"conditions":   jsonRaw(item.Rule.Conditions),

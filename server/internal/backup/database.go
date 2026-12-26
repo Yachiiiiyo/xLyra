@@ -815,6 +815,11 @@ func routeGroupRowsWithParents(table string, rows []map[string]any, tables map[s
 		rows = rowsWithOptionalParent(rows, "site_model_id", rowIDSet(tables["site_models"]))
 		rows = rowsWithOptionalParent(rows, "site_credential_id", rowIDSet(tables["site_credentials"]))
 	case "route_group_rules":
+		for _, row := range rows {
+			if stringValue(row["scope"]) == "" {
+				row["scope"] = store.RouteGroupRuleScopeMember
+			}
+		}
 		members := routeGroupRowsWithParents("route_group_members", cloneRows(tables["route_group_members"]), tables)
 		rows = rowsWithExistingParent(rows, "group_id", rowIDSet(tables["route_groups"]))
 		rows = rowsWithExistingParent(rows, "member_id", rowIDSet(members))

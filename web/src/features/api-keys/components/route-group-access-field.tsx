@@ -27,7 +27,7 @@ export function RouteGroupAccessField({
       : restricted
         ? t('form.routeGroups.restricted')
         : automatic.length
-          ? t('form.routeGroups.automatic', { names: automatic.map((group) => group.name).join(', ') })
+          ? t('form.routeGroups.automatic', { names: automatic.map((group) => group.model_name).join(', ') })
           : t('form.routeGroups.unrestricted')
 
   return (
@@ -36,8 +36,8 @@ export function RouteGroupAccessField({
         value={values.routeGroupIds ?? []}
         options={groups.map((group) => ({
           value: group.id,
-          label: group.name,
-          description: group.enabled ? group.model_name : `${group.model_name} · ${t('form.routeGroups.disabled')}`,
+          label: group.model_name,
+          description: group.enabled ? undefined : t('form.routeGroups.disabled'),
         }))}
         placeholder={t('form.routeGroups.placeholder')}
         searchPlaceholder={t('form.routeGroups.search')}

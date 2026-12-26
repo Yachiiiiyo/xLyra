@@ -160,128 +160,119 @@
     "page": {
       "eyebrow": "Resources",
       "title": "Route Groups",
-      "description": "Combine sites or models behind one model name and split requests by the strategy you choose."
+      "description": "Manage public model names and the models and sites they use."
     },
     "createTitle": "New route group",
     "editTitle": "Edit route group",
     "loadFailed": "Failed to load route groups",
-    "tier": "Tier {{tier}}",
-    "allSites": "all sites",
-    "more": "and {{count}} more",
-    "overridesModel": "Takes over same-named model",
-    "empty": {
-      "title": "No route groups yet",
-      "description": "A route group is one public model name backed by several sites or models. Requests to that name are shared out in the order and proportions you set."
-    },
+    "catalogFailed": "Failed to load models and sites",
+    "allSites": "All sites",
     "actions": {
       "create": "New route group",
-      "edit": "Edit {{name}}",
-      "delete": "Delete {{name}}",
-      "details": "Show details of {{name}}",
+      "edit": "Edit",
+      "delete": "Delete",
+      "menu": "Route group actions",
       "enable": "Enable {{name}}",
       "save": "Save",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "close": "Close"
+    },
+    "sections": {
+      "basics": "Basics",
+      "models": "Models and sites",
+      "advanced": "Advanced",
+      "legacy": "This setup splits requests across models. After changes, models are used in order."
     },
     "fields": {
-      "name": "Name",
       "modelName": "Public model name",
-      "modelNameHint": "Clients send requests using this name.",
-      "takesOver": "A model with this name already exists: keys allowed to use the group will be routed through it instead of the plain model.",
-      "description": "Description",
-      "enabled": "Enabled",
-      "strategy": "Strategy",
-      "timeout": "First output timeout (seconds)",
-      "timeoutHint": "Optional. Leave empty to use the site setting.",
-      "members": "Members",
-      "access": "Availability",
-      "keys": "Selected keys",
+      "modelNamePlaceholder": "e.g. coding",
+      "takesOver": "Same name as an existing model; this route group takes priority",
+      "keys": "Allowed keys",
+      "keysHint": "When empty, all unrestricted keys can use it",
       "keysPlaceholder": "Select keys",
       "keysSearch": "Search keys",
       "noKeys": "No keys",
-      "restrictedKey": "Restricted key",
-      "unrestrictedKey": "Unrestricted key",
-      "affinity": "Session stickiness"
+      "onlyKeys": "Selected keys only",
+      "strategy": "Load balancing",
+      "affinity": "Session stickiness",
+      "timeout": "First output timeout (s)",
+      "timeoutPlaceholder": "Use site setting"
     },
     "strategies": {
-      "weighted": {
-        "label": "Weighted",
-        "hint": "Requests in the same tier are split by weight."
-      },
-      "ordered": {
-        "label": "In order",
-        "hint": "Uses the list order and moves on when one is unavailable."
-      },
-      "cheapest": {
-        "label": "Cheapest first",
-        "hint": "Prefers the lowest price within the same tier."
-      },
-      "fastest": {
-        "label": "Fastest",
-        "hint": "Within a tier, prefers channels that start answering sooner; similar speeds are split by weight."
-      },
-      "smart": {
-        "label": "Smart",
-        "hint": "Within a tier, adjusts weights by health, speed, price and remaining quota."
-      }
+      "smart": "Smart",
+      "weighted": "Even split",
+      "cheapest": "Cheapest first",
+      "fastest": "Fastest first"
     },
-    "access": {
-      "all": {
-        "label": "All keys",
-        "hint": "Unrestricted keys can use it automatically; restricted keys must be selected below."
-      },
-      "selected": {
-        "label": "Selected keys only",
-        "hint": "Only the keys selected below can use it."
-      }
+    "affinity": {
+      "auto": "Automatic",
+      "session": "Fixed",
+      "off": "Off"
     },
-    "members": {
-      "hint": "Tier 1 is used first; the next tier only when tier 1 is unavailable.",
-      "drag": "Drag to reorder {{name}}, or use the up and down arrow keys",
+    "models": {
+      "select": "Select models",
+      "search": "Search models",
+      "list": "Models",
+      "empty": "No models",
+      "siteCount": "Sites: {{count}}",
+      "noSite": "No site selected",
+      "sites": "Sites",
+      "selectSites": "Select sites",
+      "searchSites": "Search sites",
+      "siteGroups": "Site groups",
+      "apply": "Apply to other models",
+      "sitesOf": "Sites used by {{name}}",
+      "drag": "Drag {{name}} to reorder",
       "up": "Move {{name}} up",
       "down": "Move {{name}} down",
-      "remove": "Remove {{name}}",
-      "tier": "Tier",
-      "tierFor": "Tier of {{name}}",
-      "weight": "Weight",
-      "weightFor": "Weight of {{name}}",
-      "share": "{{share}} share",
-      "enableFor": "Enable {{name}}"
+      "remove": "Remove {{name}}"
     },
-    "add": {
-      "kind": "Member type",
-      "kinds": {
-        "model": "Model (all sites)",
-        "site_model": "Model on one site",
-        "credential": "Model on one site with one key"
-      },
-      "model": "Model",
-      "selectModel": "Select a model",
-      "siteModel": "Site",
-      "selectSiteModel": "Select a site",
-      "noSiteModels": "No site offers this model",
-      "credential": "Upstream key",
-      "selectCredential": "Select an upstream key",
-      "noCredentials": "No keys to choose",
-      "loadFailed": "Failed to load",
-      "action": "Add member"
+    "site": {
+      "first": "Primary",
+      "failover": "Failover",
+      "balance": "Load balance",
+      "switchFor": "Switching mode of {{name}}",
+      "weight": "Weight {{value}}",
+      "disabled": "Disabled",
+      "enable": "Enable",
+      "unavailable": "Unavailable"
+    },
+    "preview": {
+      "title": "Route preview",
+      "reset": "Reset",
+      "request": "Request condition",
+      "default": "Default",
+      "simulate": "Simulate failure",
+      "restore": "Clear simulated failure",
+      "hit": "Hit",
+      "failed": "Failed",
+      "budget": "Up to {{count}} attempts per request",
+      "empty": "No usable sites yet",
+      "none": "No site available"
+    },
+    "list": {
+      "search": "Search route groups...",
+      "primary": "Primary",
+      "backups": "Backups",
+      "status": "Status",
+      "modelCount": "Models: {{count}}",
+      "keysAll": "Any",
+      "keysNone": "None selected",
+      "keyCount": "Keys: {{count}}",
+      "empty": "No route groups",
+      "noMatch": "No matching route groups"
+    },
+    "details": {
+      "search": "Search models or sites...",
+      "empty": "No models"
     },
     "validation": {
-      "nameRequired": "Enter a name",
       "modelNameRequired": "Enter a public model name",
+      "modelsRequired": "Select a model",
+      "sitesRequired": "Select sites for every model",
       "timeoutRange": "Enter 1 to 600 seconds, or leave empty",
-      "membersRequired": "Add at least one member",
-      "membersTooMany": "Up to 50 members",
-      "weightRange": "Weight must be a whole number from 1 to 100",
-      "tierRange": "Tier must be 1 to 100",
-      "duplicateMember": "This member is already added",
-      "rulesTooMany": "Up to 20 rules",
-      "ruleMemberRequired": "Select a member",
-      "ruleConditionRequired": "Set at least one condition",
-      "ruleTokens": "Enter a whole number of 0 or more",
-      "ruleTokenOrder": "The maximum cannot be below the minimum",
-      "ruleTimePair": "Set both start and end times",
-      "ruleTimeFormat": "Use the HH:MM format",
-      "ruleTimeSame": "End time must differ from start time"
+      "membersTooMany": "Up to 200 members",
+      "tokens": "Enter a whole number of 0 or more"
     },
     "errors": {
       "route_group_invalid": "The route group is not valid. Check the members and settings.",
@@ -294,7 +285,7 @@
     },
     "delete": {
       "title": "Delete route group",
-      "description": "After deleting \"{{name}}\", requests for this name no longer use the group. If a model has the same name, requests go back to that model. This cannot be undone.",
+      "description": "Delete \"{{name}}\"? This cannot be undone.",
       "confirm": "Delete"
     },
     "toast": {
@@ -305,82 +296,22 @@
       "statusFailed": "Failed to update status",
       "deleteFailed": "Failed to delete"
     },
-    "preview": {
-      "title": "Current assignment",
-      "sessionPlaceholder": "Session ID (optional)",
-      "run": "Preview",
-      "loadFailed": "Failed to load preview",
-      "empty": "No channel is available right now",
-      "expectedShare": "Expected {{share}}",
-      "featuresHint": "Describe a request to see which rule applies.",
-      "unset": "Not set",
-      "inputTokens": "Input length (tokens)",
-      "time": "Time",
-      "matchedRule": "Matched rule {{number}}",
-      "noRule": "No rule matched",
-      "factors": {
-        "firstOutput": "First output",
-        "speed": "Speed",
-        "health": "Health",
-        "price": "Price",
-        "quota": "Remaining quota",
-        "weight": "Effective weight"
-      },
-      "bands": {
-        "fast": "fast",
-        "medium": "medium",
-        "slow": "slow"
-      },
-      "noData": "No data"
-    },
-    "usage": {
-      "title": "Share over 24 hours",
-      "hint": "Based on successful requests, compared within each tier. With few requests it can differ a lot from the configured share.",
-      "loadFailed": "Failed to load shares",
-      "total": "Successful requests: {{count}}",
-      "configured": "Configured {{share}}",
-      "actual": "Actual {{share}} ({{count}})"
-    },
-    "affinity": {
-      "auto": {
-        "label": "Automatic",
-        "hint": "Stays on the same channel while its cache is still useful or a tool call is in progress."
-      },
-      "session": {
-        "label": "Fixed",
-        "hint": "A conversation keeps using its original channel whenever possible."
-      },
-      "off": {
-        "label": "Off",
-        "hint": "Reassigns every time by strategy; follow-ups to a previous reply still return to their channel."
-      }
-    },
     "rules": {
       "title": "Conditional rules",
-      "hint": "Checked in order. The first enabled rule whose conditions all match puts its member first.",
       "add": "Add rule",
-      "name": "Rule {{number}}",
-      "up": "Move rule {{number}} up",
-      "down": "Move rule {{number}} down",
-      "remove": "Remove rule {{number}}",
-      "enable": "Enable rule {{number}}",
-      "target": "Use first",
-      "targetFor": "Member used first by rule {{number}}",
-      "selectTarget": "Select a member",
-      "any": "Any",
-      "protocols": "Request API type",
-      "minTokens": "Minimum input length (tokens)",
-      "maxTokens": "Maximum input length (tokens)",
-      "imageLabel": "Images",
+      "condition": "Condition",
+      "target": "Preferred model",
+      "remove": "Delete rule",
+      "tokens": "Minimum input length (tokens)",
+      "kinds": {
+        "image": "With images",
+        "long": "Long input",
+        "effort": "High reasoning effort"
+      },
       "image": {
-        "any": "Any",
         "with": "With images",
         "without": "Without images"
       },
-      "efforts": "Reasoning effort",
-      "timeStart": "Start time",
-      "timeEnd": "End time",
-      "timeHint": "Times use the server time zone and may run past midnight.",
       "protocolNames": {
         "chat": "Chat Completions",
         "responses": "Responses",
@@ -403,10 +334,7 @@
         "max": "Input at most {{value}}",
         "effort": "Reasoning {{value}}",
         "time": "{{start}} to {{end}}"
-      },
-      "removeMemberTitle": "Remove member",
-      "removeMemberDescription": "Rules pointing to this member: {{count}}. Removing the member deletes them too.",
-      "removeMemberConfirm": "Remove"
+      }
     }
   }
 }

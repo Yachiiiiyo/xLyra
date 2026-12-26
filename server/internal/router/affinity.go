@@ -96,12 +96,12 @@ func affinitySeat(seats []Candidate, record AffinityRecord) int {
 	return found
 }
 
-func applyAffinity(result *planResult, mode string, input *AffinityInput, seats []Candidate, ruleMember uuid.UUID) {
+func applyAffinity(result *planResult, mode string, input *AffinityInput, seats []Candidate, rule *ruleTarget) {
 	if input == nil {
 		return
 	}
 	decision, index := decideAffinity(mode, *input, seats)
-	if decision.Applied && !decision.Forced && ruleMember != uuid.Nil && seats[index].Group.MemberID != ruleMember {
+	if decision.Applied && !decision.Forced && rule != nil && !rule.covers(seats[index]) {
 		decision = AffinityResult{Reason: AffinityReasonRule}
 	}
 	result.Affinity = &decision

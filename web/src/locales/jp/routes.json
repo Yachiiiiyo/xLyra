@@ -160,128 +160,119 @@
     "page": {
       "eyebrow": "リソース",
       "title": "ルートグループ",
-      "description": "複数のサイトやモデルを 1 つの公開モデル名にまとめ、設定した戦略でリクエストを振り分けます。"
+      "description": "公開モデル名と、使用するモデルとサイトを管理します。"
     },
     "createTitle": "ルートグループを作成",
     "editTitle": "ルートグループを編集",
     "loadFailed": "ルートグループを読み込めませんでした",
-    "tier": "第 {{tier}} 層",
+    "catalogFailed": "モデルとサイトを読み込めませんでした",
     "allSites": "全サイト",
-    "more": "ほか {{count}} 件",
-    "overridesModel": "同名モデルを引き継ぐ",
-    "empty": {
-      "title": "ルートグループはまだありません",
-      "description": "ルートグループは、複数のサイトやモデルをまとめた公開モデル名です。この名前へのリクエストは、設定した順序と比率で振り分けられます。"
-    },
     "actions": {
       "create": "ルートグループを作成",
-      "edit": "{{name}} を編集",
-      "delete": "{{name}} を削除",
-      "details": "{{name}} の詳細を表示",
+      "edit": "編集",
+      "delete": "削除",
+      "menu": "ルートグループの操作",
       "enable": "{{name}} を有効にする",
       "save": "保存",
-      "cancel": "キャンセル"
+      "cancel": "キャンセル",
+      "close": "閉じる"
+    },
+    "sections": {
+      "basics": "基本情報",
+      "models": "モデルとサイト",
+      "advanced": "詳細設定",
+      "legacy": "現在の設定はモデルをまたいで振り分けます。変更するとモデルの順に使用されます。"
     },
     "fields": {
-      "name": "名前",
       "modelName": "公開モデル名",
-      "modelNameHint": "クライアントはこの名前でリクエストします。",
-      "takesOver": "同じ名前のモデルがあります。このグループを使える Key は、元のモデルではなくこのグループ経由になります。",
-      "description": "説明",
-      "enabled": "有効",
-      "strategy": "方式",
+      "modelNamePlaceholder": "例: coding",
+      "takesOver": "既存モデルと同名のため、このルートグループが優先されます",
+      "keys": "利用可能なキー",
+      "keysHint": "空欄の場合、範囲制限のないキーはすべて利用できます",
+      "keysPlaceholder": "キーを選択",
+      "keysSearch": "キーを検索",
+      "noKeys": "キーがありません",
+      "onlyKeys": "選択したキーのみ",
+      "strategy": "負荷分散方式",
+      "affinity": "会話の固定",
       "timeout": "最初の出力のタイムアウト（秒）",
-      "timeoutHint": "任意。空欄ならサイトの設定を使います。",
-      "members": "メンバー",
-      "access": "利用範囲",
-      "keys": "選択した Key",
-      "keysPlaceholder": "Key を選択",
-      "keysSearch": "Key を検索",
-      "noKeys": "Key がありません",
-      "restrictedKey": "制限付き Key",
-      "unrestrictedKey": "制限なし Key",
-      "affinity": "会話の固定"
+      "timeoutPlaceholder": "サイトの設定を使用"
     },
     "strategies": {
-      "weighted": {
-        "label": "重み付け",
-        "hint": "同じ層の中で重みに応じて振り分けます。"
-      },
-      "ordered": {
-        "label": "順番",
-        "hint": "一覧の順に使い、使えなければ次に切り替えます。"
-      },
-      "cheapest": {
-        "label": "価格優先",
-        "hint": "同じ層の中で最も安いものを優先します。"
-      },
-      "fastest": {
-        "label": "最速",
-        "hint": "同じ階層内では応答開始が速いものを優先し、速度が近いものはウェイトで分配します。"
-      },
-      "smart": {
-        "label": "スマート",
-        "hint": "同じ階層内で健全性・速度・価格・残り利用枠をもとにウェイトを調整します。"
-      }
+      "smart": "スマート",
+      "weighted": "均等分配",
+      "cheapest": "価格優先",
+      "fastest": "速度優先"
     },
-    "access": {
-      "all": {
-        "label": "すべての Key",
-        "hint": "制限なしの Key は自動で使えます。制限付きの Key は下で選択してください。"
-      },
-      "selected": {
-        "label": "指定した Key のみ",
-        "hint": "下で選択した Key だけが使えます。"
-      }
+    "affinity": {
+      "auto": "自動",
+      "session": "固定",
+      "off": "オフ"
     },
-    "members": {
-      "hint": "まず第 1 層を使い、すべて使えない場合のみ次の層を使います。",
-      "drag": "{{name}} をドラッグして並べ替え（上下の矢印キーも使えます）",
+    "models": {
+      "select": "モデルを選択",
+      "search": "モデルを検索",
+      "list": "モデル",
+      "empty": "モデルがありません",
+      "siteCount": "{{count}} サイト",
+      "noSite": "サイト未選択",
+      "sites": "サイト",
+      "selectSites": "サイトを選択",
+      "searchSites": "サイトを検索",
+      "siteGroups": "サイトグループ",
+      "apply": "他のモデルに適用",
+      "sitesOf": "{{name}} が使うサイト",
+      "drag": "{{name}} をドラッグして並べ替え",
       "up": "{{name}} を上へ",
       "down": "{{name}} を下へ",
-      "remove": "{{name}} を削除",
-      "tier": "層",
-      "tierFor": "{{name}} の層",
-      "weight": "重み",
-      "weightFor": "{{name}} の重み",
-      "share": "比率 {{share}}",
-      "enableFor": "{{name}} を有効にする"
+      "remove": "{{name}} を削除"
     },
-    "add": {
-      "kind": "追加方法",
-      "kinds": {
-        "model": "モデル（全サイト）",
-        "site_model": "特定サイトのモデル",
-        "credential": "特定サイトのモデルと Key"
-      },
-      "model": "モデル",
-      "selectModel": "モデルを選択",
-      "siteModel": "サイト",
-      "selectSiteModel": "サイトを選択",
-      "noSiteModels": "このモデルを提供するサイトがありません",
-      "credential": "上流 Key",
-      "selectCredential": "上流 Key を選択",
-      "noCredentials": "選択できる Key がありません",
-      "loadFailed": "読み込めませんでした",
-      "action": "メンバーを追加"
+    "site": {
+      "first": "優先",
+      "failover": "フェイルオーバー",
+      "balance": "負荷分散",
+      "switchFor": "{{name}} の切り替え方式",
+      "weight": "重み {{value}}",
+      "disabled": "無効",
+      "enable": "有効にする",
+      "unavailable": "利用不可"
+    },
+    "preview": {
+      "title": "ルートプレビュー",
+      "reset": "リセット",
+      "request": "リクエスト条件",
+      "default": "デフォルト",
+      "simulate": "障害をシミュレート",
+      "restore": "障害のシミュレートを解除",
+      "hit": "使用",
+      "failed": "障害",
+      "budget": "1 リクエストあたり最大 {{count}} 回試行",
+      "empty": "利用できるサイトがまだありません",
+      "none": "利用できるサイトがありません"
+    },
+    "list": {
+      "search": "ルートグループを検索...",
+      "primary": "優先",
+      "backups": "予備",
+      "status": "状態",
+      "modelCount": "{{count}} モデル",
+      "keysAll": "制限なし",
+      "keysNone": "未選択",
+      "keyCount": "{{count}} 個のキー",
+      "empty": "ルートグループがありません",
+      "noMatch": "条件に一致するルートグループがありません"
+    },
+    "details": {
+      "search": "モデルまたはサイトを検索...",
+      "empty": "モデルがありません"
     },
     "validation": {
-      "nameRequired": "名前を入力してください",
       "modelNameRequired": "公開モデル名を入力してください",
+      "modelsRequired": "モデルを選択してください",
+      "sitesRequired": "各モデルのサイトを選択してください",
       "timeoutRange": "1～600 秒で入力するか、空欄にしてください",
-      "membersRequired": "メンバーを 1 つ以上追加してください",
-      "membersTooMany": "メンバーは 50 件までです",
-      "weightRange": "重みは 1～100 の整数にしてください",
-      "tierRange": "層は 1～100 にしてください",
-      "duplicateMember": "このメンバーは追加済みです",
-      "rulesTooMany": "ルールは最大 20 件です",
-      "ruleMemberRequired": "メンバーを選択してください",
-      "ruleConditionRequired": "条件を 1 つ以上設定してください",
-      "ruleTokens": "0 以上の整数を入力してください",
-      "ruleTokenOrder": "最大値は最小値以上にしてください",
-      "ruleTimePair": "開始と終了の両方を指定してください",
-      "ruleTimeFormat": "時刻は HH:MM 形式で入力してください",
-      "ruleTimeSame": "終了時刻は開始時刻と異なる必要があります"
+      "membersTooMany": "メンバーは 200 件までです",
+      "tokens": "0 以上の整数を入力してください"
     },
     "errors": {
       "route_group_invalid": "ルートグループの設定が正しくありません。メンバーと設定を確認してください",
@@ -294,7 +285,7 @@
     },
     "delete": {
       "title": "ルートグループを削除",
-      "description": "「{{name}}」を削除すると、この名前へのリクエストはグループを使わなくなります。同名のモデルがある場合は、元のモデルに戻ります。この操作は元に戻せません。",
+      "description": "「{{name}}」を削除しますか？この操作は元に戻せません。",
       "confirm": "削除"
     },
     "toast": {
@@ -305,82 +296,22 @@
       "statusFailed": "状態を更新できませんでした",
       "deleteFailed": "削除できませんでした"
     },
-    "preview": {
-      "title": "現在の振り分け",
-      "sessionPlaceholder": "セッション ID（任意）",
-      "run": "プレビュー",
-      "loadFailed": "プレビューを読み込めませんでした",
-      "empty": "現在使える経路がありません",
-      "expectedShare": "予想 {{share}}",
-      "featuresHint": "リクエストの内容を指定して、適用されるルールを確認します。",
-      "unset": "指定しない",
-      "inputTokens": "入力長（トークン）",
-      "time": "時刻",
-      "matchedRule": "ルール {{number}} に一致",
-      "noRule": "一致するルールはありません",
-      "factors": {
-        "firstOutput": "最初の出力まで",
-        "speed": "速度",
-        "health": "健全性",
-        "price": "価格",
-        "quota": "残り利用枠",
-        "weight": "実効ウェイト"
-      },
-      "bands": {
-        "fast": "速い",
-        "medium": "普通",
-        "slow": "遅い"
-      },
-      "noData": "データなし"
-    },
-    "usage": {
-      "title": "直近 24 時間の比率",
-      "hint": "成功したリクエストを層ごとに比較します。件数が少ないと設定との差が大きくなります。",
-      "loadFailed": "比率を読み込めませんでした",
-      "total": "成功したリクエスト：{{count}} 件",
-      "configured": "設定 {{share}}",
-      "actual": "実績 {{share}}（{{count}} 件）"
-    },
-    "affinity": {
-      "auto": {
-        "label": "自動",
-        "hint": "キャッシュが有効な間やツール呼び出し中は同じチャネルを使います。"
-      },
-      "session": {
-        "label": "固定",
-        "hint": "同じ会話はできるだけ元のチャネルを使い続けます。"
-      },
-      "off": {
-        "label": "オフ",
-        "hint": "毎回戦略に従って割り当てます。前の応答の続きは元のチャネルに戻ります。"
-      }
-    },
     "rules": {
       "title": "条件ルール",
-      "hint": "順に確認し、有効ですべての条件に一致する最初のルールの対象を優先します。",
       "add": "ルールを追加",
-      "name": "ルール {{number}}",
-      "up": "ルール {{number}} を上へ",
-      "down": "ルール {{number}} を下へ",
-      "remove": "ルール {{number}} を削除",
-      "enable": "ルール {{number}} を有効にする",
-      "target": "優先する対象",
-      "targetFor": "ルール {{number}} の優先対象",
-      "selectTarget": "メンバーを選択",
-      "any": "指定なし",
-      "protocols": "リクエストの API 種別",
-      "minTokens": "最小入力長（トークン）",
-      "maxTokens": "最大入力長（トークン）",
-      "imageLabel": "画像",
+      "condition": "条件",
+      "target": "優先モデル",
+      "remove": "ルールを削除",
+      "tokens": "最小入力長（トークン）",
+      "kinds": {
+        "image": "画像あり",
+        "long": "長い入力",
+        "effort": "高い推論強度"
+      },
       "image": {
-        "any": "指定なし",
         "with": "画像あり",
         "without": "画像なし"
       },
-      "efforts": "推論の強度",
-      "timeStart": "開始時刻",
-      "timeEnd": "終了時刻",
-      "timeHint": "時刻はサーバーのタイムゾーンで判定し、日付をまたげます。",
       "protocolNames": {
         "chat": "Chat Completions",
         "responses": "Responses",
@@ -403,10 +334,7 @@
         "max": "入力 {{value}} 以下",
         "effort": "推論 {{value}}",
         "time": "{{start}} ～ {{end}}"
-      },
-      "removeMemberTitle": "メンバーを削除",
-      "removeMemberDescription": "このメンバーを指すルールが {{count}} 件あります。削除するとルールも削除されます。",
-      "removeMemberConfirm": "削除"
+      }
     }
   }
 }

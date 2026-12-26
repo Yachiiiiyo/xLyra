@@ -18,6 +18,7 @@ import (
 const (
 	groupAttemptCap       = 6
 	groupAttemptPerMember = 3
+	groupReservedModels   = 2
 )
 
 type SeatMember struct {
@@ -155,7 +156,7 @@ func planGroupCandidates(input groupPlanInput) planResult {
 	seats = rankCandidates(seats, rankQuery)
 	if allCooling(seats) {
 		result.Items = coolingSeats(seats, data, query.Limit, input.Preview)
-		applyAffinity(&result, group.Affinity, query.Affinity, result.Items, uuid.Nil)
+		applyAffinity(&result, group.Affinity, query.Affinity, result.Items, nil)
 		return result
 	}
 
@@ -211,39 +212,34 @@ func planGroupCandidates(input groupPlanInput) planResult {
 		ordered = append(ordered, applyStrategy(strategy, partitions[key], options, group, input.Logger)...)
 	}
 	hit := matchRouteRule(data.Rules, input.Features)
+	target := ruleTarget{}
 	if hit != nil {
+		target = ruleTargetOf(*hit, data.Members)
 		var usable bool
-		if ordered, usable = leadWithMember(ordered, hit.MemberID); !usable {
+		if ordered, usable = leadWithTarget(ordered, target); !usable {
 			hit = nil
 		}
 	}
 	ordered = dedupeSeats(ordered, data)
-	ruleMember := uuid.Nil
-	var leaders []int
+	var applied *ruleTarget
 	if hit != nil {
-		if leaders = ruleLeaders(ordered, hit.MemberID, group.Strategy); len(leaders) > 0 {
-			result.Rule, ruleMember = hit, hit.MemberID
+		if prefix := targetPrefix(ordered, target); len(prefix) > 0 {
+			result.Rule, applied = hit, &target
+			result.Pick = pickRuleTarget(ordered, prefix, target, group.Strategy, query, input.Preview)
 		}
 	}
-	if len(ordered) > 0 {
-		if result.Rule != nil {
-			if input.Preview {
-				assignRuleShares(ordered, leaders, group.Strategy)
-			}
-			result.Pick = RoutePick{Mode: RoutePickRule, TierSize: len(leaders)}
-		} else {
-			if input.Preview {
-				assignExpectedShares(ordered, group.Strategy)
-			}
-			result.Pick = groupPick(ordered, group.Strategy, query)
+	if len(ordered) > 0 && applied == nil {
+		if input.Preview {
+			assignExpectedShares(ordered, group.Strategy)
 		}
+		result.Pick = groupPick(ordered, group.Strategy, query)
 	}
-	ordered = capSeatsPerMember(ordered)
+	ordered = capSeatsPerMember(reserveFallbackModels(ordered))
 	for index := range ordered {
 		ordered[index].Rank = index + 1
 	}
 	result.Items = ordered
-	applyAffinity(&result, group.Affinity, query.Affinity, ordered, ruleMember)
+	applyAffinity(&result, group.Affinity, query.Affinity, ordered, applied)
 	result.Items = truncateCandidates(result.Items, query.Limit)
 	return result
 }
@@ -641,6 +637,66 @@ func groupPick(seats []Candidate, strategy string, query CandidateQuery) RoutePi
 		}
 	}
 	return pick
+}
+
+func pickRuleTarget(ordered []Candidate, prefix []Candidate, target ruleTarget, strategy string, query CandidateQuery, preview bool) RoutePick {
+	if target.model == uuid.Nil {
+		leaders := ruleLeaders(prefix, strategy)
+		if preview {
+			assignRuleShares(ordered, leaders, strategy)
+		}
+		return RoutePick{Mode: RoutePickRule, TierSize: len(leaders)}
+	}
+	lead := prefix[:partitionEnd(prefix, 0)]
+	if preview {
+		clearShares(ordered)
+		assignExpectedShares(lead, strategy)
+	}
+	return RoutePick{Mode: RoutePickRule, TierSize: groupPick(lead, strategy, query).TierSize}
+}
+
+func reserveFallbackModels(seats []Candidate) []Candidate {
+	warm := 0
+	for warm < len(seats) && !seats[warm].Cooling {
+		warm++
+	}
+	runs := [][]Candidate{}
+	seen := map[uuid.UUID]bool{}
+	tiers := map[int]uuid.UUID{}
+	for _, seat := range seats[:warm] {
+		model := seat.Group.CanonicalModel.ID
+		if owner, ok := tiers[seat.Group.Tier]; ok && owner != model {
+			return seats
+		}
+		tiers[seat.Group.Tier] = model
+	}
+	for start := 0; start < warm; {
+		model := seats[start].Group.CanonicalModel.ID
+		if seen[model] {
+			return seats
+		}
+		seen[model] = true
+		end := start + 1
+		for end < warm && seats[end].Group.CanonicalModel.ID == model {
+			end++
+		}
+		runs = append(runs, seats[start:end])
+		start = end
+	}
+	if len(runs) < 2 || warm <= groupAttemptCap {
+		return seats
+	}
+	result := make([]Candidate, 0, len(seats))
+	surplus := []Candidate{}
+	left := groupAttemptCap
+	for index, run := range runs {
+		reserved := min(groupReservedModels, len(runs)-index-1)
+		quota := min(len(run), max(min(left, 1), left-reserved))
+		left -= quota
+		result = append(result, run[:quota]...)
+		surplus = append(surplus, run[quota:]...)
+	}
+	return append(append(result, surplus...), seats[warm:]...)
 }
 
 func capSeatsPerMember(seats []Candidate) []Candidate {

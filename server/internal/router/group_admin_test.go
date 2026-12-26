@@ -45,8 +45,9 @@ func TestCheckRouteGroupMembersRejectsInvalidShapes(t *testing.T) {
 	valid := RouteGroupMemberInput{Tier: 1, Weight: 1, CanonicalModelID: id}
 	for name, mutate := range map[string]func(*RouteGroupMemberInput){
 		"foreign id":             func(input *RouteGroupMemberInput) { input.ID = uuid.New() },
-		"tier":                   func(input *RouteGroupMemberInput) { input.Tier = 101 },
+		"tier":                   func(input *RouteGroupMemberInput) { input.Tier = routeGroupMaxTier + 1 },
 		"weight":                 func(input *RouteGroupMemberInput) { input.Weight = 0 },
+		"weight too large":       func(input *RouteGroupMemberInput) { input.Weight = routeGroupMaxWeight + 1 },
 		"two targets":            func(input *RouteGroupMemberInput) { input.SiteModelID = id },
 		"no target":              func(input *RouteGroupMemberInput) { input.CanonicalModelID = uuid.Nil },
 		"credential without one": func(input *RouteGroupMemberInput) { input.SiteCredentialID = id },

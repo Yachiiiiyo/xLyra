@@ -86,6 +86,7 @@ func ctlRouteGroup(view routeengine.RouteGroupView) map[string]any {
 			"id":           item.Rule.ID.String(),
 			"member_id":    item.Rule.MemberID.String(),
 			"member_index": item.MemberIndex,
+			"scope":        item.Rule.Scope,
 			"position":     item.Rule.Position,
 			"enabled":      item.Rule.Enabled,
 			"conditions":   json.RawMessage(item.Rule.Conditions),

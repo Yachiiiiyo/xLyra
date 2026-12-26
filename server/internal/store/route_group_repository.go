@@ -27,6 +27,11 @@ const (
 	RouteGroupAffinityOff     = "off"
 )
 
+const (
+	RouteGroupRuleScopeMember = "member"
+	RouteGroupRuleScopeModel  = "model"
+)
+
 var ErrRouteGroupNotFound = errors.New("route group not found")
 
 type RouteGroup struct {
@@ -68,6 +73,7 @@ type RouteGroupRule struct {
 	ID         uuid.UUID `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
 	GroupID    uuid.UUID
 	MemberID   uuid.UUID
+	Scope      string
 	Position   int
 	Enabled    bool
 	Conditions JSON `gorm:"type:jsonb"`
@@ -216,6 +222,9 @@ func (r RouteGroupRepository) SaveRules(ctx context.Context, groupID uuid.UUID, 
 		for position, item := range rules {
 			item.GroupID = groupID
 			item.Position = position
+			if item.Scope == "" {
+				item.Scope = RouteGroupRuleScopeMember
+			}
 			if item.ID == uuid.Nil {
 				item.ID = uuid.New()
 			}
@@ -346,23 +355,114 @@ func (r RouteGroupRepository) DeleteMembersBySiteModels(ctx context.Context, sit
 	if len(siteModelIDs) == 0 {
 		return nil
 	}
-	var members []RouteGroupMember
-	if err := r.db.WithContext(ctx).Where(uuidIn("site_model_id", siteModelIDs)).Find(&members).Error; err != nil {
-		return fmt.Errorf("list route group members: %w", err)
-	}
-	if len(members) > 0 {
-		memberIDs := make([]uuid.UUID, len(members))
-		for index, member := range members {
-			memberIDs[index] = member.ID
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		repo := NewRouteGroupRepository(tx)
+		var removed []RouteGroupMember
+		if err := tx.Where(uuidIn("site_model_id", siteModelIDs)).Find(&removed).Error; err != nil {
+			return fmt.Errorf("list route group members: %w", err)
 		}
-		if err := r.db.WithContext(ctx).Where(uuidIn("member_id", memberIDs)).Delete(&RouteGroupRule{}).Error; err != nil {
-			return fmt.Errorf("delete route group member rules: %w", err)
+		if len(removed) == 0 {
+			return nil
+		}
+		removedIDs := make([]uuid.UUID, len(removed))
+		groupIDs := make([]uuid.UUID, len(removed))
+		for index, member := range removed {
+			removedIDs[index], groupIDs[index] = member.ID, member.GroupID
+		}
+		var rules []RouteGroupRule
+		if err := tx.Where(uuidIn("member_id", removedIDs)).Find(&rules).Error; err != nil {
+			return fmt.Errorf("list route group member rules: %w", err)
+		}
+		if len(rules) > 0 {
+			members, err := repo.Members(ctx, uniqueUUIDs(groupIDs)...)
+			if err != nil {
+				return err
+			}
+			remaining := slices.DeleteFunc(members, func(member RouteGroupMember) bool { return slices.Contains(removedIDs, member.ID) })
+			kept, err := repo.RetargetRules(ctx, rules, removed, remaining)
+			if err != nil {
+				return err
+			}
+			for _, rule := range kept {
+				if err := tx.Save(&rule).Error; err != nil {
+					return fmt.Errorf("move route group rule: %w", err)
+				}
+			}
+			dropped := []uuid.UUID{}
+			for _, rule := range rules {
+				if !slices.ContainsFunc(kept, func(item RouteGroupRule) bool { return item.ID == rule.ID }) {
+					dropped = append(dropped, rule.ID)
+				}
+			}
+			if len(dropped) > 0 {
+				if err := tx.Where(uuidIn("id", dropped)).Delete(&RouteGroupRule{}).Error; err != nil {
+					return fmt.Errorf("delete route group member rules: %w", err)
+				}
+			}
+		}
+		if err := tx.Where(uuidIn("site_model_id", siteModelIDs)).Delete(&RouteGroupMember{}).Error; err != nil {
+			return fmt.Errorf("delete route group members: %w", err)
+		}
+		return nil
+	})
+}
+
+func (r RouteGroupRepository) RetargetRules(ctx context.Context, rules []RouteGroupRule, previous []RouteGroupMember, remaining []RouteGroupMember) ([]RouteGroupRule, error) {
+	stays := func(id uuid.UUID) bool {
+		return slices.ContainsFunc(remaining, func(member RouteGroupMember) bool { return member.ID == id })
+	}
+	var models map[uuid.UUID]uuid.NullUUID
+	if slices.ContainsFunc(rules, func(rule RouteGroupRule) bool { return rule.Scope == RouteGroupRuleScopeModel && !stays(rule.MemberID) }) {
+		siteModelIDs := []uuid.UUID{}
+		for _, member := range slices.Concat(previous, remaining) {
+			if member.SiteModelID.Valid {
+				siteModelIDs = append(siteModelIDs, member.SiteModelID.UUID)
+			}
+		}
+		models = map[uuid.UUID]uuid.NullUUID{}
+		if len(siteModelIDs) > 0 {
+			var items []SiteModel
+			if err := r.db.WithContext(ctx).Where(uuidIn("id", uniqueUUIDs(siteModelIDs))).Find(&items).Error; err != nil {
+				return nil, fmt.Errorf("list route group site models: %w", err)
+			}
+			for _, item := range items {
+				models[item.ID] = item.CanonicalID
+			}
 		}
 	}
-	if err := r.db.WithContext(ctx).Where(uuidIn("site_model_id", siteModelIDs)).Delete(&RouteGroupMember{}).Error; err != nil {
-		return fmt.Errorf("delete route group members: %w", err)
+	canonical := func(member RouteGroupMember) uuid.NullUUID {
+		if member.SiteModelID.Valid {
+			return models[member.SiteModelID.UUID]
+		}
+		return member.CanonicalModelID
 	}
-	return nil
+	result := make([]RouteGroupRule, 0, len(rules))
+	for _, rule := range rules {
+		if stays(rule.MemberID) {
+			result = append(result, rule)
+			continue
+		}
+		index := slices.IndexFunc(previous, func(member RouteGroupMember) bool { return member.ID == rule.MemberID })
+		if rule.Scope != RouteGroupRuleScopeModel || index < 0 {
+			continue
+		}
+		gone := previous[index]
+		model := canonical(gone)
+		var next *RouteGroupMember
+		for _, member := range remaining {
+			if !model.Valid || member.GroupID != gone.GroupID || canonical(member) != model {
+				continue
+			}
+			if next == nil || member.Tier < next.Tier || member.Tier == next.Tier && member.Position < next.Position {
+				next = &member
+			}
+		}
+		if next != nil {
+			rule.MemberID = next.ID
+			result = append(result, rule)
+		}
+	}
+	return result, nil
 }
 
 func (r RouteGroupRepository) SuccessfulRequests(ctx context.Context, groupID uuid.UUID, memberID uuid.UUID, since time.Time) (int64, error) {
