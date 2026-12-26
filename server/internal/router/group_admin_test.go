@@ -18,7 +18,7 @@ func TestApplyRouteGroupInput(t *testing.T) {
 	for name, mutate := range map[string]func(*RouteGroupInput){
 		"missing name":       func(input *RouteGroupInput) { input.Name = " " },
 		"missing model name": func(input *RouteGroupInput) { input.ModelName = "" },
-		"unknown strategy":   func(input *RouteGroupInput) { input.Strategy = "fastest" },
+		"unknown strategy":   func(input *RouteGroupInput) { input.Strategy = "random" },
 		"unknown access":     func(input *RouteGroupInput) { input.Access = "none" },
 		"short timeout":      func(input *RouteGroupInput) { input.FirstOutputTimeoutMS = &short },
 	} {

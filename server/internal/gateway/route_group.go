@@ -32,7 +32,7 @@ func withRouteGroup(ctx context.Context, group *store.RouteGroup, candidates []r
 		if len(seats) >= routeGroupLogSeatLimit || candidate.Group == nil {
 			break
 		}
-		seats = append(seats, map[string]any{
+		seat := map[string]any{
 			"member_id":         candidate.Group.MemberID.String(),
 			"tier":              candidate.Group.Tier,
 			"weight":            candidate.Group.Weight,
@@ -41,9 +41,18 @@ func withRouteGroup(ctx context.Context, group *store.RouteGroup, candidates []r
 			"model_key":         candidate.Group.CanonicalModel.ModelKey,
 			"cooling":           candidate.Cooling,
 			"credential_pinned": candidate.Group.PinnedCredentialID != nil,
-		})
+		}
+		mergeSeatFactors(seat, candidate.Group)
+		seats = append(seats, seat)
 	}
 	return context.WithValue(ctx, routeGroupContextKey{}, routeGroupInfo{group: group, seats: seats})
+}
+
+func mergeSeatFactors(payload map[string]any, seat *routeengine.GroupSeat) {
+	if seat.Factors != nil {
+		payload["factors"] = seat.Factors
+		payload["effective_weight"] = seat.EffectiveWeight
+	}
 }
 
 func routeGroupFromContext(ctx context.Context) (routeGroupInfo, bool) {
@@ -69,6 +78,7 @@ func mergeRouteGroupMetadata(metadata map[string]any, ctx context.Context, candi
 	if candidate != nil && candidate.Group != nil {
 		payload["member_id"] = candidate.Group.MemberID.String()
 		payload["tier"] = candidate.Group.Tier
+		mergeSeatFactors(payload, candidate.Group)
 	}
 	metadata["route_group"] = payload
 }

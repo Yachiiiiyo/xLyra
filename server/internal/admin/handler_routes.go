@@ -455,6 +455,10 @@ func routePreviewPayload(preview routeengine.Preview, item routeengine.Candidate
 		payload["member"] = routeengine.SeatMember{ID: seat.MemberID, Tier: seat.Tier, Weight: seat.Weight}
 		payload["credential_pinned"] = seat.PinnedCredentialID != nil
 		payload["canonical_model"] = map[string]any{"id": seat.CanonicalModel.ID.String(), "model_key": seat.CanonicalModel.ModelKey}
+		if seat.Factors != nil {
+			payload["factors"] = seat.Factors
+			payload["effective_weight"] = seat.EffectiveWeight
+		}
 	}
 	return payload
 }

@@ -236,9 +236,9 @@ func applyRouteGroupInput(group *store.RouteGroup, input RouteGroupInput) error 
 	switch strategy {
 	case "":
 		strategy = store.RouteGroupStrategyWeighted
-	case store.RouteGroupStrategyOrdered, store.RouteGroupStrategyWeighted, store.RouteGroupStrategyCheapest:
+	case store.RouteGroupStrategyOrdered, store.RouteGroupStrategyWeighted, store.RouteGroupStrategyCheapest, store.RouteGroupStrategyFastest, store.RouteGroupStrategySmart:
 	default:
-		return invalidRouteGroup("strategy must be ordered, weighted or cheapest")
+		return invalidRouteGroup("strategy must be ordered, weighted, cheapest, fastest or smart")
 	}
 	access := strings.TrimSpace(input.Access)
 	switch access {

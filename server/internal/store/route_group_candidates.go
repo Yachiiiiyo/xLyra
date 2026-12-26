@@ -16,6 +16,11 @@ type RouteSeatKey struct {
 	CredentialID uuid.UUID
 }
 
+type RouteKeyUsage struct {
+	CredentialID uuid.UUID
+	Usage        JSON
+}
+
 type RouteGroupCandidates struct {
 	Group     RouteGroup
 	Members   []RouteGroupMember
@@ -23,6 +28,7 @@ type RouteGroupCandidates struct {
 	Rows      map[uuid.UUID][]RouteCandidateRow
 	Pins      map[RouteSeatKey]RouteCandidateRow
 	Keys      map[uuid.UUID][]uuid.UUID
+	KeyUsage  map[uuid.UUID][]RouteKeyUsage
 	Cooldowns []RouteCooldown
 }
 
@@ -82,12 +88,13 @@ func (s *Store) RouteGroupCandidates(ctx context.Context, groupID uuid.UUID) (Ro
 	}
 
 	result := RouteGroupCandidates{
-		Group:   group.group,
-		Members: slices.Clone(group.members),
-		Models:  map[uuid.UUID]CanonicalModel{},
-		Rows:    map[uuid.UUID][]RouteCandidateRow{},
-		Pins:    map[RouteSeatKey]RouteCandidateRow{},
-		Keys:    map[uuid.UUID][]uuid.UUID{},
+		Group:    group.group,
+		Members:  slices.Clone(group.members),
+		Models:   map[uuid.UUID]CanonicalModel{},
+		Rows:     map[uuid.UUID][]RouteCandidateRow{},
+		Pins:     map[RouteSeatKey]RouteCandidateRow{},
+		Keys:     map[uuid.UUID][]uuid.UUID{},
+		KeyUsage: map[uuid.UUID][]RouteKeyUsage{},
 	}
 	statics := []routeStatic{}
 	merged := routeStatic{}
@@ -135,6 +142,11 @@ func (s *Store) RouteGroupCandidates(ctx context.Context, groupID uuid.UUID) (Ro
 		result.Models[static.canonical.ID] = static.canonical
 		result.Rows[static.canonical.ID] = rows
 		for _, row := range rows {
+			if group.group.Strategy == RouteGroupStrategySmart {
+				for _, key := range usableRouteKeys(row, static, dynamic, now) {
+					result.KeyUsage[row.SiteModelID] = append(result.KeyUsage[row.SiteModelID], RouteKeyUsage{CredentialID: key.Credential.ID, Usage: key.State.Usage})
+				}
+			}
 			if pinned[row.SiteModelID] {
 				addRouteSeatPins(&result, row, static, dynamic, now)
 			}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -36,6 +37,8 @@ type GroupSeat struct {
 	PinnedCredentialID    *uuid.UUID
 	ExcludedCredentialIDs []uuid.UUID
 	ExpectedShare         float64
+	Factors               *SeatFactors `json:"factors,omitempty"`
+	EffectiveWeight       float64      `json:"effective_weight,omitempty"`
 }
 
 func (c Candidate) CanonicalModelID(fallback uuid.UUID) uuid.UUID {
@@ -61,6 +64,9 @@ type strategyOptions struct {
 	deterministic bool
 	seed          string
 	random        func() float64
+	now           time.Time
+	firstOutput   map[uuid.UUID]time.Duration
+	keyUsage      map[uuid.UUID][]store.RouteKeyUsage
 }
 
 type groupPlanInput struct {
@@ -71,6 +77,8 @@ type groupPlanInput struct {
 	Preview         bool
 	Strategy        groupStrategy
 	Logger          *slog.Logger
+	Now             time.Time
+	FirstOutput     map[uuid.UUID]time.Duration
 }
 
 type seatPartition struct {
@@ -83,7 +91,14 @@ func (s *Service) groupRoute(ctx context.Context, query CandidateQuery, preview 
 	if err != nil {
 		return routeResult{}, err
 	}
+	now := time.Now()
+	var firstOutput map[uuid.UUID]time.Duration
+	if data.Group.Strategy == store.RouteGroupStrategyFastest || data.Group.Strategy == store.RouteGroupStrategySmart {
+		firstOutput = s.firstOutput.medians(now)
+	}
 	planned := planGroupCandidates(groupPlanInput{
+		Now:             now,
+		FirstOutput:     firstOutput,
 		Data:            data,
 		Query:           query,
 		SiteTypeAllowed: s.SiteTypeAllowed,
@@ -141,6 +156,9 @@ func planGroupCandidates(input groupPlanInput) planResult {
 		deterministic: !query.Spread || (input.Preview && query.SpreadSeed == ""),
 		seed:          query.SpreadSeed,
 		random:        random,
+		now:           input.Now,
+		firstOutput:   input.FirstOutput,
+		keyUsage:      data.KeyUsage,
 	}
 
 	byMember := map[uuid.UUID][]Candidate{}
@@ -281,6 +299,10 @@ func strategyByName(name string) groupStrategy {
 		return orderedStrategy
 	case store.RouteGroupStrategyCheapest:
 		return cheapestStrategy
+	case store.RouteGroupStrategyFastest:
+		return fastestStrategy
+	case store.RouteGroupStrategySmart:
+		return smartStrategy
 	default:
 		return weightedStrategy
 	}
@@ -342,34 +364,42 @@ func orderedStrategy(seats []Candidate, _ strategyOptions) []Candidate {
 }
 
 func memberWeights(seats []Candidate) ([]uuid.UUID, map[uuid.UUID]float64) {
+	return memberWeightsBy(seats, spreadWeight)
+}
+
+func memberWeightsBy(seats []Candidate, weight func(Candidate) float64) ([]uuid.UUID, map[uuid.UUID]float64) {
 	order := []uuid.UUID{}
-	health := map[uuid.UUID]float64{}
+	best := map[uuid.UUID]float64{}
 	configured := map[uuid.UUID]int{}
 	for _, seat := range seats {
 		id := seat.Group.MemberID
-		if _, ok := health[id]; !ok {
+		if _, ok := best[id]; !ok {
 			order = append(order, id)
 		}
-		health[id] = math.Max(health[id], spreadWeight(seat))
+		best[id] = math.Max(best[id], weight(seat))
 		configured[id] = seat.Group.Weight
 	}
-	for id := range health {
-		health[id] *= float64(configured[id])
+	for id := range best {
+		best[id] *= float64(configured[id])
 	}
-	return order, health
+	return order, best
+}
+
+func orderMembers(order []uuid.UUID, weights map[uuid.UUID]float64, options strategyOptions) {
+	if options.deterministic {
+		sort.SliceStable(order, func(i, j int) bool { return weights[order[i]] > weights[order[j]] })
+		return
+	}
+	keys := map[uuid.UUID]float64{}
+	for _, id := range order {
+		keys[id] = -math.Log(SeededUniform(options.seed, id, options.random)) / weights[id]
+	}
+	sort.SliceStable(order, func(i, j int) bool { return keys[order[i]] < keys[order[j]] })
 }
 
 func weightedStrategy(seats []Candidate, options strategyOptions) []Candidate {
 	order, weights := memberWeights(seats)
-	if options.deterministic {
-		sort.SliceStable(order, func(i, j int) bool { return weights[order[i]] > weights[order[j]] })
-	} else {
-		keys := map[uuid.UUID]float64{}
-		for _, id := range order {
-			keys[id] = -math.Log(SeededUniform(options.seed, id, options.random)) / weights[id]
-		}
-		sort.SliceStable(order, func(i, j int) bool { return keys[order[i]] < keys[order[j]] })
-	}
+	orderMembers(order, weights, options)
 	result := make([]Candidate, 0, len(seats))
 	for _, id := range order {
 		for _, seat := range seats {
@@ -503,13 +533,13 @@ func partitionEnd(seats []Candidate, start int) int {
 	return end
 }
 
-func distributeShare(partition []Candidate, indexes []int, share float64) {
+func distributeShare(partition []Candidate, indexes []int, share float64, weight func(Candidate) float64) {
 	total := 0.0
 	for _, index := range indexes {
-		total += spreadWeight(partition[index])
+		total += weight(partition[index])
 	}
 	for _, index := range indexes {
-		partition[index].Group.ExpectedShare = share * spreadWeight(partition[index]) / total
+		partition[index].Group.ExpectedShare = share * weight(partition[index]) / total
 	}
 }
 
@@ -519,40 +549,52 @@ func assignExpectedShares(seats []Candidate, strategy string) {
 		group.ExpectedShare = 0
 		seats[index].Group = &group
 	}
+	weight := shareWeight(strategy)
 	for start := 0; start < len(seats); {
 		end := partitionEnd(seats, start)
 		partition := seats[start:end]
 		start = end
 		if strategy == store.RouteGroupStrategyOrdered || strategy == store.RouteGroupStrategyCheapest {
-			distributeShare(partition, leadingSeats(partition, strategy), 1)
+			distributeShare(partition, leadingSeats(partition, strategy), 1, weight)
 			continue
 		}
-		order, weights := memberWeights(partition)
+		lead := contenders(partition, strategy)
+		leadSeats := make([]Candidate, len(lead))
+		for position, index := range lead {
+			leadSeats[position] = partition[index]
+		}
+		order, weights := memberWeightsBy(leadSeats, weight)
 		total := 0.0
 		for _, id := range order {
 			total += weights[id]
 		}
 		for _, id := range order {
-			from := slices.IndexFunc(partition, func(seat Candidate) bool { return seat.Group.MemberID == id })
 			top := 0.0
-			for _, seat := range partition {
+			for _, seat := range leadSeats {
 				if seat.Group.MemberID == id {
 					top = math.Max(top, seat.Site.RoutingPriority)
 				}
 			}
 			indexes := []int{}
-			for index := from; index < len(partition); index++ {
+			for _, index := range lead {
 				if partition[index].Group.MemberID == id && partition[index].Site.RoutingPriority == top {
 					indexes = append(indexes, index)
 				}
 			}
-			distributeShare(partition, indexes, weights[id]/total)
+			distributeShare(partition, indexes, weights[id]/total, weight)
 		}
 	}
 }
 
 func groupPick(seats []Candidate, strategy string, query CandidateQuery) RoutePick {
 	partition := seats[:partitionEnd(seats, 0)]
+	if strategy == store.RouteGroupStrategyFastest {
+		band := []Candidate{}
+		for _, index := range contenders(partition, strategy) {
+			band = append(band, partition[index])
+		}
+		partition = band
+	}
 	size := len(leadingSeats(partition, strategy))
 	if strategy != store.RouteGroupStrategyOrdered && strategy != store.RouteGroupStrategyCheapest {
 		if order, _ := memberWeights(partition); len(order) > 1 {

@@ -87,6 +87,7 @@ func streamFirstOutputTimeout(cfg *site.GatewayConfig, plan firstOutputPlan, str
 type firstOutputWatchdog struct {
 	mu      sync.Mutex
 	seen    bool
+	seenAt  time.Time
 	fired   bool
 	timer   *time.Timer
 	writer  http.ResponseWriter
@@ -111,6 +112,9 @@ func newFirstOutputWatchdog(dst http.ResponseWriter, body io.Closer, timeout tim
 
 func (w *firstOutputWatchdog) markOutput() {
 	w.mu.Lock()
+	if !w.seen {
+		w.seenAt = time.Now()
+	}
 	w.seen = true
 	w.mu.Unlock()
 	w.timer.Stop()
@@ -118,6 +122,12 @@ func (w *firstOutputWatchdog) markOutput() {
 
 func (w *firstOutputWatchdog) Stop() {
 	w.timer.Stop()
+}
+
+func (w *firstOutputWatchdog) FirstOutputAt() time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.seenAt
 }
 
 // TimedOut reports whether the watchdog closed the upstream body before any

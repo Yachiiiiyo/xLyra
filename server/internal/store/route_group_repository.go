@@ -16,6 +16,8 @@ const (
 	RouteGroupStrategyOrdered  = "ordered"
 	RouteGroupStrategyWeighted = "weighted"
 	RouteGroupStrategyCheapest = "cheapest"
+	RouteGroupStrategyFastest  = "fastest"
+	RouteGroupStrategySmart    = "smart"
 
 	RouteGroupAccessAll      = "all"
 	RouteGroupAccessSelected = "selected"

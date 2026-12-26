@@ -488,3 +488,14 @@ func defaultCurrency(value string) string {
 	return value
 }
 
+func QuotaWindowRemaining(window map[string]any) (float64, time.Time, bool) {
+	observation := parseQuotaWindowObservation(window)
+	if observation.RemainingPercent == nil {
+		return 0, time.Time{}, false
+	}
+	resetAt := time.Time{}
+	if observation.ResetAt != nil {
+		resetAt = *observation.ResetAt
+	}
+	return *observation.RemainingPercent, resetAt, true
+}

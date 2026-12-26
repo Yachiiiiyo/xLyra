@@ -43,6 +43,8 @@ type gatewayAttemptResult struct {
 	upstreamConnectionReused   bool
 	upstreamConnectionObserved bool
 	firstByteLatencyMS         int64
+	upstreamSentAt             time.Time
+	firstOutputDuration        time.Duration
 	promptTokens               int
 	completionTokens           int
 	cachedPromptTokens         int
@@ -585,6 +587,7 @@ credentialLoop:
 			}
 
 			upstreamStartedAt := time.Now()
+			result.upstreamSentAt = upstreamStartedAt
 			connectionReused := false
 			connectionObserved := false
 			req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
@@ -626,6 +629,9 @@ credentialLoop:
 
 			if request.Stream {
 				result = h.handleStreamResponse(ctx, w, requestID, apiKeyID, canonicalModelID, candidate, protocol, resp, result, startedAt)
+				if result.success && !request.Diagnostic {
+					h.router.RecordFirstOutput(candidate.Model.SiteModelID, result.firstOutputDuration)
+				}
 				h.markAccountPoolAuthFailure(ctx, candidate.Site.SiteType, selectedCredential.Credential, result)
 				if !request.Diagnostic {
 					h.markCredentialModelUnavailableAfterNotFound(ctx, candidate, selectedCredential.Credential, result)
@@ -972,6 +978,9 @@ func (h Handler) handleStreamResponse(
 	capture, responseStarted, proxyErr := protocol.ProxyStream(ctx, proxyWriter, resp, startedAt, candidate)
 	if firstOutput != nil {
 		firstOutput.Stop()
+		if at := firstOutput.FirstOutputAt(); !at.IsZero() && !result.upstreamSentAt.IsZero() {
+			result.firstOutputDuration = at.Sub(result.upstreamSentAt)
+		}
 	}
 	result.upstreamResponseModel = capture.responseModel
 	if proxyErr != nil && streamCompletedAfterReadError(capture, proxyErr) {

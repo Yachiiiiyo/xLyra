@@ -25,6 +25,7 @@ type Service struct {
 	logger         *slog.Logger
 	shadowSlots    chan struct{}
 	shadowRuns     sync.WaitGroup
+	firstOutput    firstOutputTracker
 }
 
 type CandidateQuery struct {

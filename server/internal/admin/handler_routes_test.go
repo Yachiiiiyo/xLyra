@@ -493,3 +493,17 @@ func TestRouteSelectionOverviewAndCooldownPayloads(t *testing.T) {
 		t.Fatalf("unexpected cooldown metadata: %#v", cooldown["metadata"])
 	}
 }
+
+func TestRoutePreviewPayloadShowsSeatFactors(t *testing.T) {
+	t.Parallel()
+
+	plain := routePreviewPayload(routeengine.Preview{}, routeengine.Candidate{Group: &routeengine.GroupSeat{}}, false)
+	if _, ok := plain["factors"]; ok {
+		t.Fatal("a seat without factors must not report any")
+	}
+	seat := &routeengine.GroupSeat{Factors: &routeengine.SeatFactors{Health: 1, Speed: 0.5, Price: 1, Quota: 1.5}, EffectiveWeight: 1.5}
+	payload := routePreviewPayload(routeengine.Preview{}, routeengine.Candidate{Group: seat}, false)
+	if payload["factors"] != seat.Factors || payload["effective_weight"] != 1.5 {
+		t.Fatalf("payload = %#v", payload)
+	}
+}
