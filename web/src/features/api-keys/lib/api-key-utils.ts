@@ -2,7 +2,8 @@ import { copyToClipboard } from '@/components/common/copy-to-clipboard'
 import { getProviderCatalogEntry } from '@/lib/brands'
 import { localeFromLanguage } from '@/lib/locale'
 import { revealDownstreamAPIKey, type APIKeyUpsertInput, type DownstreamAPIKey } from '@/features/api-keys/api/api-keys'
-import type { CanonicalModelItem, SiteModel } from '@/features/sites/api/sites'
+import type { CanonicalModelItem, Site, SiteModel } from '@/features/sites/api/sites'
+import type { SiteGroup } from '@/features/settings/api/site-groups'
 import type { APIKeyFormValues, TimeDisplayMode } from '@/features/api-keys/lib/types'
 
 type TFunction = (key: string, options?: Record<string, unknown>) => string
@@ -437,4 +438,29 @@ export function sortCanonicalModels(items: CanonicalModelItem[]) {
   return [...items].sort((a, b) => (
     (a.display_name || a.model_key).localeCompare(b.display_name || b.model_key)
   ))
+}
+
+/** Canonical models that an enabled site within the key's site scope currently serves. */
+export function availableCanonicalModels(
+  apiKey: DownstreamAPIKey,
+  canonicalModels: CanonicalModelItem[],
+  sites: Site[],
+  siteGroups: SiteGroup[],
+  siteModels: Record<string, SiteModel[]>,
+) {
+  const allowedSiteIds = new Set(enabledSiteIds(apiKey))
+  const groupIds = new Set(enabledSiteGroupIds(apiKey))
+  for (const group of siteGroups) {
+    if (!group.enabled || !groupIds.has(group.id)) continue
+    for (const site of group.sites) allowedSiteIds.add(site.site_id)
+  }
+  const servedModelIds = new Set<string>()
+  for (const site of sites) {
+    if (!site.enabled || site.status !== 'active') continue
+    if (apiKey.site_policy === 'allow_list' && !allowedSiteIds.has(site.id)) continue
+    for (const model of siteModels[site.id] ?? []) {
+      if (model.status === 'active' && model.canonical_model_id) servedModelIds.add(model.canonical_model_id)
+    }
+  }
+  return canonicalModels.filter((model) => model.status === 'active' && servedModelIds.has(model.id))
 }

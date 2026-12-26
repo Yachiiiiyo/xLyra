@@ -204,7 +204,8 @@ function AddMember({
     enabled: kind !== 'model' && Boolean(modelId),
   })
   const options = optionsQuery.data?.items ?? EMPTY_OPTIONS
-  const model = canonicalModels.find((item) => item.id === modelId)
+  const availableModels = canonicalModels.filter((item) => item.status === 'active' && (item.active_site_model_count ?? 0) > 0)
+  const model = availableModels.find((item) => item.id === modelId)
   const option = options.find((item) => item.site_model_id === siteModelId)
   const credential = option?.credentials.find((item) => item.id === credentialId)
   const complete = Boolean(model)
@@ -275,7 +276,7 @@ function AddMember({
             <SelectValue placeholder={t('groups.add.selectModel')} />
           </SelectTrigger>
           <SelectContent>
-            {canonicalModels.map((item) => (
+            {availableModels.map((item) => (
               <SelectItem key={item.id} value={item.id}>{item.model_key}</SelectItem>
             ))}
           </SelectContent>

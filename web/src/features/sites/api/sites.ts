@@ -326,6 +326,8 @@ export type CanonicalModelAlias = {
 export type CanonicalModelItem = CanonicalModel & {
   site_model_count: number
   site_count: number
+  /** Enabled models on enabled, active sites; 0 means nothing can serve this model. */
+  active_site_model_count?: number
   icon_url?: string
   aliases: CanonicalModelAlias[]
 }

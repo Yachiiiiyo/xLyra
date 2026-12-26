@@ -327,6 +327,8 @@ export function DownstreamAPIKeysWorkspace() {
         apiKey={modelsKey}
         canonicalModels={canonicalModels}
         sites={sites}
+        siteGroups={siteGroups}
+        scopeLoading={canonicalModelsQuery.isLoading || sitesQuery.isLoading || siteGroupsQuery.isLoading}
         onOpenChange={(open) => {
           if (!open) setModelsKey(null)
         }}

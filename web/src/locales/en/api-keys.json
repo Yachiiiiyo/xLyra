@@ -27,6 +27,7 @@
     "search": "Search models or sites...",
     "colModels": "Models",
     "noModels": "No models",
+    "loadFailed": "Failed to load models",
     "colSites": "Sites",
     "allSites": "All sites allowed",
     "noSites": "No sites",

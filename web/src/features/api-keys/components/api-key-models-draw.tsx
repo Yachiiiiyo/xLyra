@@ -1,16 +1,20 @@
 import { useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Search } from 'lucide-react'
 import { BrandMark } from '@/components/common/brand-mark'
 import { buildModelGlyph, siteTypeIconPath } from '@/components/common/brand-utils'
 import { copyToClipboard } from '@/components/common/copy-to-clipboard'
+import { ErrorState } from '@/components/common/error-state'
 import { Badge } from '@/components/ui/badge'
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
 import type { DownstreamAPIKey } from '@/features/api-keys/api/api-keys'
-import { enabledSiteModels } from '@/features/api-keys/lib/api-key-utils'
-import type { CanonicalModelItem, Site } from '@/features/sites/api/sites'
+import { availableCanonicalModels, enabledSiteModels } from '@/features/api-keys/lib/api-key-utils'
+import type { SiteGroup } from '@/features/settings/api/site-groups'
+import { listAllSiteModels, sitesQueryKeys, type CanonicalModelItem, type Site } from '@/features/sites/api/sites'
 import { getProviderCatalogEntry } from '@/lib/brands'
 
 type ModelListRow = {
@@ -31,11 +35,15 @@ export function APIKeyModelsDraw({
   apiKey,
   canonicalModels,
   sites,
+  siteGroups,
+  scopeLoading,
   onOpenChange,
 }: {
   apiKey: DownstreamAPIKey | null
   canonicalModels: CanonicalModelItem[]
   sites: Site[]
+  siteGroups: SiteGroup[]
+  scopeLoading: boolean
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation('api-keys')
@@ -43,6 +51,13 @@ export function APIKeyModelsDraw({
   const [filterModel, setFilterModel] = useState('')
 
   const isAllowListModel = apiKey?.model_policy === 'allow_list'
+  const siteModelsQuery = useQuery({
+    queryKey: sitesQueryKeys.allModels(),
+    queryFn: listAllSiteModels,
+    staleTime: 0,
+    enabled: Boolean(apiKey) && !isAllowListModel,
+  })
+  const loading = !isAllowListModel && (scopeLoading || siteModelsQuery.isLoading)
 
   const allRows = useMemo<ModelListRow[]>(() => {
     if (!apiKey) return []
@@ -79,7 +94,7 @@ export function APIKeyModelsDraw({
         }
       })
     } else {
-      result = canonicalModels.map((m) => {
+      result = availableCanonicalModels(apiKey, canonicalModels, sites, siteGroups, siteModelsQuery.data ?? {}).map((m) => {
         const entry = getProviderCatalogEntry(m.provider)
         return {
           modelKey: m.model_key,
@@ -104,7 +119,7 @@ export function APIKeyModelsDraw({
     })
 
     return result
-  }, [apiKey, canonicalModels, sites, isAllowListModel])
+  }, [apiKey, canonicalModels, sites, siteGroups, siteModelsQuery.data, isAllowListModel])
 
   const uniqueModelKeys = useMemo<string[]>(() => {
     const seen = new Set<string>()
@@ -155,7 +170,13 @@ onOpenAutoFocus={(event) => event.preventDefault()}
             </Select>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {rows.length === 0 ? (
+            {loading ? (
+              <div className="space-y-3 py-2">
+                {Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-6 w-full" />)}
+              </div>
+            ) : !isAllowListModel && siteModelsQuery.isError ? (
+              <ErrorState title={t('modelsDraw.loadFailed')} description={siteModelsQuery.error.message} />
+            ) : rows.length === 0 ? (
               <div className="py-10 text-center text-label-2">
                 {t('modelsDraw.noModels')}
               </div>

@@ -27,6 +27,7 @@
     "search": "モデルまたはサイトを検索...",
     "colModels": "モデル",
     "noModels": "モデルがありません",
+    "loadFailed": "モデルを読み込めませんでした",
     "colSites": "サイト",
     "allSites": "すべてのサイトを許可",
     "noSites": "サイトがありません",

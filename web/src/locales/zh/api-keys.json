@@ -27,6 +27,7 @@
     "search": "搜索模型或站点...",
     "colModels": "模型",
     "noModels": "暂无模型",
+    "loadFailed": "加载模型失败",
     "colSites": "站点",
     "allSites": "允许全部站点",
     "noSites": "暂无站点",
