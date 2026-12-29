@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.21.2](https://github.com/Yachiiiiyo/xLyra/compare/v1.21.1...v1.21.2) (2026-12-30)
+
+### Bug Fixes
+
+* 🐛 修复下游 OpenAI Responses 跨协议转发至上游 Anthropic Messages 时因空文本块导致请求报错的问题：当历史消息中 `reasoning` 直接衔接工具调用（无助手文本输出）或消息与工具结果包含空文本分段时，不再向发往上游的 `messages[].content` 插入空的 `{"type":"text","text":""}` 块，避免严格校验的 Anthropic 兼容上游以缺少 `messages.content.text` 参数拒单
+* 🐛 补全 OpenAI 兼容站点下 DeepSeek V4 系列与 `deepseek-flash` 模型的 Responses 协议支持与目录能力回填：代际端点推断默认纳入 `openai-response`（以 `/anthropic` 结尾的地址仍保持仅 `anthropic-messages`）；模型名归一化兼容连字符版本号写法（如 `deepseek-v4-1-flash` 自动对齐 `deepseek-v4.1-flash`），站点全量刷新、单 Key 刷新与模型重建统一补齐目录能力回填并尊重手动标准模型绑定，避免凭据级端点覆盖配置泄漏至站点模型
+
 ## [1.21.1](https://github.com/Yachiiiiyo/xLyra/compare/v1.21.0...v1.21.1) (2026-12-26)
 
 本版本大幅简化并优化了路由组的配置交互与调度体验，改为按「模型 → 站点」顺序编排并新增自定义每轮最多尝试次数与故障模拟预览，同时修复路由组及下游 API Key 模型列表展示大量不可用模型的问题。
