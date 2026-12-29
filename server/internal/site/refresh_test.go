@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1323,4 +1324,256 @@ func TestAutoDisabledBackoffResetOnRecoverySetEnabledAndUpdate(t *testing.T) {
 			}
 		}
 	})
+}
+
+type staticCatalogCapabilitySource struct {
+	byCanonicalID map[string]map[string]any
+	byModelID     map[string]map[string]any
+}
+
+func (s staticCatalogCapabilitySource) Name() string { return "catalog" }
+
+func (s staticCatalogCapabilitySource) Lookup(_ context.Context, input modelcapabilities.Input) (map[string]any, bool, error) {
+	if input.CanonicalModelID != "" {
+		if values, ok := s.byCanonicalID[input.CanonicalModelID]; ok {
+			return values, true, nil
+		}
+	}
+	if values, ok := s.byModelID[input.ModelID]; ok {
+		return values, true, nil
+	}
+	return nil, false, nil
+}
+
+func TestSyncSiteModelsFromAPIKeyStateEnrichesOpenAICatalogAndManualBinding(t *testing.T) {
+	t.Parallel()
+
+	siteID := uuid.New()
+	credentialID := uuid.New()
+	siteModelID := uuid.New()
+	canonicalID := uuid.New()
+
+	var savedSiteModel store.SiteModel
+	db := siteTransactionPostgresGorm(t)
+	siteReplaceQueryCallback(t, db, func(tx *gorm.DB) {
+		switch dest := tx.Statement.Dest.(type) {
+		case *[]store.SiteAPIKeyModel:
+			*dest = []store.SiteAPIKeyModel{{
+				ID:                uuid.New(),
+				SiteID:            siteID,
+				SiteCredentialID:  credentialID,
+				UpstreamModelName: "custom-vip-alias",
+				DisplayName:       "custom-vip-alias",
+				Available:         true,
+				Enabled:           true,
+				Raw:               store.JSON(`{"owned_by":"relay-a","endpoint_override":{"mode":"allowlist","endpoint_types":["openai"]},"manual":true}`),
+			}}
+			tx.RowsAffected = 1
+		case *[]store.SiteAPIKeyState:
+			*dest = []store.SiteAPIKeyState{{SiteID: siteID, SiteCredentialID: credentialID, Enabled: true}}
+			tx.RowsAffected = 1
+		case *[]store.SiteCredential:
+			*dest = []store.SiteCredential{{ID: credentialID, SiteID: siteID, CredentialType: "api_key", Meta: store.JSON(`{"enabled":true}`)}}
+			tx.RowsAffected = 1
+		case *[]store.SiteModel:
+			*dest = []store.SiteModel{{
+				ID:           siteModelID,
+				SiteID:       siteID,
+				CanonicalID:  uuid.NullUUID{UUID: canonicalID, Valid: true},
+				UpstreamName: "custom-vip-alias",
+				DisplayName:  "custom-vip-alias",
+				Status:       "active",
+				MatchSource:  "manual",
+			}}
+			tx.RowsAffected = 1
+		case *store.SiteModel:
+			*dest = store.SiteModel{
+				ID:           siteModelID,
+				SiteID:       siteID,
+				CanonicalID:  uuid.NullUUID{UUID: canonicalID, Valid: true},
+				UpstreamName: "custom-vip-alias",
+				DisplayName:  "custom-vip-alias",
+				Status:       "active",
+				MatchSource:  "manual",
+				Capabilities: store.JSON(`{}`),
+			}
+			tx.RowsAffected = 1
+		case *[]store.CanonicalModel, *[]store.CanonicalModelAlias, *[]store.Site:
+			tx.RowsAffected = 0
+		}
+	})
+	siteReplaceUpdateCallback(t, db, func(tx *gorm.DB) {
+		if model, ok := tx.Statement.Dest.(*store.SiteModel); ok {
+			savedSiteModel = *model
+		}
+		tx.RowsAffected = 1
+	})
+
+	service := NewService(siteStoreWithGorm(t, db), siteTestMasterKey)
+	service.modelCaps = modelcapabilities.NewWithConfig(modelcapabilities.Config{
+		Catalog: staticCatalogCapabilitySource{
+			byCanonicalID: map[string]map[string]any{
+				canonicalID.String(): {
+					"name":                     "DeepSeek V4.1 Flash",
+					"supported_endpoint_types": []string{"openai", "openai-response", "anthropic-messages"},
+				},
+			},
+		},
+	})
+
+	if _, err := service.syncSiteModelsFromAPIKeyState(t.Context(), siteID, "openai", "https://relay.example.com"); err != nil {
+		t.Fatalf("syncSiteModelsFromAPIKeyState returned error: %v", err)
+	}
+	caps := siteMustJSONMap(t, savedSiteModel.Capabilities)
+	if !reflect.DeepEqual(caps["supported_endpoint_types"], []any{"anthropic-messages", "openai", "openai-response"}) {
+		t.Fatalf("enriched capabilities = %s, want catalog endpoints including openai-response", savedSiteModel.Capabilities)
+	}
+	if caps["owned_by"] != "relay-a" {
+		t.Fatalf("owned_by = %#v, want relay-a preserved", caps["owned_by"])
+	}
+	if _, leaked := caps["endpoint_override"]; leaked {
+		t.Fatalf("credential endpoint_override leaked to site_model capabilities: %s", savedSiteModel.Capabilities)
+	}
+	if _, leaked := caps["manual"]; leaked {
+		t.Fatalf("credential manual flag leaked to site_model capabilities: %s", savedSiteModel.Capabilities)
+	}
+}
+
+func TestRefreshSingleAPIKeyEnrichesOpenAIModelsAndManualBinding(t *testing.T) {
+	t.Parallel()
+
+	siteID := uuid.New()
+	credentialID := uuid.New()
+	siteModelID := uuid.New()
+	canonicalID := uuid.New()
+
+	var createdAPIKeyModels []store.SiteAPIKeyModel
+	var savedSiteModel store.SiteModel
+	db := siteTransactionPostgresGorm(t)
+	service := NewService(siteStoreWithGorm(t, db), siteTestMasterKey)
+	encryptedSecret, _, err := service.credentials.Encrypt("sk-test-key")
+	if err != nil {
+		t.Fatalf("Encrypt returned error: %v", err)
+	}
+	service.modelCaps = modelcapabilities.NewWithConfig(modelcapabilities.Config{
+		Catalog: staticCatalogCapabilitySource{
+			byCanonicalID: map[string]map[string]any{
+				canonicalID.String(): {
+					"name":                     "DeepSeek V4.1 Flash",
+					"supported_endpoint_types": []string{"openai", "openai-response", "anthropic-messages"},
+				},
+			},
+		},
+	})
+	listedModels := []adapter.Model{{
+		UpstreamName: "custom-vip-alias",
+		DisplayName:  "custom-vip-alias",
+		Capabilities: map[string]any{
+			"owned_by":                 "relay-a",
+			"supported_endpoint_types": []string{"openai", "anthropic-messages"},
+		},
+	}}
+	registry := adapter.NewRegistry()
+	registry.Register(refreshStateAdapterModule{
+		siteTypes:     []string{"openai"},
+		models:        listedModels,
+		apiKeySummary: adapter.APIKeySummary{Models: listedModels},
+	})
+	service.adapters = registry
+
+	siteReplaceQueryCallback(t, db, func(tx *gorm.DB) {
+		switch dest := tx.Statement.Dest.(type) {
+		case *store.Site:
+			*dest = store.Site{
+				ID:       siteID,
+				Name:     "site-a",
+				Slug:     "site-a",
+				SiteType: "openai",
+				BaseURL:  "https://relay.example.com",
+				Status:   "active",
+				Enabled:  true,
+			}
+			tx.RowsAffected = 1
+		case *store.SiteCredential:
+			*dest = store.SiteCredential{
+				ID:              credentialID,
+				SiteID:          siteID,
+				CredentialType:  "api_key",
+				EncryptedSecret: encryptedSecret,
+				Meta:            store.JSON(`{"enabled":true}`),
+			}
+			tx.RowsAffected = 1
+		case *[]store.SiteCredential:
+			*dest = []store.SiteCredential{{
+				ID:              credentialID,
+				SiteID:          siteID,
+				CredentialType:  "api_key",
+				EncryptedSecret: encryptedSecret,
+				Meta:            store.JSON(`{"enabled":true}`),
+			}}
+			tx.RowsAffected = 1
+		case *store.SiteAPIKeyState:
+			tx.AddError(gorm.ErrRecordNotFound)
+		case *[]store.SiteAPIKeyState:
+			*dest = []store.SiteAPIKeyState{{SiteID: siteID, SiteCredentialID: credentialID, Enabled: true}}
+			tx.RowsAffected = 1
+		case *store.SiteAPIKeyModel:
+			tx.AddError(gorm.ErrRecordNotFound)
+		case *[]store.SiteAPIKeyModel:
+			*dest = append([]store.SiteAPIKeyModel(nil), createdAPIKeyModels...)
+			tx.RowsAffected = int64(len(*dest))
+		case *[]store.SiteModel:
+			*dest = []store.SiteModel{{
+				ID:           siteModelID,
+				SiteID:       siteID,
+				CanonicalID:  uuid.NullUUID{UUID: canonicalID, Valid: true},
+				UpstreamName: "custom-vip-alias",
+				DisplayName:  "custom-vip-alias",
+				Status:       "active",
+				MatchSource:  "manual",
+			}}
+			tx.RowsAffected = 1
+		case *store.SiteModel:
+			*dest = store.SiteModel{
+				ID:           siteModelID,
+				SiteID:       siteID,
+				CanonicalID:  uuid.NullUUID{UUID: canonicalID, Valid: true},
+				UpstreamName: "custom-vip-alias",
+				DisplayName:  "custom-vip-alias",
+				Status:       "active",
+				MatchSource:  "manual",
+				Capabilities: store.JSON(`{}`),
+			}
+			tx.RowsAffected = 1
+		case *[]store.CanonicalModel, *[]store.CanonicalModelAlias, *[]store.Site, *[]store.RouteCooldown:
+			tx.RowsAffected = 0
+		}
+	})
+	siteReplaceCreateCallback(t, db, func(tx *gorm.DB) {
+		if item, ok := tx.Statement.Dest.(*store.SiteAPIKeyModel); ok {
+			createdAPIKeyModels = append(createdAPIKeyModels, *item)
+		}
+		tx.RowsAffected = 1
+	})
+	siteReplaceUpdateCallback(t, db, func(tx *gorm.DB) {
+		if model, ok := tx.Statement.Dest.(*store.SiteModel); ok {
+			savedSiteModel = *model
+		}
+		tx.RowsAffected = 1
+	})
+
+	if _, err := service.RefreshSingleAPIKey(t.Context(), siteID, credentialID); err != nil {
+		t.Fatalf("RefreshSingleAPIKey returned error: %v", err)
+	}
+	if len(createdAPIKeyModels) != 1 {
+		t.Fatalf("createdAPIKeyModels len = %d, want 1", len(createdAPIKeyModels))
+	}
+	akmCaps := siteMustJSONMap(t, createdAPIKeyModels[0].Raw)
+	if !reflect.DeepEqual(akmCaps["supported_endpoint_types"], []any{"anthropic-messages", "openai", "openai-response"}) {
+		t.Fatalf("credential raw endpoints = %s, want catalog endpoints including openai-response", createdAPIKeyModels[0].Raw)
+	}
+	siteCaps := siteMustJSONMap(t, savedSiteModel.Capabilities)
+	if !reflect.DeepEqual(siteCaps["supported_endpoint_types"], []any{"anthropic-messages", "openai", "openai-response"}) {
+		t.Fatalf("site model endpoints = %s, want catalog endpoints including openai-response", savedSiteModel.Capabilities)
+	}
 }

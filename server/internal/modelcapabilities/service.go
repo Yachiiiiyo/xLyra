@@ -16,6 +16,7 @@ type Input struct {
 	Provider         string
 	SiteType         string
 	ModelID          string
+	CanonicalModelID string
 	BaseCapabilities map[string]any
 }
 

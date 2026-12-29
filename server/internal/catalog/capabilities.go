@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"xlyra/server/internal/modelcapabilities"
 	"xlyra/server/internal/store"
@@ -24,7 +26,9 @@ func (s capabilitySource) Lookup(ctx context.Context, input modelcapabilities.In
 	}
 	rawNormalized := NormalizeModelKey(input.ModelID)
 	key := CanonicalModelKeyFromUpstream(input.ModelID)
-	if rawNormalized == "" && key == "" {
+	boundID, boundErr := uuid.Parse(strings.TrimSpace(input.CanonicalModelID))
+	hasBoundID := boundErr == nil && boundID != uuid.Nil
+	if !hasBoundID && rawNormalized == "" && key == "" {
 		return nil, false, nil
 	}
 	repo := store.NewCanonicalModelRepository(s.db.DB())
@@ -32,7 +36,18 @@ func (s capabilitySource) Lookup(ctx context.Context, input modelcapabilities.In
 		model store.CanonicalModel
 		err   = gorm.ErrRecordNotFound
 	)
-	if rawNormalized != "" && rawNormalized != key {
+	if hasBoundID {
+		boundModel, getErr := repo.GetByID(ctx, boundID)
+		if getErr == nil {
+			if boundModel.Status != "archived" {
+				model = boundModel
+				err = nil
+			}
+		} else if !errors.Is(getErr, gorm.ErrRecordNotFound) {
+			return nil, false, getErr
+		}
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) && rawNormalized != "" && rawNormalized != key {
 		rawModel, rawErr := repo.GetByKey(ctx, rawNormalized)
 		if rawErr == nil {
 			if rawModel.Status != "archived" {
@@ -43,7 +58,7 @@ func (s capabilitySource) Lookup(ctx context.Context, input modelcapabilities.In
 			return nil, false, rawErr
 		}
 	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, gorm.ErrRecordNotFound) && (rawNormalized != "" || key != "") {
 		model, err = repo.GetByKey(ctx, key)
 		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && model.Status == "archived") {
 			if _, aliasModel, found, aliasErr := lookupCanonicalAlias(ctx, repo, rawNormalized, key); aliasErr != nil {

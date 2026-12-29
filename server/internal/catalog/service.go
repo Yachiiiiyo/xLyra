@@ -210,6 +210,7 @@ func CanonicalModelKeyFromUpstream(value string) string {
 	tokens = tokens[start:]
 	tokens = trimCanonicalSuffixNoise(tokens)
 	tokens = trimFreeSuffix(tokens)
+	tokens = normalizeDeepSeekVersionTokens(tokens)
 	tokens = trimDeepSeekVariantSuffix(tokens)
 	return strings.Join(tokens, "-")
 }
@@ -224,6 +225,21 @@ func trimFreeSuffix(tokens []string) []string {
 }
 
 var deepSeekBareVersionPattern = regexp.MustCompile(`^[vr]?\d+(\.\d+)*$`)
+var deepSeekMajorVersionPattern = regexp.MustCompile(`^v\d+$`)
+var deepSeekMinorVersionPattern = regexp.MustCompile(`^(0|[1-9]\d?)$`)
+
+func normalizeDeepSeekVersionTokens(tokens []string) []string {
+	if len(tokens) < 3 || tokens[0] != "deepseek" {
+		return tokens
+	}
+	if !deepSeekMajorVersionPattern.MatchString(tokens[1]) || !deepSeekMinorVersionPattern.MatchString(tokens[2]) {
+		return tokens
+	}
+	merged := make([]string, 0, len(tokens)-1)
+	merged = append(merged, tokens[0], tokens[1]+"."+tokens[2])
+	merged = append(merged, tokens[3:]...)
+	return merged
+}
 
 // trimDeepSeekVariantSuffix folds channel/snapshot variants such as
 // "deepseek-v4.1-flash-1017" into the standard "deepseek-v4.1-flash" model. A

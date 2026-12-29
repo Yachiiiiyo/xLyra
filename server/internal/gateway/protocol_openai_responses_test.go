@@ -1485,6 +1485,162 @@ func TestDeepSeekAnthropicThinkingAndToolUseInSameAssistantMessage(t *testing.T)
 	}
 }
 
+func assertNoEmptyAnthropicTextBlocks(t *testing.T, messages []any) {
+	t.Helper()
+	for msgIdx, rawMsg := range messages {
+		msg, ok := rawMsg.(map[string]any)
+		if !ok {
+			continue
+		}
+		blocks, ok := msg["content"].([]any)
+		if !ok {
+			continue
+		}
+		if len(blocks) == 0 {
+			t.Fatalf("messages[%d] has empty content array: %#v", msgIdx, msg)
+		}
+		for blockIdx, rawBlock := range blocks {
+			block, ok := rawBlock.(map[string]any)
+			if !ok {
+				continue
+			}
+			if block["type"] == "text" && rawStringFromAny(block["text"]) == "" {
+				t.Fatalf("messages[%d].content[%d] has empty text block: %#v", msgIdx, blockIdx, msg)
+			}
+			if block["type"] == "tool_result" {
+				if subBlocks, ok := block["content"].([]any); ok {
+					for subIdx, rawSub := range subBlocks {
+						sub, _ := rawSub.(map[string]any)
+						if sub["type"] == "text" && rawStringFromAny(sub["text"]) == "" {
+							t.Fatalf("messages[%d].content[%d].content[%d] has empty text block: %#v", msgIdx, blockIdx, subIdx, block)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestDeepSeekAnthropicResponsesOmitsEmptyTextBlockOnReasoningToolCall(t *testing.T) {
+	t.Parallel()
+
+	canonical, err := canonicalRequestFromOpenAIResponsesPayload(map[string]any{
+		"model": "deepseek-v4-1-flash",
+		"input": []any{
+			map[string]any{"type": "message", "role": "user", "content": "check status"},
+			map[string]any{
+				"type":    "reasoning",
+				"summary": []any{map[string]any{"type": "summary_text", "text": "inspect tool output"}},
+			},
+			map[string]any{"type": "function_call", "call_id": "call_1", "name": "lookup", "arguments": `{"q":"a"}`},
+			map[string]any{"type": "function_call_output", "call_id": "call_1", "output": "ok"},
+		},
+	}, "deepseek-v4-1-flash")
+	if err != nil {
+		t.Fatalf("canonicalRequestFromOpenAIResponsesPayload returned error: %v", err)
+	}
+
+	protocol := newAnthropicMessagesProtocolAdapter(canonicalProtocolOpenAIResponses)
+	payload, err := protocol.BuildUpstreamPayload(gatewayRequest{
+		DownstreamPath: gatewayEndpointResponses,
+		Canonical:      &canonical,
+	}, routeengine.Candidate{
+		Site:  routeengine.CandidateSite{SiteType: "openai", BaseURL: "https://relay.example.com"},
+		Model: routeengine.CandidateModel{UpstreamName: "deepseek-v4-1-flash"},
+	})
+	if err != nil {
+		t.Fatalf("BuildUpstreamPayload returned error: %v", err)
+	}
+
+	messages := payload["messages"].([]any)
+	assertNoEmptyAnthropicTextBlocks(t, messages)
+	if len(messages) != 3 {
+		t.Fatalf("messages len = %d, want 3: %#v", len(messages), messages)
+	}
+	assistant := messages[1].(map[string]any)
+	content := assistant["content"].([]any)
+	if len(content) != 2 || content[0].(map[string]any)["type"] != "thinking" || content[1].(map[string]any)["type"] != "tool_use" {
+		t.Fatalf("assistant content = %#v, want [thinking, tool_use] without empty text block", content)
+	}
+}
+
+func TestAnthropicResponsesOmitsEmptyTextAndToolResultTextBlocks(t *testing.T) {
+	t.Parallel()
+
+	canonical, err := canonicalRequestFromOpenAIResponsesPayload(map[string]any{
+		"model": "deepseek-v4.1-flash",
+		"input": []any{
+			map[string]any{"type": "message", "role": "user", "content": ""},
+			map[string]any{"type": "message", "role": "user", "content": "start"},
+			map[string]any{
+				"type":    "reasoning",
+				"summary": []any{map[string]any{"type": "summary_text", "text": "plan"}},
+			},
+			map[string]any{
+				"type":    "message",
+				"role":    "assistant",
+				"content": []any{map[string]any{"type": "output_text", "text": ""}},
+			},
+			map[string]any{"type": "function_call", "call_id": "call_1", "name": "lookup", "arguments": `{}`},
+			map[string]any{
+				"type":    "function_call_output",
+				"call_id": "call_1",
+				"output":  []any{map[string]any{"type": "text", "text": ""}},
+			},
+			map[string]any{
+				"type": "message",
+				"role": "assistant",
+				"content": []any{
+					map[string]any{"type": "output_text", "text": ""},
+					map[string]any{"type": "output_text", "text": "done"},
+				},
+			},
+		},
+	}, "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatalf("canonicalRequestFromOpenAIResponsesPayload returned error: %v", err)
+	}
+
+	domesticProtocol := newAnthropicMessagesProtocolAdapter(canonicalProtocolOpenAIResponses)
+	domesticPayload, err := domesticProtocol.BuildUpstreamPayload(gatewayRequest{
+		DownstreamPath: gatewayEndpointResponses,
+		Canonical:      &canonical,
+	}, routeengine.Candidate{
+		Site:  routeengine.CandidateSite{SiteType: "openai", BaseURL: "https://relay.example.com"},
+		Model: routeengine.CandidateModel{UpstreamName: "deepseek-v4.1-flash"},
+	})
+	if err != nil {
+		t.Fatalf("domestic BuildUpstreamPayload returned error: %v", err)
+	}
+	domesticMessages := domesticPayload["messages"].([]any)
+	assertNoEmptyAnthropicTextBlocks(t, domesticMessages)
+	if len(domesticMessages) != 4 {
+		t.Fatalf("domestic messages len = %d, want 4: %#v", len(domesticMessages), domesticMessages)
+	}
+	finalAssistantContent := domesticMessages[3].(map[string]any)["content"].([]any)
+	if len(finalAssistantContent) != 1 || finalAssistantContent[0].(map[string]any)["text"] != "done" {
+		t.Fatalf("final assistant content = %#v, want single non-empty text block", finalAssistantContent)
+	}
+
+	nativeProtocol := newAnthropicMessagesProtocolAdapter(canonicalProtocolOpenAIResponses)
+	nativePayload, err := nativeProtocol.BuildUpstreamPayload(gatewayRequest{
+		DownstreamPath: gatewayEndpointResponses,
+		Canonical:      &canonical,
+	}, routeengine.Candidate{
+		Site:  routeengine.CandidateSite{SiteType: "anthropic", BaseURL: "https://api.example.com"},
+		Model: routeengine.CandidateModel{UpstreamName: "claude-sonnet-4-5"},
+	})
+	if err != nil {
+		t.Fatalf("native BuildUpstreamPayload returned error: %v", err)
+	}
+	nativeMessages := nativePayload["messages"].([]any)
+	assertNoEmptyAnthropicTextBlocks(t, nativeMessages)
+	nativeAssistantContent := nativeMessages[1].(map[string]any)["content"].([]any)
+	if len(nativeAssistantContent) != 1 || nativeAssistantContent[0].(map[string]any)["type"] != "tool_use" {
+		t.Fatalf("native assistant content = %#v, want [tool_use] without empty text block", nativeAssistantContent)
+	}
+}
+
 func TestProviderAnthropicResponsesOmitsUnpairedToolCalls(t *testing.T) {
 	t.Parallel()
 

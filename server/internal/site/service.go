@@ -1301,6 +1301,8 @@ func (s *Service) syncModelsLocked(ctx context.Context, siteID uuid.UUID) (SyncR
 	recoverableKeyError := error(nil)
 	apiKeyStateRepo := store.NewSiteAPIKeyStateRepository(s.db.DB())
 	credentialRepo := store.NewSiteCredentialRepository(s.db.DB())
+	var manualBindings map[string]string
+	manualBindingsLoaded := false
 	for _, apiKey := range apiKeys {
 		autoDisabledCredential := boolFromMeta(apiKey.Meta, credentialMetaAutoDisabledByRefresh, false)
 		if !apiKey.Enabled && !(siteAutoDisabledByRefresh(site) && autoDisabledCredential) {
@@ -1417,8 +1419,12 @@ func (s *Service) syncModelsLocked(ctx context.Context, siteID uuid.UUID) (SyncR
 			keyName = apiKey.MaskedSecret
 		}
 		disabledModels := stringSetFromAny(apiKey.Meta["disabled_models"])
+		if !manualBindingsLoaded && modelcapabilities.UsesModelNameEndpointInference(site.SiteType) {
+			manualBindings = s.manualCanonicalIDsByModelName(ctx, site.ID)
+			manualBindingsLoaded = true
+		}
 		for _, model := range models {
-			model = s.enrichModelCapabilities(ctx, site, model)
+			model = s.enrichModelCapabilitiesWithBinding(ctx, site, model, manualBindings[model.UpstreamName])
 			modelEnabled := true
 			if _, disabled := disabledModels[model.UpstreamName]; disabled {
 				modelEnabled = false
@@ -2754,11 +2760,32 @@ func coalesceModelCapabilities(existing adapter.Model, next adapter.Model, keyNa
 }
 
 func (s *Service) enrichModelCapabilities(ctx context.Context, site store.Site, model adapter.Model) adapter.Model {
-	model = s.enrichModelCapabilitiesBase(ctx, site, model)
+	return s.enrichModelCapabilitiesWithBinding(ctx, site, model, "")
+}
+
+func (s *Service) enrichModelCapabilitiesWithBinding(ctx context.Context, site store.Site, model adapter.Model, canonicalModelID string) adapter.Model {
+	model = s.enrichModelCapabilitiesBase(ctx, site, model, canonicalModelID)
 	return s.applyModelMetadataPlugins(ctx, site, model)
 }
 
-func (s *Service) enrichModelCapabilitiesBase(ctx context.Context, site store.Site, model adapter.Model) adapter.Model {
+func (s *Service) manualCanonicalIDsByModelName(ctx context.Context, siteID uuid.UUID) map[string]string {
+	if s == nil || s.db == nil || s.db.DB() == nil || siteID == uuid.Nil {
+		return nil
+	}
+	models, err := store.NewSiteModelRepository(s.db.DB()).ListBySite(ctx, siteID)
+	if err != nil || len(models) == 0 {
+		return nil
+	}
+	bindings := make(map[string]string)
+	for _, model := range models {
+		if model.MatchSource == "manual" && model.CanonicalID.Valid && model.CanonicalID.UUID != uuid.Nil {
+			bindings[model.UpstreamName] = model.CanonicalID.UUID.String()
+		}
+	}
+	return bindings
+}
+
+func (s *Service) enrichModelCapabilitiesBase(ctx context.Context, site store.Site, model adapter.Model, canonicalModelID string) adapter.Model {
 	model = applyModelNameEndpointTypes(site, model)
 	if s == nil || s.modelCaps == nil {
 		return model
@@ -2776,6 +2803,7 @@ func (s *Service) enrichModelCapabilitiesBase(ctx context.Context, site store.Si
 		Provider:         provider,
 		SiteType:         site.SiteType,
 		ModelID:          model.UpstreamName,
+		CanonicalModelID: canonicalModelID,
 		BaseCapabilities: model.Capabilities,
 	})
 	if len(result.Capabilities) == 0 {

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"xlyra/server/internal/modelcapabilities"
 	"xlyra/server/internal/store"
@@ -111,5 +112,84 @@ func TestCatalogCapabilitiesPreferActivePrefixedCanonicalModel(t *testing.T) {
 	})
 	if snapshot.Capabilities["name"] != "DeepSeek V4.1 Flash" {
 		t.Fatalf("archived snapshot fallback name = %#v, want DeepSeek V4.1 Flash", snapshot.Capabilities["name"])
+	}
+}
+
+func TestCatalogCapabilitiesHonorCanonicalModelIDAndHyphenVersion(t *testing.T) {
+	t.Parallel()
+
+	activeID := uuid.New()
+	archivedID := uuid.New()
+	models := []store.CanonicalModel{
+		{
+			ID:                     activeID,
+			ModelKey:               "deepseek-v4.1-flash",
+			DisplayName:            "DeepSeek V4.1 Flash",
+			Status:                 "active",
+			Capabilities:           store.JSON(`{"reasoning":true}`),
+			SupportedEndpointTypes: store.JSON(`["openai","openai-response","anthropic-messages"]`),
+		},
+		{
+			ID:                     archivedID,
+			ModelKey:               "deepseek-v4-1-flash",
+			DisplayName:            "Archived Variant",
+			Status:                 "archived",
+			Capabilities:           store.JSON(`{}`),
+			SupportedEndpointTypes: store.JSON(`[]`),
+		},
+	}
+
+	service := catalogServiceWithQueryCallback(t, func(tx *gorm.DB) {
+		switch dest := tx.Statement.Dest.(type) {
+		case *store.CanonicalModel:
+			id, _ := extractUUIDClause(tx, "id")
+			for _, m := range models {
+				if m.ID == id {
+					*dest = m
+					tx.RowsAffected = 1
+					return
+				}
+			}
+			tx.AddError(gorm.ErrRecordNotFound)
+		case *[]store.CanonicalModel:
+			*dest = append([]store.CanonicalModel(nil), models...)
+			tx.RowsAffected = int64(len(*dest))
+		}
+	})
+
+	caps := NewCapabilityService(service.db)
+
+	bound := caps.Enrich(t.Context(), modelcapabilities.Input{
+		Provider:         "openai",
+		SiteType:         "openai",
+		ModelID:          "custom-vip-alias",
+		CanonicalModelID: activeID.String(),
+		BaseCapabilities: map[string]any{
+			"source":                   "upstream",
+			"supported_endpoint_types": []string{"openai", "anthropic-messages"},
+		},
+	})
+	if got := bound.Capabilities["supported_endpoint_types"]; !reflect.DeepEqual(got, []string{"anthropic-messages", "openai", "openai-response"}) {
+		t.Fatalf("manual bound endpoints = %#v, want catalog endpoints", got)
+	}
+	if bound.Capabilities["name"] != "DeepSeek V4.1 Flash" {
+		t.Fatalf("manual bound name = %#v, want DeepSeek V4.1 Flash", bound.Capabilities["name"])
+	}
+
+	hyphen := caps.Enrich(t.Context(), modelcapabilities.Input{
+		Provider:         "openai",
+		SiteType:         "openai",
+		ModelID:          "deepseek-v4-1-flash",
+		CanonicalModelID: archivedID.String(),
+		BaseCapabilities: map[string]any{
+			"source":                   "upstream",
+			"supported_endpoint_types": []string{"openai", "anthropic-messages"},
+		},
+	})
+	if got := hyphen.Capabilities["supported_endpoint_types"]; !reflect.DeepEqual(got, []string{"anthropic-messages", "openai", "openai-response"}) {
+		t.Fatalf("hyphen version endpoints = %#v, want deepseek-v4.1-flash catalog endpoints", got)
+	}
+	if hyphen.Capabilities["name"] != "DeepSeek V4.1 Flash" {
+		t.Fatalf("hyphen version name = %#v, want DeepSeek V4.1 Flash", hyphen.Capabilities["name"])
 	}
 }

@@ -574,9 +574,11 @@ func (s *Service) refreshCapabilityState(ctx context.Context, item store.Site, m
 	}
 
 	if modelcapabilities.UsesModelNameEndpointInference(item.SiteType) {
+		manualBindings := s.manualCanonicalIDsByModelName(ctx, item.ID)
 		for keyIndex := range refreshedKeys {
 			for modelIndex := range refreshedKeys[keyIndex].models {
-				refreshedKeys[keyIndex].models[modelIndex].model = s.enrichModelCapabilities(ctx, item, refreshedKeys[keyIndex].models[modelIndex].model)
+				model := refreshedKeys[keyIndex].models[modelIndex].model
+				refreshedKeys[keyIndex].models[modelIndex].model = s.enrichModelCapabilitiesWithBinding(ctx, item, model, manualBindings[model.UpstreamName])
 			}
 		}
 	}
@@ -1441,8 +1443,17 @@ func (s *Service) RefreshSingleAPIKey(ctx context.Context, siteID uuid.UUID, cre
 	storedModels := []store.SiteAPIKeyModel{}
 	if modelsSynced {
 		adapterModels := make([]adapter.Model, 0, len(models))
+		enrich := modelcapabilities.UsesModelNameEndpointInference(site.SiteType)
+		var manualBindings map[string]string
+		if enrich {
+			manualBindings = s.manualCanonicalIDsByModelName(ctx, siteID)
+		}
 		for _, item := range models {
-			adapterModels = append(adapterModels, item.model)
+			model := item.model
+			if enrich {
+				model = s.enrichModelCapabilitiesWithBinding(ctx, site, model, manualBindings[model.UpstreamName])
+			}
+			adapterModels = append(adapterModels, model)
 		}
 		storedModels, err = upsertCredentialAPIKeyModels(ctx, apiKeyModelRepo, siteID, credentialID, adapterModels, now)
 		if err != nil {
@@ -1507,6 +1518,10 @@ func (s *Service) syncSiteModelsFromAPIKeyState(ctx context.Context, siteID uuid
 	}
 
 	isCodex := strings.EqualFold(strings.TrimSpace(siteType), "codex")
+	var manualBindings map[string]string
+	if strings.TrimSpace(siteType) != "" && modelcapabilities.UsesModelNameEndpointInference(siteType) && len(activeModelNames) > 0 {
+		manualBindings = s.manualCanonicalIDsByModelName(ctx, siteID)
+	}
 	siteModels := make([]store.SiteModel, 0, len(activeModelNames))
 	for name := range activeModelNames {
 		capabilities := []byte(`{}`)
@@ -1523,10 +1538,17 @@ func (s *Service) syncSiteModelsFromAPIKeyState(ctx context.Context, siteID uuid
 				return nil, fmt.Errorf("resolve OpenCode Go model capabilities for %q: %w", name, capabilityErr)
 			}
 		} else if strings.TrimSpace(siteType) != "" && modelcapabilities.UsesModelNameEndpointInference(siteType) {
-			model := applyModelNameEndpointTypes(store.Site{SiteType: siteType, BaseURL: siteBaseURL}, adapter.Model{
+			baseCapabilities := map[string]any{}
+			if len(rawCapabilitiesByModel[name]) > 0 {
+				_ = json.Unmarshal(rawCapabilitiesByModel[name], &baseCapabilities)
+			}
+			delete(baseCapabilities, "endpoint_override")
+			delete(baseCapabilities, "manual")
+			model := s.enrichModelCapabilitiesWithBinding(ctx, store.Site{ID: siteID, SiteType: siteType, BaseURL: siteBaseURL}, adapter.Model{
 				UpstreamName: name,
 				DisplayName:  name,
-			})
+				Capabilities: baseCapabilities,
+			}, manualBindings[name])
 			var marshalErr error
 			capabilities, marshalErr = json.Marshal(model.Capabilities)
 			if marshalErr != nil {
@@ -2071,9 +2093,13 @@ func (s *Service) syncSiteModelsFromAdapterModels(ctx context.Context, site stor
 
 	siteModels := make([]store.SiteModel, 0, len(models))
 	seenNames := make([]string, 0, len(models))
+	var manualBindings map[string]string
+	if modelcapabilities.UsesModelNameEndpointInference(site.SiteType) {
+		manualBindings = s.manualCanonicalIDsByModelName(ctx, site.ID)
+	}
 
 	for _, model := range models {
-		model = s.enrichModelCapabilities(ctx, site, model)
+		model = s.enrichModelCapabilitiesWithBinding(ctx, site, model, manualBindings[model.UpstreamName])
 
 		capabilities, err := json.Marshal(model.Capabilities)
 		if err != nil {

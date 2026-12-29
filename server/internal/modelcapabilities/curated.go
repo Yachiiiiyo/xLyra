@@ -181,6 +181,8 @@ func curatedEndpointTypesForModel(modelID string) []string {
 		return []string{"openai-image"}
 	case isCuratedEmbeddingModel(modelID):
 		return []string{"openai-embedding"}
+	case isDeepSeekResponsesModel(modelID):
+		return []string{"openai", "openai-response", "anthropic-messages"}
 	case hasAnyPrefix(modelID, "claude-"):
 		return []string{"anthropic-messages"}
 	case modelID == "codex-auto-review":
@@ -196,6 +198,38 @@ func curatedEndpointTypesForModel(modelID string) []string {
 	default:
 		return nil
 	}
+}
+
+func isDeepSeekResponsesModel(modelID string) bool {
+	modelID = normalizeModelID(modelID)
+	if idx := strings.LastIndex(modelID, "/"); idx >= 0 {
+		modelID = modelID[idx+1:]
+	}
+	if idx := strings.Index(modelID, "deepseek-"); idx >= 0 {
+		modelID = modelID[idx:]
+	} else {
+		return false
+	}
+	if modelID == "deepseek-flash" || strings.HasPrefix(modelID, "deepseek-flash-") {
+		return true
+	}
+	const prefix = "deepseek-v"
+	if !strings.HasPrefix(modelID, prefix) {
+		return false
+	}
+	rest := modelID[len(prefix):]
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return false
+	}
+	major, err := strconv.Atoi(rest[:end])
+	if err != nil {
+		return false
+	}
+	return major >= 4
 }
 
 func isMiMoV25TTSModel(modelID string) bool {

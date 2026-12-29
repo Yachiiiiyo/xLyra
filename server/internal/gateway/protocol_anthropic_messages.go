@@ -826,9 +826,6 @@ func encodeCanonicalMessagesAsAnthropicMessages(messages []canonicalMessage, req
 			droppedUnsignedThinking := requireSignedThinking && len(anthropicThinkingBlocksFromCanonical(message.Thinking)) > 0 && len(thinkingBlocks) == 0
 			blocks := encodeCanonicalContentAsAnthropic(message.Content)
 			if len(message.ToolCalls) > 0 {
-				if len(message.Content) == 0 {
-					blocks = nil
-				}
 				next, toolUseBlocks, toolResultBlocks := encodeCanonicalMessageToolCallRoundTrip(messages, i)
 				if len(toolUseBlocks) > 0 {
 					blocks = append(thinkingBlocks, blocks...)
@@ -847,10 +844,13 @@ func encodeCanonicalMessagesAsAnthropicMessages(messages []canonicalMessage, req
 			}
 			if role == "assistant" {
 				blocks = append(thinkingBlocks, blocks...)
-				if droppedUnsignedThinking && anthropicAssistantContentEmpty(blocks) {
+				if len(blocks) == 0 || (droppedUnsignedThinking && anthropicAssistantContentEmpty(blocks)) {
 					i++
 					continue
 				}
+			} else if len(blocks) == 0 {
+				i++
+				continue
 			}
 			out = append(out, map[string]any{"role": role, "content": blocks})
 			i++
@@ -992,7 +992,11 @@ func anthropicToolResultBlocksValid(blocks []any) bool {
 			return false
 		}
 		switch strings.TrimSpace(anyString(block["type"])) {
-		case "text", "image":
+		case "text":
+			if rawStringFromAny(block["text"]) == "" {
+				return false
+			}
+		case "image":
 		default:
 			return false
 		}
@@ -1047,7 +1051,7 @@ func anthropicContentHasMeaningfulText(blocks []any) bool {
 
 func encodeCanonicalContentAsAnthropic(parts []canonicalContentPart) []any {
 	if len(parts) == 0 {
-		return []any{map[string]any{"type": "text", "text": ""}}
+		return nil
 	}
 	out := make([]any, 0, len(parts))
 	for _, part := range parts {
@@ -1071,12 +1075,18 @@ func encodeCanonicalContentAsAnthropic(parts []canonicalContentPart) []any {
 			}
 			out = append(out, block)
 		default:
+			if part.Text == "" {
+				continue
+			}
 			block := map[string]any{"type": "text", "text": part.Text}
 			if part.CacheControl != nil {
 				block["cache_control"] = part.CacheControl
 			}
 			out = append(out, block)
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
