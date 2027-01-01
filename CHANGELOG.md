@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.21.3](https://github.com/Yachiiiiyo/xLyra/compare/v1.21.2...v1.21.3) (2027-01-02)
+
+本版本正式扩展 Google Gemini 多平台接入能力，统一支持 Google AI Studio、Vertex AI（Google Cloud 项目）与 Vertex AI Express Mode，并配套模型自动探测与站点批量加模面板；同时新增站点级并发排队等待与最小请求间隔限速，并优化 Google Gemini `429` 限流冷却与退避重排，显著提升连续 Agent 调用的稳定性。
+
+### Features
+
+* ✨ Google Gemini 多平台接入（AI Studio / Vertex AI / Express Mode）：`google_gemini` 站点类型新增接入平台选择，支持配置 API 版本、Project ID 与区域（Location）并实时预览生效端点；Vertex AI 支持粘贴 Service Account JSON（自动签发并缓存 OAuth2 Token，未填 Project ID 时自动提取）或直接填入 Bearer Access Token；模型发现支持 AI Studio 分页拉取与 Vertex AI 列表拉取，在 Express Mode 或列表接口不可用时通过免费的 `:countTokens` 自动并发探测可用模型，并同步适配网关转发与模型诊断
+* ✨ 站点模型批量勾选添加：新增 `POST /api/v1/sites/{siteID}/models/batch` 接口与站点「模型」面板的「批量勾选」模式，支持按名称搜索、切换「仅 Google 候选 / 全部活跃模型」、全选可见与已添加状态标记，一键批量创建并绑定站点模型与凭据
+* ✨ 站点并发排队与请求限速：站点表单新增「并发与限速」配置区，支持按站点设置最大并发、单 Key 最大并发、并发排队等待时长（`concurrency_wait_timeout_ms`，`1–120000` ms）与最小请求间隔（`min_request_interval_ms`，`1–60000` ms），平滑突发及连续 Agent 请求；排队超时返回 `upstream_concurrency_wait_timeout`，不触发路由冷却也不计入无响应连败
+
+### Bug Fixes
+
+* 🐛 优化 Google Gemini `429 RESOURCE_EXHAUSTED` 限流冷却与退避重试：支持解析 Google 错误详情中的 protobuf `retryDelay` 字段；非密钥或账号配额耗尽的通用 `429` 改为模型级半开冷却（`google_rate_limited`，默认 15 秒或按上游退避提示钳制，不升级退避、不扩大至整把 Key）并纳入 2/4/8 秒退避重新选路，减少短时突发限流对多轮对话与 Agent 任务的中断
+
 ## [1.21.2](https://github.com/Yachiiiiyo/xLyra/compare/v1.21.1...v1.21.2) (2026-12-30)
 
 ### Bug Fixes
