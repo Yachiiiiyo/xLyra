@@ -57,7 +57,9 @@ func (f *roundFailures) add(candidate routeengine.Candidate, result gatewayAttem
 		if !rateLimitWaitable {
 			return
 		}
-		hint = max(verdict.Cooldown.Duration, upstreamRateLimitDefaultWait)
+		if verdict.Scope != verdictScopeSiteModel {
+			hint = max(verdict.Cooldown.Duration, upstreamRateLimitDefaultWait)
+		}
 	} else if !verdict.Transient {
 		return
 	}

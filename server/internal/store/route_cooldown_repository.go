@@ -40,6 +40,7 @@ const (
 	CooldownReasonUpstreamStreamUnstable            = "upstream_stream_unstable"
 	CooldownReasonUpstreamCredentialUnauthorized    = "upstream_credential_unauthorized"
 	CooldownReasonUpstreamCredentialLimited         = "upstream_credential_limited"
+	CooldownReasonGoogleRateLimited                 = "google_rate_limited"
 	CooldownReasonUpstreamInsufficientBalance       = "upstream_insufficient_balance"
 	CooldownReasonUpstreamSubscriptionLimitExceeded = "upstream_subscription_limit_exceeded"
 	CooldownReasonOpenCodeGoUsageLimitReached       = "opencode_go_usage_limit_reached"

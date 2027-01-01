@@ -18,6 +18,7 @@ const (
 	upstreamNoResponseCooldownAttemptLimit = 20
 
 	transientCooldownBaseDuration     = 30 * time.Second
+	googleRateLimitedCooldownBaseDuration = 15 * time.Second
 	transientCooldownMaxDuration      = 5 * time.Minute
 	transientCooldownEscalationWindow = 30 * time.Minute
 
@@ -226,6 +227,13 @@ func openCodeGoUsageLimitCooldownDuration(result gatewayAttemptResult) time.Dura
 	return transientCooldownBaseDuration
 }
 
+func googleRateLimitedCooldownDuration(retryAfterSeconds int64) time.Duration {
+	if retryAfterSeconds <= 0 {
+		return googleRateLimitedCooldownBaseDuration
+	}
+	return rateLimitedCooldownDuration(retryAfterSeconds)
+}
+
 func rateLimitedCooldownDuration(retryAfterSeconds int64) time.Duration {
 	if retryAfterSeconds <= 0 {
 		return transientCooldownBaseDuration
@@ -357,7 +365,7 @@ func escalatableModelCooldown(input routeengine.CooldownInput, result gatewayAtt
 		return false
 	}
 	switch input.Reason {
-	case store.CooldownReasonUpstreamModelNotFound, "upstream_no_response", "codex_model_capacity":
+	case store.CooldownReasonUpstreamModelNotFound, "upstream_no_response", "codex_model_capacity", store.CooldownReasonGoogleRateLimited:
 		return false
 	}
 	return true

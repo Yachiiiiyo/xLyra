@@ -124,6 +124,30 @@
       "baseUrl": "站点地址",
       "baseUrlPlaceholder": "https://api.example.com",
       "baseUrlBuiltinHint": "留空使用内置官方地址：{{url}}",
+      "geminiPlatform": "接入平台",
+      "geminiPlatforms": {
+        "ai_studio": "Google AI Studio",
+        "vertex_express": "Vertex AI Express Mode",
+        "vertex_ai": "Vertex AI（Google Cloud 项目）"
+      },
+      "geminiPlatformDesc": {
+        "ai_studio": "使用 Gemini Developer API（generativelanguage.googleapis.com）和 API Key 接入。",
+        "vertex_express": "使用 Vertex AI 全局简化端点（aiplatform.googleapis.com/v1/publishers/google）和 API Key 接入。",
+        "vertex_ai": "使用 Google Cloud 项目级 Vertex AI 端点和 OAuth2 Bearer Token 或 Service Account JSON 接入。"
+      },
+      "geminiApiVersion": "API 版本",
+      "geminiApiVersionDefault": "默认（{{version}}）",
+      "geminiApiVersionHint": "留空使用所选平台的默认版本；如使用自定义代理路径可保持默认。",
+      "geminiProjectId": "项目 ID（Project ID）",
+      "geminiProjectIdPlaceholder": "your-gcp-project-id",
+      "geminiProjectIdHint": "Vertex AI 路径中的 projects/{project}；若站点地址已含完整项目路径或凭证为 Service Account JSON，可留空。",
+      "geminiLocation": "区域（Location）",
+      "geminiLocationHint": "默认 global，也可填写 us-central1、europe-west4 等区域。",
+      "geminiEndpointPreview": "生效生成端点预览",
+      "geminiVertexExpressHint": "保存或刷新时将通过免费的 :countTokens 自动并发探测该 Key 真正可用的 Gemini 模型；未探测到的模型可在「模型」面板中批量勾选或手动添加。",
+      "geminiVertexCredential": "Vertex AI 凭证（Service Account JSON 或 Access Token）",
+      "geminiVertexCredentialPlaceholder": "粘贴 Service Account JSON，或直接填入 OAuth2 Bearer Access Token",
+      "geminiVertexCredentialHint": "传入 Service Account JSON 时会自动签发并缓存 OAuth2 Token。",
       "baseUrlBuiltinDomesticHint": "留空使用内置国内区官方地址：{{url}}；如需国际区或其他区域，填写对应 Base URL，协议路径由系统自动处理。",
       "baseUrlOptionalHint": "留空使用内置官方地址。",
       "apiKey": "上游 API Key",
@@ -175,7 +199,17 @@
       "headerValuePlaceholder": "Header 值",
       "quotaProbe": "上游程序类型（余额探测）",
       "quotaProbeDesc": "选择该站点背后实际运行的程序，网关将按其接口定期探测各凭证的可用余额并展示。仅适用于 API Key 凭证的站点。",
-      "quotaProbeNone": "不探测"
+      "quotaProbeNone": "不探测",
+      "throttlingSection": "并发与限速",
+      "throttlingSectionDesc": "用于平滑连续 Agent 调用；留空表示不限制。单 Key Vertex Express 建议设并发 1、排队 30000 ms、间隔 3000-6000 ms。",
+      "maxConcurrency": "站点最大并发",
+      "maxConcurrencyHint": "整个站点同时进行的上游请求上限。",
+      "maxCredentialConcurrency": "单 Key 最大并发",
+      "maxCredentialConcurrencyHint": "单把凭证同时进行的上游请求上限。",
+      "concurrencyWaitTimeoutMs": "并发排队等待（ms）",
+      "concurrencyWaitTimeoutMsHint": "达到并发上限后最多排队等待时长（1-120000）。",
+      "minRequestIntervalMs": "最小请求间隔（ms）",
+      "minRequestIntervalMsHint": "同一凭证/站点相邻请求的最小发车间隔（1-60000）。"
     },
     "categories": {
       "official": "官方接入",
@@ -186,7 +220,7 @@
       "opencode_go": "OpenCode Go 套餐 API Key 接入",
       "openai": "OpenAI 平台 API Key 接入",
       "anthropic": "Anthropic Messages API Key 接入",
-      "google_gemini": "Google AI Studio API Key 接入",
+      "google_gemini": "Google AI Studio / Vertex AI 接入",
       "deepseek": "DeepSeek 平台 API Key 接入",
       "minimax": "MiniMax 平台 API Key 接入",
       "xiaomi_mimo": "小米 MiMo API Key 接入",
@@ -211,7 +245,11 @@
       "userIdNumeric": "用户 ID 需要是数字",
       "headerNameRequired": "请输入 Header 名",
       "responsesToolRequired": "兼容模式下至少选择一个禁用工具",
-      "urlContainsV1": "地址无需包含 /v1，系统会自动追加"
+      "urlContainsV1": "地址无需包含 /v1，系统会自动追加",
+      "geminiProjectIdRequired": "Vertex AI 项目模式需填写 Project ID，或在站点地址中包含 projects/{project}/locations/{location}",
+      "positiveInteger": "请输入大于等于 1 的整数",
+      "concurrencyWaitTimeoutRange": "请输入 1 到 120000 之间的整数",
+      "minRequestIntervalRange": "请输入 1 到 60000 之间的整数"
     },
     "actions": {
       "save": "保存修改",
@@ -505,7 +543,18 @@
       "emptyOptions": "暂无选项",
       "enabled": "启用模型",
       "cancel": "取消",
-      "submit": "创建"
+      "submit": "创建",
+      "modeSingle": "单个添加",
+      "modeBatch": "批量勾选",
+      "batchSearchPlaceholder": "搜索模型名称或显示名...",
+      "batchFilterGoogleOnly": "仅 Google 候选",
+      "batchFilterAll": "全部活跃模型",
+      "batchSelectAll": "全选可见",
+      "batchClear": "清空选择",
+      "batchAlreadyAdded": "已添加",
+      "batchSelectedCount": "已选择 {{count}} 个模型",
+      "batchEmpty": "没有可选的模型",
+      "batchSubmit": "批量添加 ({{count}})"
     },
     "keyDisabled": "停用",
     "collapseKey": "折叠 {{name}}",
@@ -527,6 +576,7 @@
       "updateFailed": "模型更新失败",
       "createFailed": "模型创建失败",
       "createSuccess": "模型已创建",
+      "batchCreateSuccess": "已批量添加 {{count}} 个模型",
       "deleteFailed": "模型删除失败",
       "deleteSuccess": "模型已删除"
     }

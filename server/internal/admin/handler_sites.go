@@ -132,7 +132,7 @@ func (h Handler) CreateSite(w http.ResponseWriter, r *http.Request) {
 	}
 
 	baseURL := payload.BaseURL
-	if strings.TrimSpace(baseURL) == "" {
+	if strings.TrimSpace(baseURL) == "" && !strings.EqualFold(strings.TrimSpace(payload.SiteType), "google_gemini") {
 		baseURL = gateway.OfficialBaseURLForProvider(payload.SiteType)
 	}
 
@@ -188,7 +188,7 @@ func (h Handler) UpdateSite(w http.ResponseWriter, r *http.Request) {
 	}
 
 	baseURL := payload.BaseURL
-	if strings.TrimSpace(baseURL) == "" {
+	if strings.TrimSpace(baseURL) == "" && !strings.EqualFold(strings.TrimSpace(payload.SiteType), "google_gemini") {
 		baseURL = gateway.OfficialBaseURLForProvider(payload.SiteType)
 	}
 
@@ -734,6 +734,73 @@ func (h Handler) CreateSiteModel(w http.ResponseWriter, r *http.Request) {
 
 	h.invalidateGatewayModelsCache()
 	h.writeResource(w, http.StatusCreated, "model", siteModelPayload(model))
+}
+
+func (h Handler) CreateSiteModelsBatch(w http.ResponseWriter, r *http.Request) {
+	siteID, ok := siteIDParam(w, r)
+	if !ok {
+		return
+	}
+
+	var payload struct {
+		Items []struct {
+			UpstreamModelName      string   `json:"upstream_model_name"`
+			CanonicalModelID       string   `json:"canonical_model_id"`
+			SupportedEndpointTypes []string `json:"supported_endpoint_types"`
+			SiteCredentialIDs      []string `json:"site_credential_ids"`
+			Enabled                *bool    `json:"enabled"`
+		} `json:"items"`
+	}
+	if !h.decodeJSON(w, r, &payload) {
+		return
+	}
+	if len(payload.Items) == 0 {
+		h.writeError(w, r, http.StatusBadRequest, "invalid_site_models", "items is required")
+		return
+	}
+
+	params := make([]sitepkg.CreateManualSiteModelParams, 0, len(payload.Items))
+	for _, item := range payload.Items {
+		canonicalID, err := uuid.Parse(strings.TrimSpace(item.CanonicalModelID))
+		if err != nil {
+			h.writeError(w, r, http.StatusBadRequest, "invalid_canonical_model_id", "canonical_model_id must be a valid UUID")
+			return
+		}
+		credentialIDs, ok := parseUUIDList(w, r, item.SiteCredentialIDs, "invalid_site_credential_id", "site_credential_id")
+		if !ok {
+			return
+		}
+		enabled := true
+		if item.Enabled != nil {
+			enabled = *item.Enabled
+		}
+		params = append(params, sitepkg.CreateManualSiteModelParams{
+			SiteID:                 siteID,
+			UpstreamModelName:      item.UpstreamModelName,
+			CanonicalModelID:       canonicalID,
+			SupportedEndpointTypes: item.SupportedEndpointTypes,
+			SiteCredentialIDs:      credentialIDs,
+			Enabled:                enabled,
+		})
+	}
+
+	models, err := h.sites.CreateManualSiteModels(r.Context(), siteID, params)
+	if err != nil {
+		h.writeError(w, r, http.StatusBadRequest, "site_models_batch_create_failed", err.Error())
+		return
+	}
+
+	items := make([]map[string]any, 0, len(models))
+	for _, model := range models {
+		items = append(items, siteModelPayload(model))
+	}
+	h.invalidateGatewayModelsCache()
+	h.writePayload(w, http.StatusCreated, map[string]any{
+		"items": items,
+		"meta": map[string]any{
+			"count": len(items),
+		},
+	})
 }
 
 func (h Handler) DeleteSiteModel(w http.ResponseWriter, r *http.Request) {

@@ -1,10 +1,14 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
+
+	"xlyra/server/internal/adapter"
+	sitepkg "xlyra/server/internal/site"
 )
 
 const googleGatewayUserAgent = "xLyra/1.0 (Gemini-API)"
@@ -14,14 +18,47 @@ func isGoogleSite(siteType string) bool {
 }
 
 func applyGoogleGatewayHeaders(req *http.Request, apiKey string) {
-	if trimmed := strings.TrimSpace(apiKey); trimmed != "" {
-		req.Header.Set("x-goog-api-key", trimmed)
-	} else {
+	applyGoogleGatewayHeadersForConfig(req, apiKey, adapter.DefaultGoogleEndpointConfig())
+}
+
+func applyGoogleGatewayHeadersForConfig(req *http.Request, credential string, cfg adapter.GoogleEndpointConfig) {
+	trimmed := strings.TrimSpace(credential)
+	if cfg.UsesBearerAuth() {
+		if trimmed != "" {
+			req.Header.Set("Authorization", "Bearer "+trimmed)
+		} else {
+			req.Header.Del("Authorization")
+		}
 		req.Header.Del("x-goog-api-key")
+	} else {
+		if trimmed != "" {
+			req.Header.Set("x-goog-api-key", trimmed)
+		} else {
+			req.Header.Del("x-goog-api-key")
+		}
+		req.Header.Del("Authorization")
 	}
 	req.Header.Set("User-Agent", googleGatewayUserAgent)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Del("Authorization")
+}
+
+func prepareGoogleUpstream(ctx context.Context, client *http.Client, siteConfig *sitepkg.GatewayConfig, protocol gatewayProtocolAdapter, upstreamKey string) (string, adapter.GoogleEndpointConfig, error) {
+	cfg := sitepkg.GoogleEndpointConfigFromGatewayConfig(siteConfig)
+	resolvedKey := upstreamKey
+	if cfg.UsesBearerAuth() {
+		token, projectID, err := adapter.ResolveGoogleBearerToken(ctx, client, upstreamKey)
+		if err != nil {
+			return "", cfg, err
+		}
+		if cfg.ProjectID == "" && projectID != "" {
+			cfg.ProjectID = projectID
+		}
+		resolvedKey = token
+	}
+	if gp, ok := protocol.(*googleProtocolAdapter); ok {
+		gp.SetEndpointConfig(cfg)
+	}
+	return resolvedKey, cfg, nil
 }
 
 func classifyGoogleUpstreamError(statusCode int, body []byte, _ time.Time) (codexUpstreamError, bool) {

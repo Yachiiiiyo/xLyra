@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"xlyra/server/internal/adapter"
 	"xlyra/server/internal/inflight"
 	"xlyra/server/internal/ratelimit"
 	routeengine "xlyra/server/internal/router"
@@ -211,7 +212,7 @@ func (h Handler) forwardGatewayRequest(
 		return true
 	}
 	coolBeforeNextCredential := func(result gatewayAttemptResult) gatewayAttemptResult {
-		if request.Diagnostic || result.statusCode == http.StatusNotFound {
+		if request.Diagnostic || result.statusCode == http.StatusNotFound || failureVerdictFor(candidate, result).Scope == verdictScopeSiteModel {
 			return result
 		}
 		if forbiddenCredentialFailure(candidate, result) {
@@ -449,6 +450,26 @@ credentialLoop:
 				result = recordCredentialAttempt(result, nil, false)
 				return result
 			}
+			var googleEndpointCfg adapter.GoogleEndpointConfig
+			if isGoogleSite(candidate.Site.SiteType) {
+				var prepErr error
+				upstreamKey, googleEndpointCfg, prepErr = prepareGoogleUpstream(ctx, upstreamClient, siteConfig, protocol, upstreamKey)
+				if prepErr != nil {
+					result.statusCode = http.StatusBadGateway
+					result.errorType = "google_oauth_token_failed"
+					result.errorMessage = prepErr.Error()
+					result.latencyMS = time.Since(startedAt).Milliseconds()
+					result = recordCredentialAttempt(result, nil, true)
+					lastResult = result
+					if result.credentialDecision.ShouldTryNextCredential {
+						if releaseCredentialSelection != nil {
+							releaseCredentialSelection()
+						}
+						continue credentialLoop
+					}
+					return result
+				}
+			}
 			ctx = withFirstOutputTimeout(ctx, streamFirstOutputTimeout(
 				routeGroupGatewayConfig(siteConfig, candidate),
 				firstOutputPlanFromContext(ctx),
@@ -487,7 +508,7 @@ credentialLoop:
 				applyCodexGatewayHeaders(req, accountID, upstreamStream)
 			}
 			if isGoogleSite(candidate.Site.SiteType) {
-				applyGoogleGatewayHeaders(req, upstreamKey)
+				applyGoogleGatewayHeadersForConfig(req, upstreamKey, googleEndpointCfg)
 			}
 			if headerAdapter, ok := protocol.(gatewayProtocolHeaderAdapter); ok {
 				headerAdapter.ApplyUpstreamHeaders(req, upstreamKey, accountID, upstreamStream)
@@ -557,7 +578,7 @@ credentialLoop:
 				return result
 			}
 
-			releaseConcurrency, err := h.acquireUpstreamConcurrency(ctx, candidate, selectedCredential.Credential.ID, siteConfig)
+			releaseConcurrency, err := h.acquireUpstreamConcurrencyWithFailover(ctx, candidate, selectedCredential.Credential.ID, siteConfig, nextCredentialAvailable)
 			if err != nil {
 				if errors.Is(err, context.Canceled) {
 					result.statusCode = transportFailureStatusCode(err)

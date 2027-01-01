@@ -26,6 +26,9 @@ func upstreamRateLimitWaitable(candidate routeengine.Candidate, result gatewayAt
 	if isCodexSite(candidate.Site.SiteType) {
 		return false
 	}
+	if googleGenericRateLimit(candidate, result) {
+		return result.retryAfterSeconds <= int64(upstreamRateLimitMaxStep/time.Second)
+	}
 	// The rate-limited key is cooled for the advertised window (30s when the
 	// upstream gives no hint). Waiting less than that retries into the cooldown
 	// and only turns the 429 into a credential-unavailable error, so wait only

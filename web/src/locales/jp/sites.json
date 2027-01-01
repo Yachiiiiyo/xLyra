@@ -124,6 +124,30 @@
       "baseUrl": "ベース URL",
       "baseUrlPlaceholder": "https://api.example.com",
       "baseUrlBuiltinHint": "空欄の場合は内蔵の公式アドレスを使用します: {{url}}",
+      "geminiPlatform": "プラットフォーム",
+      "geminiPlatforms": {
+        "ai_studio": "Google AI Studio",
+        "vertex_express": "Vertex AI Express Mode",
+        "vertex_ai": "Vertex AI（Google Cloud プロジェクト）"
+      },
+      "geminiPlatformDesc": {
+        "ai_studio": "Gemini Developer API（generativelanguage.googleapis.com）に API キーで接続します。",
+        "vertex_express": "Vertex AI グローバル簡易エンドポイント（aiplatform.googleapis.com/v1/publishers/google）に API キーで接続します。",
+        "vertex_ai": "プロジェクト指定の Vertex AI エンドポイントに OAuth2 Bearer トークンまたは Service Account JSON で接続します。"
+      },
+      "geminiApiVersion": "API バージョン",
+      "geminiApiVersionDefault": "デフォルト（{{version}}）",
+      "geminiApiVersionHint": "未指定時は選択したプラットフォームの標準バージョンを使用します。",
+      "geminiProjectId": "プロジェクト ID",
+      "geminiProjectIdPlaceholder": "your-gcp-project-id",
+      "geminiProjectIdHint": "Vertex AI パスの projects/{project} に使用します。ベース URL にプロジェクトパスが含まれる場合や Service Account JSON を使う場合は省略可能です。",
+      "geminiLocation": "リージョン（Location）",
+      "geminiLocationHint": "デフォルトは global。us-central1 や europe-west4 などのリージョンも指定できます。",
+      "geminiEndpointPreview": "有効な生成エンドポイント",
+      "geminiVertexExpressHint": "保存・更新時に無料の :countTokens でこのキーで利用可能な Gemini モデルを自動並列探索します。未検出のモデルは「モデル」パネルから一括選択または手動追加できます。",
+      "geminiVertexCredential": "Vertex AI 認証情報（Service Account JSON または Access Token）",
+      "geminiVertexCredentialPlaceholder": "Service Account JSON を貼り付けるか、OAuth2 Bearer アクセストークンを入力",
+      "geminiVertexCredentialHint": "Service Account JSON を指定すると OAuth2 トークンを自動発行・キャッシュします。",
       "baseUrlBuiltinDomesticHint": "空欄の場合は内蔵の中国リージョン公式アドレスを使用します: {{url}}。国際リージョンまたは他のリージョンでは対応するベース URL を入力してください。プロトコルパスは自動で処理されます。",
       "baseUrlOptionalHint": "空欄の場合は内蔵の公式アドレスを使用します。",
       "apiKey": "上流 API キー",
@@ -167,7 +191,17 @@
       "headerValuePlaceholder": "ヘッダー値",
       "quotaProbe": "上流ソフトウェア（残高プローブ）",
       "quotaProbeDesc": "このサイトの背後で実際に動作しているソフトウェアを選択すると、ゲートウェイが各認証情報の利用可能残高を定期的に取得して表示します。API キー認証のサイトのみ対象です。",
-      "quotaProbeNone": "無効"
+      "quotaProbeNone": "無効",
+      "throttlingSection": "同時実行と間隔制御",
+      "throttlingSectionDesc": "連続する Agent 呼び出しを平滑化します。空欄は無制限です。単一キーの Vertex Express では同時実行 1、待機 30000 ms、間隔 3000〜6000 ms を推奨します。",
+      "maxConcurrency": "サイト最大同時実行数",
+      "maxConcurrencyHint": "サイト全体で同時に実行する上流リクエスト上限。",
+      "maxCredentialConcurrency": "キーごとの最大同時実行数",
+      "maxCredentialConcurrencyHint": "単一キーで同時に実行する上流リクエスト上限。",
+      "concurrencyWaitTimeoutMs": "待機タイムアウト（ms）",
+      "concurrencyWaitTimeoutMsHint": "上限到達時の最大キュー待機時間（1〜120000）。",
+      "minRequestIntervalMs": "最小リクエスト間隔（ms）",
+      "minRequestIntervalMsHint": "同一キー/サイトの連続リクエスト最小間隔（1〜60000）。"
     },
     "categories": {
       "official": "公式",
@@ -178,7 +212,7 @@
       "opencode_go": "OpenCode Go プランの API キーを接続",
       "openai": "OpenAI プラットフォームの API キーで接続",
       "anthropic": "Anthropic Messages API キーで接続",
-      "google_gemini": "Google AI Studio API キーで接続",
+      "google_gemini": "Google AI Studio / Vertex AI で接続",
       "deepseek": "DeepSeek プラットフォームの API キーで接続",
       "minimax": "MiniMax プラットフォームの API キーで接続",
       "xiaomi_mimo": "Xiaomi MiMo API キーで接続",
@@ -204,7 +238,11 @@
       "userIdRequired": "ユーザー ID を入力してください",
       "userIdNumeric": "ユーザー ID は数字で入力してください",
       "headerNameRequired": "ヘッダー名を入力してください",
-      "urlContainsV1": "/v1 を含める必要はありません。自動的に追加されます"
+      "urlContainsV1": "/v1 を含める必要はありません。自動的に追加されます",
+      "geminiProjectIdRequired": "Vertex AI プロジェクトモードでは Project ID を入力するか、ベース URL に projects/{project}/locations/{location} を含めてください",
+      "positiveInteger": "1 以上の整数を入力してください",
+      "concurrencyWaitTimeoutRange": "1〜120000 の整数を入力してください",
+      "minRequestIntervalRange": "1〜60000 の整数を入力してください"
     },
     "actions": {
       "save": "変更を保存",
@@ -489,7 +527,18 @@
       "emptyOptions": "選択肢がありません",
       "enabled": "モデルを有効化",
       "cancel": "キャンセル",
-      "submit": "作成"
+      "submit": "作成",
+      "modeSingle": "個別追加",
+      "modeBatch": "一括選択",
+      "batchSearchPlaceholder": "モデル名・表示名で検索...",
+      "batchFilterGoogleOnly": "Google 候補のみ",
+      "batchFilterAll": "すべての有効モデル",
+      "batchSelectAll": "表示中を全選択",
+      "batchClear": "選択をクリア",
+      "batchAlreadyAdded": "追加済み",
+      "batchSelectedCount": "{{count}} 件選択中",
+      "batchEmpty": "選択できるモデルがありません",
+      "batchSubmit": "一括追加 ({{count}})"
     },
     "keyDisabled": "無効",
     "collapseKey": "{{name}} を折りたたむ",
@@ -511,6 +560,7 @@
       "updateFailed": "モデル更新に失敗しました",
       "createFailed": "モデル作成に失敗しました",
       "createSuccess": "モデルを作成しました",
+      "batchCreateSuccess": "{{count}} 件のモデルを追加しました",
       "deleteFailed": "モデル削除に失敗しました",
       "deleteSuccess": "モデルを削除しました"
     }

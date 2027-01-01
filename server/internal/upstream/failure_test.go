@@ -351,6 +351,39 @@ func TestClassifyResponseParsesRetryAfterFromErrorHeaders(t *testing.T) {
 			wantRetryAfter: 3,
 			wantHasRetry:   true,
 		},
+		{
+			name:           "google details retryDelay whole seconds",
+			status:         http.StatusTooManyRequests,
+			body:           `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"8s"}]}}`,
+			wantClass:      FailureLimited,
+			wantRetryAfter: 8,
+			wantHasRetry:   true,
+		},
+		{
+			name:           "google details retryDelay fractional rounds up",
+			status:         http.StatusTooManyRequests,
+			body:           `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"retryDelay":"1.5s"}]}}`,
+			wantClass:      FailureLimited,
+			wantRetryAfter: 2,
+			wantHasRetry:   true,
+		},
+		{
+			name:           "google details retryDelay invalid ignored",
+			status:         http.StatusTooManyRequests,
+			body:           `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"retryDelay":"later"}]}}`,
+			wantClass:      FailureLimited,
+			wantRetryAfter: 0,
+			wantHasRetry:   false,
+		},
+		{
+			name:           "retry-after header beats google details retryDelay",
+			status:         http.StatusTooManyRequests,
+			headers:        http.Header{"Retry-After": []string{"12"}},
+			body:           `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"retryDelay":"8s"}]}}`,
+			wantClass:      FailureLimited,
+			wantRetryAfter: 12,
+			wantHasRetry:   true,
+		},
 	}
 
 	for _, test := range tests {

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	routeengine "xlyra/server/internal/router"
+	"xlyra/server/internal/site"
 )
 
 // A limit change must replace the existing scope:id entry rather than leaking a
@@ -153,5 +154,116 @@ func TestCooldownInputForFailureSkipsModelAndCredentialConcurrencyLimit(t *testi
 		if ok {
 			t.Fatalf("expected %s to avoid cooldown activation", errorType)
 		}
+	}
+}
+
+func TestUpstreamConcurrencyAcquireWithWait(t *testing.T) {
+	t.Parallel()
+
+	cache := newUpstreamConcurrencyCache()
+	id := uuid.New()
+
+	release, err := cache.AcquireWithWait(context.Background(), concurrencyScopeSite, id, 1, 200*time.Millisecond)
+	if err != nil {
+		t.Fatalf("initial acquire: %v", err)
+	}
+
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		release()
+	}()
+	start := time.Now()
+	release2, err := cache.AcquireWithWait(context.Background(), concurrencyScopeSite, id, 1, 300*time.Millisecond)
+	if err != nil {
+		t.Fatalf("queued acquire failed: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed < 25*time.Millisecond {
+		t.Fatalf("expected queued acquire to wait, elapsed=%s", elapsed)
+	}
+
+	_, err = cache.AcquireWithWait(context.Background(), concurrencyScopeSite, id, 1, 30*time.Millisecond)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded, got %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		cancel()
+	}()
+	_, err = cache.AcquireWithWait(ctx, concurrencyScopeSite, id, 1, time.Second)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected Canceled, got %v", err)
+	}
+	release2()
+}
+
+func TestUpstreamConcurrencyWaitIntervalAndReleaseOnError(t *testing.T) {
+	t.Parallel()
+
+	cache := newUpstreamConcurrencyCache()
+	id := uuid.New()
+
+	if err := cache.WaitInterval(context.Background(), concurrencyScopeCredential, id, 60*time.Millisecond, 300*time.Millisecond); err != nil {
+		t.Fatalf("first interval call: %v", err)
+	}
+
+	start := time.Now()
+	if err := cache.WaitInterval(context.Background(), concurrencyScopeCredential, id, 60*time.Millisecond, 300*time.Millisecond); err != nil {
+		t.Fatalf("second interval call: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed < 35*time.Millisecond {
+		t.Fatalf("expected interval pacing delay, elapsed=%s", elapsed)
+	}
+
+	if err := cache.WaitInterval(context.Background(), concurrencyScopeCredential, id, 200*time.Millisecond, 5*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected fast-fail DeadlineExceeded, got %v", err)
+	}
+
+	now := time.Unix(1_700_000_000, 0)
+	cancelCache := newUpstreamConcurrencyCache()
+	cancelCache.now = func() time.Time { return now }
+	if err := cancelCache.WaitInterval(context.Background(), concurrencyScopeCredential, id, 100*time.Millisecond, time.Second); err != nil {
+		t.Fatalf("seed reservation: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+	}()
+	if err := cancelCache.WaitInterval(ctx, concurrencyScopeCredential, id, 100*time.Millisecond, time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected Canceled, got %v", err)
+	}
+	cancelCache.mu.Lock()
+	entry := cancelCache.pacers[limiterKey(concurrencyScopeCredential, id)]
+	cancelCache.mu.Unlock()
+	if entry == nil || !entry.nextAllowed.Equal(now.Add(100*time.Millisecond)) {
+		t.Fatalf("expected cancelled waiter to roll back reservation, got %#v", entry)
+	}
+
+	maxC := 1
+	waitMS := 20
+	intervalMS := 500
+	handler := Handler{limits: newUpstreamConcurrencyCache()}
+	candidate := routeengine.Candidate{
+		Site:  routeengine.CandidateSite{ID: uuid.New()},
+		Model: routeengine.CandidateModel{SiteModelID: uuid.New()},
+	}
+	credID := uuid.New()
+	cfg := &site.GatewayConfig{
+		MaxConcurrency:           &maxC,
+		ConcurrencyWaitTimeoutMS: &waitMS,
+		MinRequestIntervalMS:     &intervalMS,
+	}
+	rel, err := handler.acquireUpstreamConcurrencyWithFailover(context.Background(), candidate, credID, cfg, false)
+	if err != nil {
+		t.Fatalf("first acquire with interval: %v", err)
+	}
+	rel()
+	if _, err := handler.acquireUpstreamConcurrencyWithFailover(context.Background(), candidate, credID, cfg, false); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected interval wait timeout, got %v", err)
+	}
+	if _, err := handler.limits.Acquire(context.Background(), concurrencyScopeSite, candidate.Site.ID, 1); err != nil {
+		t.Fatalf("expected concurrency slot released after interval failure, got %v", err)
 	}
 }

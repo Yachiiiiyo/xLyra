@@ -275,6 +275,8 @@ type siteGatewayRequest struct {
 	MaxConcurrency                 *int     `json:"max_concurrency"`
 	MaxModelConcurrency            *int     `json:"max_model_concurrency"`
 	MaxCredentialConcurrency       *int     `json:"max_credential_concurrency"`
+	ConcurrencyWaitTimeoutMS       *int     `json:"concurrency_wait_timeout_ms"`
+	MinRequestIntervalMS           *int     `json:"min_request_interval_ms"`
 	MaxIdleConns                   *int     `json:"max_idle_conns"`
 	MaxIdleConnsPerHost            *int     `json:"max_idle_conns_per_host"`
 	MaxConnsPerHost                *int     `json:"max_conns_per_host"`
@@ -286,6 +288,10 @@ type siteGatewayRequest struct {
 	ImpersonateClaudeCodeClient    *bool    `json:"impersonate_claude_code_client"`
 	ImpersonateOpencodeClient      *bool    `json:"impersonate_opencode_client"`
 	QuotaProbe                     *string  `json:"quota_probe"`
+	GeminiPlatform                 *string  `json:"gemini_platform"`
+	GeminiAPIVersion               *string  `json:"gemini_api_version"`
+	GeminiProjectID                *string  `json:"gemini_project_id"`
+	GeminiLocation                 *string  `json:"gemini_location"`
 }
 
 func (r *siteGatewayRequest) toSiteGatewayConfig() *site.GatewayConfig {
@@ -300,6 +306,8 @@ func (r *siteGatewayRequest) toSiteGatewayConfig() *site.GatewayConfig {
 		MaxConcurrency:                 r.MaxConcurrency,
 		MaxModelConcurrency:            r.MaxModelConcurrency,
 		MaxCredentialConcurrency:       r.MaxCredentialConcurrency,
+		ConcurrencyWaitTimeoutMS:       r.ConcurrencyWaitTimeoutMS,
+		MinRequestIntervalMS:           r.MinRequestIntervalMS,
 		MaxIdleConns:                   r.MaxIdleConns,
 		MaxIdleConnsPerHost:            r.MaxIdleConnsPerHost,
 		MaxConnsPerHost:                r.MaxConnsPerHost,
@@ -311,6 +319,10 @@ func (r *siteGatewayRequest) toSiteGatewayConfig() *site.GatewayConfig {
 		ImpersonateClaudeCodeClient:    r.ImpersonateClaudeCodeClient,
 		ImpersonateOpencodeClient:      r.ImpersonateOpencodeClient,
 		QuotaProbe:                     r.QuotaProbe,
+		GeminiPlatform:                 r.GeminiPlatform,
+		GeminiAPIVersion:               r.GeminiAPIVersion,
+		GeminiProjectID:                r.GeminiProjectID,
+		GeminiLocation:                 r.GeminiLocation,
 	}
 }
 

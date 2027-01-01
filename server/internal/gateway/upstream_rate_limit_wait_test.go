@@ -6,6 +6,7 @@ import (
 	"time"
 
 	routeengine "xlyra/server/internal/router"
+	"xlyra/server/internal/upstream"
 )
 
 func waitTestCandidate(siteType string) routeengine.Candidate {
@@ -47,6 +48,23 @@ func TestUpstreamRateLimitWaitable(t *testing.T) {
 	started.responseStarted = true
 	if upstreamRateLimitWaitable(waitTestCandidate("openai"), started) {
 		t.Fatal("started responses must never wait")
+	}
+
+	googleNoHint := limited
+	googleNoHint.retryAfterSeconds = 0
+	if !upstreamRateLimitWaitable(waitTestCandidate("google_gemini"), googleNoHint) {
+		t.Fatal("google_gemini generic 429 without retry hint must be waitable")
+	}
+	if !upstreamRateLimitWaitable(waitTestCandidate("google_gemini"), limited) {
+		t.Fatal("google_gemini generic 429 with short retry hint must be waitable")
+	}
+	if upstreamRateLimitWaitable(waitTestCandidate("google_gemini"), tooLong) {
+		t.Fatal("google_gemini 429 beyond maximum wait step must not be waited for")
+	}
+	googleQuota := googleNoHint
+	googleQuota.upstreamFailure = upstream.Failure{Class: upstream.FailureLimited, StatusCode: http.StatusTooManyRequests, Message: "You exceeded your current quota"}
+	if upstreamRateLimitWaitable(waitTestCandidate("google_gemini"), googleQuota) {
+		t.Fatal("google_gemini account quota 429 must not be waitable")
 	}
 }
 

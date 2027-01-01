@@ -510,6 +510,7 @@ func NewRouterWithGatewayWithOAuth(ctx context.Context, tasks *sync.WaitGroup, c
 				protected.Get("/sites/{siteID}/models", adminHandler.ListSiteModels)
 				protected.Get("/site-models", adminHandler.ListAllSiteModels)
 				protected.Post("/sites/{siteID}/models", adminHandler.CreateSiteModel)
+				protected.Post("/sites/{siteID}/models/batch", adminHandler.CreateSiteModelsBatch)
 				protected.Get("/sites/{siteID}/pricing", adminHandler.ListSitePricing)
 				protected.Put("/sites/{siteID}/models/status", adminHandler.UpdateSiteModelsStatus)
 				protected.Put("/sites/{siteID}/models/{modelID}", adminHandler.UpdateSiteModel)

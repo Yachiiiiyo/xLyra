@@ -1,4 +1,5 @@
 import { Input } from '@/components/ui/input'
+import { TextArea } from '@/components/ui/textarea'
 import type { APIKeyFormDraft } from '@/features/sites/components/site-api-key-form-data'
 
 export function SiteAPIKeyFormFields({
@@ -6,6 +7,10 @@ export function SiteAPIKeyFormFields({
   onChange,
   showAPIKey,
   apiKeyOptional = false,
+  apiKeyLabel,
+  apiKeyPlaceholder,
+  apiKeyHint,
+  apiKeyMultiline = false,
   showCostMultiplier,
   t,
 }: {
@@ -13,6 +18,10 @@ export function SiteAPIKeyFormFields({
   onChange: (value: APIKeyFormDraft) => void
   showAPIKey: boolean
   apiKeyOptional?: boolean
+  apiKeyLabel?: string
+  apiKeyPlaceholder?: string
+  apiKeyHint?: string
+  apiKeyMultiline?: boolean
   showCostMultiplier: boolean
   t: (key: string) => string
 }) {
@@ -67,17 +76,35 @@ export function SiteAPIKeyFormFields({
       </div>
       {showAPIKey ? (
         <label className="block space-y-2">
-          <span className="block text-body font-medium">ApiKey</span>
-          <Input
-            value={draft.apiKey}
-            autoComplete="off"
-            placeholder={
-              apiKeyOptional ? t('apiKeys.optionalPlaceholder') : undefined
-            }
-            onChange={(event) =>
-              onChange({ ...draft, apiKey: event.target.value })
-            }
-          />
+          <span className="block text-body font-medium">{apiKeyLabel ?? 'ApiKey'}</span>
+          {apiKeyMultiline ? (
+            <TextArea
+              rows={5}
+              className="font-mono text-xs"
+              value={draft.apiKey}
+              autoComplete="off"
+              placeholder={
+                apiKeyPlaceholder ?? (apiKeyOptional ? t('apiKeys.optionalPlaceholder') : undefined)
+              }
+              onChange={(event) =>
+                onChange({ ...draft, apiKey: event.target.value })
+              }
+            />
+          ) : (
+            <Input
+              value={draft.apiKey}
+              autoComplete="off"
+              placeholder={
+                apiKeyPlaceholder ?? (apiKeyOptional ? t('apiKeys.optionalPlaceholder') : undefined)
+              }
+              onChange={(event) =>
+                onChange({ ...draft, apiKey: event.target.value })
+              }
+            />
+          )}
+          {apiKeyHint ? (
+            <span className="block text-footnote text-label-2">{apiKeyHint}</span>
+          ) : null}
         </label>
       ) : null}
     </div>

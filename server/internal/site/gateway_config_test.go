@@ -1,6 +1,10 @@
 package site
 
-import "testing"
+import (
+	"testing"
+
+	"xlyra/server/internal/adapter"
+)
 
 func TestNormalizeGatewayConfigRejectsNonPositiveValues(t *testing.T) {
 	t.Parallel()
@@ -61,6 +65,65 @@ func TestMergeSiteGatewayConfigPreservesExistingFields(t *testing.T) {
 	}
 	if string(raw) == "{}" {
 		t.Fatalf("expected merged meta, got %s", raw)
+	}
+}
+
+func TestMergeSiteGatewayConfigHandlesThrottlingFields(t *testing.T) {
+	t.Parallel()
+
+	neg := -1
+	if _, err := NormalizeGatewayConfig(&GatewayConfig{MaxConcurrency: &neg}); err == nil {
+		t.Fatal("expected error for negative max_concurrency")
+	}
+	overWait := maxGatewayConcurrencyWaitTimeoutMS + 1
+	if _, err := NormalizeGatewayConfig(&GatewayConfig{ConcurrencyWaitTimeoutMS: &overWait}); err == nil {
+		t.Fatal("expected error for concurrency_wait_timeout_ms over max")
+	}
+	overInterval := maxGatewayMinRequestIntervalMS + 1
+	if _, err := NormalizeGatewayConfig(&GatewayConfig{MinRequestIntervalMS: &overInterval}); err == nil {
+		t.Fatal("expected error for min_request_interval_ms over max")
+	}
+
+	maxC := 1
+	waitMS := 30000
+	intervalMS := 4000
+	zero := 0
+	raw, err := MergeSiteGatewayConfig([]byte(`{"notes":"keep"}`), &GatewayConfig{
+		MaxConcurrency:           &maxC,
+		ConcurrencyWaitTimeoutMS: &waitMS,
+		MinRequestIntervalMS:     &intervalMS,
+		MaxCredentialConcurrency: &zero,
+	})
+	if err != nil {
+		t.Fatalf("initial merge: %v", err)
+	}
+	cfg := GatewayConfigFromSiteMeta(raw)
+	if cfg == nil || cfg.MaxConcurrency == nil || *cfg.MaxConcurrency != 1 || cfg.ConcurrencyWaitTimeoutMS == nil || *cfg.ConcurrencyWaitTimeoutMS != 30000 || cfg.MinRequestIntervalMS == nil || *cfg.MinRequestIntervalMS != 4000 || cfg.MaxCredentialConcurrency != nil {
+		t.Fatalf("unexpected cfg after create merge: %#v", cfg)
+	}
+
+	preservedRaw, err := MergeSiteGatewayConfig(raw, &GatewayConfig{
+		ResponsesToolPolicy: ResponsesToolPolicyPassthrough,
+	})
+	if err != nil {
+		t.Fatalf("preserve merge: %v", err)
+	}
+	preserved := GatewayConfigFromSiteMeta(preservedRaw)
+	if preserved == nil || preserved.MaxConcurrency == nil || *preserved.MaxConcurrency != 1 || preserved.ConcurrencyWaitTimeoutMS == nil || *preserved.ConcurrencyWaitTimeoutMS != 30000 || preserved.MinRequestIntervalMS == nil || *preserved.MinRequestIntervalMS != 4000 {
+		t.Fatalf("expected omitted fields preserved, got %#v", preserved)
+	}
+
+	clearedRaw, err := MergeSiteGatewayConfig(preservedRaw, &GatewayConfig{
+		MaxConcurrency:           &zero,
+		ConcurrencyWaitTimeoutMS: &zero,
+		MinRequestIntervalMS:     &zero,
+	})
+	if err != nil {
+		t.Fatalf("clear merge: %v", err)
+	}
+	cleared := GatewayConfigFromSiteMeta(clearedRaw)
+	if cleared != nil && (cleared.MaxConcurrency != nil || cleared.ConcurrencyWaitTimeoutMS != nil || cleared.MinRequestIntervalMS != nil) {
+		t.Fatalf("expected throttling fields cleared, got %#v", cleared)
 	}
 }
 
@@ -330,5 +393,58 @@ func TestMergeSiteGatewayConfigKeepsFirstOutputTimeout(t *testing.T) {
 	invalid := 0
 	if _, err := NormalizeGatewayConfig(&GatewayConfig{FirstOutputTimeoutMS: &invalid}); err == nil {
 		t.Fatal("a non-positive first_output_timeout_ms must be rejected")
+	}
+}
+
+func TestMergeSiteGatewayConfigHandlesGeminiEndpointFields(t *testing.T) {
+	t.Parallel()
+
+	platform := adapter.GooglePlatformVertexAI
+	version := "v1"
+	projectID := "test-project"
+	location := "US-Central1"
+	raw, err := MergeSiteGatewayConfig(nil, &GatewayConfig{
+		GeminiPlatform:   &platform,
+		GeminiAPIVersion: &version,
+		GeminiProjectID:  &projectID,
+		GeminiLocation:   &location,
+	})
+	if err != nil {
+		t.Fatalf("merge gemini config: %v", err)
+	}
+	cfg := GatewayConfigFromSiteMeta(raw)
+	if cfg == nil {
+		t.Fatal("expected gateway config")
+	}
+	ep := GoogleEndpointConfigFromGatewayConfig(cfg)
+	if ep.EffectivePlatform() != adapter.GooglePlatformVertexAI ||
+		ep.EffectiveAPIVersion() != "v1" ||
+		ep.ProjectID != "test-project" ||
+		ep.EffectiveLocation() != "us-central1" {
+		t.Fatalf("unexpected endpoint config: %#v", ep)
+	}
+
+	empty := ""
+	express := adapter.GooglePlatformVertexExpress
+	cleared, err := MergeSiteGatewayConfig(raw, &GatewayConfig{
+		GeminiPlatform:   &express,
+		GeminiAPIVersion: &empty,
+		GeminiProjectID:  &empty,
+		GeminiLocation:   &empty,
+	})
+	if err != nil {
+		t.Fatalf("clear gemini config: %v", err)
+	}
+	clearedCfg := GatewayConfigFromSiteMeta(cleared)
+	if clearedCfg == nil || clearedCfg.GeminiPlatform == nil || *clearedCfg.GeminiPlatform != adapter.GooglePlatformVertexExpress {
+		t.Fatalf("expected vertex_express platform, got %#v", clearedCfg)
+	}
+	if clearedCfg.GeminiAPIVersion != nil || clearedCfg.GeminiProjectID != nil || clearedCfg.GeminiLocation != nil {
+		t.Fatalf("expected cleared fields to be nil, got %#v", clearedCfg)
+	}
+
+	badPlatform := "invalid_platform"
+	if _, err := NormalizeGatewayConfig(&GatewayConfig{GeminiPlatform: &badPlatform}); err == nil {
+		t.Fatal("expected invalid gemini_platform error")
 	}
 }

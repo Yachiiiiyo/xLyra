@@ -38,6 +38,17 @@ import {
 import type { SiteGroup } from '@/features/settings/api/site-groups'
 import { type ProxyConfig } from '@/features/settings/api/settings'
 import { providerSubtitle, siteTypeDisplayName } from '@/features/sites/lib/localized-site-type-text'
+import {
+  GEMINI_PLATFORMS,
+  geminiAPIVersionOptions,
+  geminiBaseURLHasProjectPath,
+  geminiCredentialsHaveProjectId,
+  geminiDefaultAPIVersion,
+  geminiDefaultBaseURL,
+  geminiGenerateEndpointPreview,
+  isGeminiDefaultOfficialBaseURL,
+  normalizeGeminiPlatform,
+} from '@/features/sites/lib/gemini-endpoint'
 import { isAccountLoginSiteType, siteTypeIconClassName } from '@/features/sites/lib/site-utils'
 import { editSiteFormResetKey } from '@/features/sites/lib/site-cache'
 import {
@@ -92,6 +103,14 @@ function createSiteSchema(mode: SiteFormMode, siteTypes: SiteTypeInfo[] | undefi
       responsesToolPolicy: z.enum(['passthrough', 'compatibility']),
       disableResponsesImageGenerationTool: z.boolean(),
       quotaProbe: z.enum(['none', 'sub2api', 'newapi', 'xlyra']),
+      geminiPlatform: z.enum(['ai_studio', 'vertex_express', 'vertex_ai']),
+      geminiApiVersion: z.string().trim(),
+      geminiProjectId: z.string().trim(),
+      geminiLocation: z.string().trim(),
+      maxConcurrency: z.string().trim(),
+      maxCredentialConcurrency: z.string().trim(),
+      concurrencyWaitTimeoutMs: z.string().trim(),
+      minRequestIntervalMs: z.string().trim(),
       impersonateCodexClient: z.boolean(),
       impersonateClaudeCodeClient: z.boolean(),
       siteGroupIds: z.array(z.string()),
@@ -172,6 +191,45 @@ function createSiteSchema(mode: SiteFormMode, siteTypes: SiteTypeInfo[] | undefi
         })
       }
 
+      if (value.siteType === 'google_gemini' && value.geminiPlatform === 'vertex_ai') {
+        if (!value.geminiProjectId && !geminiBaseURLHasProjectPath(value.baseUrl) && !geminiCredentialsHaveProjectId(value.apiKeys)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['geminiProjectId'],
+            message: t('form.validation.geminiProjectIdRequired'),
+          })
+        }
+      }
+
+      if (value.maxConcurrency && (!/^\d+$/.test(value.maxConcurrency) || Number(value.maxConcurrency) < 1)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['maxConcurrency'],
+          message: t('form.validation.positiveInteger'),
+        })
+      }
+      if (value.maxCredentialConcurrency && (!/^\d+$/.test(value.maxCredentialConcurrency) || Number(value.maxCredentialConcurrency) < 1)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['maxCredentialConcurrency'],
+          message: t('form.validation.positiveInteger'),
+        })
+      }
+      if (value.concurrencyWaitTimeoutMs && (!/^\d+$/.test(value.concurrencyWaitTimeoutMs) || Number(value.concurrencyWaitTimeoutMs) < 1 || Number(value.concurrencyWaitTimeoutMs) > 120000)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['concurrencyWaitTimeoutMs'],
+          message: t('form.validation.concurrencyWaitTimeoutRange'),
+        })
+      }
+      if (value.minRequestIntervalMs && (!/^\d+$/.test(value.minRequestIntervalMs) || Number(value.minRequestIntervalMs) < 1 || Number(value.minRequestIntervalMs) > 60000)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['minRequestIntervalMs'],
+          message: t('form.validation.minRequestIntervalRange'),
+        })
+      }
+
       if (!value.routingPriority) {
         ctx.addIssue({
           code: 'custom',
@@ -234,10 +292,24 @@ const defaultValues: CreateSiteFormValues = {
   responsesToolPolicy: 'passthrough',
   disableResponsesImageGenerationTool: false,
   quotaProbe: 'none',
+  geminiPlatform: 'ai_studio',
+  geminiApiVersion: '',
+  geminiProjectId: '',
+  geminiLocation: '',
+  maxConcurrency: '',
+  maxCredentialConcurrency: '',
+  concurrencyWaitTimeoutMs: '',
+  minRequestIntervalMs: '',
   impersonateCodexClient: false,
   impersonateClaudeCodeClient: false,
   siteGroupIds: [],
   requestHeaders: [],
+}
+
+function parseOptionalThrottleInt(raw: string, isEdit: boolean): number | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed) return isEdit ? 0 : undefined
+  return Number(trimmed)
 }
 
 function formatRoutingPriorityInput(value?: number) {
@@ -296,6 +368,14 @@ function formValuesFromSite(site?: Site | null): CreateSiteFormValues {
     proxyId: site.proxy_id || 'direct',
     ...responsesToolConfigFromSite(site),
     quotaProbe: quotaProbeFromSite(site),
+    geminiPlatform: normalizeGeminiPlatform(site.gateway_config?.gemini_platform),
+    geminiApiVersion: site.gateway_config?.gemini_api_version ?? '',
+    geminiProjectId: site.gateway_config?.gemini_project_id ?? '',
+    geminiLocation: site.gateway_config?.gemini_location ?? '',
+    maxConcurrency: site.gateway_config?.max_concurrency ? String(site.gateway_config.max_concurrency) : '',
+    maxCredentialConcurrency: site.gateway_config?.max_credential_concurrency ? String(site.gateway_config.max_credential_concurrency) : '',
+    concurrencyWaitTimeoutMs: site.gateway_config?.concurrency_wait_timeout_ms ? String(site.gateway_config.concurrency_wait_timeout_ms) : '',
+    minRequestIntervalMs: site.gateway_config?.min_request_interval_ms ? String(site.gateway_config.min_request_interval_ms) : '',
     impersonateCodexClient: site.gateway_config?.impersonate_codex_client ?? false,
     impersonateClaudeCodeClient: site.gateway_config?.impersonate_claude_code_client ?? false,
     siteGroupIds: [],
@@ -322,6 +402,21 @@ function shouldSkipRefreshOnUpdate(values: CreateSiteFormValues, initialSite?: S
   const baseURLUnchanged = normalizeComparableURL(values.baseUrl) === normalizeComparableURL(initialSite.base_url)
 
   if (!siteTypeUnchanged || !baseURLUnchanged) return false
+
+  if (values.siteType === 'google_gemini') {
+    const initialPlatform = normalizeGeminiPlatform(initialSite.gateway_config?.gemini_platform)
+    const initialVersion = initialSite.gateway_config?.gemini_api_version ?? ''
+    const initialProject = initialSite.gateway_config?.gemini_project_id ?? ''
+    const initialLocation = initialSite.gateway_config?.gemini_location ?? ''
+    if (
+      values.geminiPlatform !== initialPlatform ||
+      values.geminiApiVersion.trim() !== initialVersion ||
+      values.geminiProjectId.trim() !== initialProject ||
+      values.geminiLocation.trim().toLowerCase() !== initialLocation.toLowerCase()
+    ) {
+      return false
+    }
+  }
 
   if (credType === 'system_token') {
     const currentUserID = initialSite.auth_config?.newapi?.user_id
@@ -537,16 +632,37 @@ export function SiteCreateDialog({
     control,
     name: 'responsesToolPolicy',
   })
+  const geminiPlatform = useWatch({
+    control,
+    name: 'geminiPlatform',
+  })
+  const geminiApiVersion = useWatch({
+    control,
+    name: 'geminiApiVersion',
+  })
+  const geminiProjectId = useWatch({
+    control,
+    name: 'geminiProjectId',
+  })
+  const geminiLocation = useWatch({
+    control,
+    name: 'geminiLocation',
+  })
   const apiKeys = useWatch({ control, name: 'apiKeys' }) ?? []
 
   const nameField = register('name')
   const baseUrlField = register('baseUrl')
+  const geminiProjectIdField = register('geminiProjectId')
+  const geminiLocationField = register('geminiLocation')
   const apiKeyField = register('apiKey')
   const newapiAccessTokenField = register('newapiAccessToken')
   const newapiUserIdField = register('newapiUserId')
   const xlyraAccessTokenField = register('xlyraAccessToken')
   const routingPriorityField = register('routingPriority')
-  const showV1Hint = (baseUrl ?? '').trim().length > 0 && /\/v1\/?$/.test((baseUrl ?? '').trim())
+  const isGoogleGemini = siteType === 'google_gemini'
+  const isVertexAI = isGoogleGemini && geminiPlatform === 'vertex_ai'
+  const isVertexExpress = isGoogleGemini && geminiPlatform === 'vertex_express'
+  const showV1Hint = !isGoogleGemini && (baseUrl ?? '').trim().length > 0 && /\/v1\/?$/.test((baseUrl ?? '').trim())
 
   const currentCredType = credentialTypeOf(siteType, siteTypes)
   const showSystemTokenFields = currentCredType === 'system_token'
@@ -571,7 +687,19 @@ export function SiteCreateDialog({
     ? siteTypeIconPath(selectedProvider) ?? selectedProviderInfo?.icon_url
     : null
   const showBuiltinHint = !requiresBaseURL(siteType, siteTypes)
-  const builtinBaseURL = selectedProviderInfo?.official_base_url?.trim()
+  const builtinBaseURL = isGoogleGemini
+    ? geminiDefaultBaseURL(geminiPlatform, geminiLocation)
+    : selectedProviderInfo?.official_base_url?.trim()
+  const geminiEndpointPreview = isGoogleGemini
+    ? geminiGenerateEndpointPreview({
+        platform: geminiPlatform,
+        apiVersion: geminiApiVersion,
+        projectId: geminiProjectId,
+        location: geminiLocation,
+        baseUrl,
+      })
+    : ''
+  const geminiVersionChoices = isGoogleGemini ? geminiAPIVersionOptions(geminiPlatform) : []
   const baseURLHint = showBuiltinHint
     ? usesDomesticBuiltinBaseURL(siteType) && builtinBaseURL
       ? t('form.fields.baseUrlBuiltinDomesticHint', { url: builtinBaseURL })
@@ -618,6 +746,10 @@ export function SiteCreateDialog({
   function handleSelectProvider(siteType: string) {
     setValue('siteType', siteType, { shouldDirty: true })
     setValue('apiKeys', [], { shouldDirty: false })
+    setValue('geminiPlatform', 'ai_studio', { shouldDirty: false })
+    setValue('geminiApiVersion', '', { shouldDirty: false })
+    setValue('geminiProjectId', '', { shouldDirty: false })
+    setValue('geminiLocation', '', { shouldDirty: false })
     if (isAccountLoginSiteType(siteType, siteTypes) || !requiresBaseURL(siteType, siteTypes)) {
       setValue('baseUrl', '')
     }
@@ -627,12 +759,32 @@ export function SiteCreateDialog({
     setValue('siteType', '', { shouldDirty: false })
     setValue('name', '', { shouldDirty: false })
     setValue('baseUrl', '', { shouldDirty: false })
+    setValue('geminiPlatform', 'ai_studio', { shouldDirty: false })
+    setValue('geminiApiVersion', '', { shouldDirty: false })
+    setValue('geminiProjectId', '', { shouldDirty: false })
+    setValue('geminiLocation', '', { shouldDirty: false })
     setValue('apiKey', '', { shouldDirty: false })
     setValue('apiKeys', [], { shouldDirty: false })
     setValue('newapiAccessToken', '', { shouldDirty: false })
     setValue('newapiUserId', '', { shouldDirty: false })
     setValue('xlyraAuthMode', 'api_key', { shouldDirty: false })
     setValue('xlyraAccessToken', '', { shouldDirty: false })
+  }
+
+  function handleGeminiPlatformChange(nextRaw: string) {
+    const nextPlatform = normalizeGeminiPlatform(nextRaw)
+    const prevPlatform = geminiPlatform
+    if (isGeminiDefaultOfficialBaseURL(baseUrl ?? '', prevPlatform, geminiLocation)) {
+      setValue('baseUrl', '', { shouldDirty: true })
+    }
+    setValue('geminiPlatform', nextPlatform, { shouldDirty: true, shouldValidate: true })
+    const allowedVersions = geminiAPIVersionOptions(nextPlatform)
+    if (geminiApiVersion && !allowedVersions.includes(geminiApiVersion)) {
+      setValue('geminiApiVersion', '', { shouldDirty: true })
+    }
+    if (nextPlatform === 'vertex_ai' && !(geminiLocation ?? '').trim()) {
+      setValue('geminiLocation', 'global', { shouldDirty: true })
+    }
   }
 
   function closeAPIKeyEditor() {
@@ -729,6 +881,18 @@ export function SiteCreateDialog({
             impersonateCodexClient: values.impersonateCodexClient,
             impersonateClaudeCodeClient: values.impersonateClaudeCodeClient,
             quotaProbe: (values.siteType === 'openai' || values.siteType === 'anthropic') ? values.quotaProbe : 'none',
+            maxConcurrency: parseOptionalThrottleInt(values.maxConcurrency, mode === 'edit'),
+            maxCredentialConcurrency: parseOptionalThrottleInt(values.maxCredentialConcurrency, mode === 'edit'),
+            concurrencyWaitTimeoutMs: parseOptionalThrottleInt(values.concurrencyWaitTimeoutMs, mode === 'edit'),
+            minRequestIntervalMs: parseOptionalThrottleInt(values.minRequestIntervalMs, mode === 'edit'),
+            ...(values.siteType === 'google_gemini'
+              ? {
+                  geminiPlatform: values.geminiPlatform,
+                  geminiApiVersion: values.geminiApiVersion.trim(),
+                  geminiProjectId: values.geminiProjectId.trim(),
+                  geminiLocation: values.geminiLocation.trim().toLowerCase(),
+                }
+              : {}),
           },
       siteGroupIds: values.siteGroupIds,
       skipRefresh: mode === 'edit' && shouldSkipRefreshOnUpdate(values, initialSite, siteTypes),
@@ -820,6 +984,89 @@ export function SiteCreateDialog({
               </FormSection>
 
               {!isGrok ? <FormSection title={t('form.sections.connection')} divided>
+                {isGoogleGemini ? (
+                  <>
+                    <FormField
+                      label={t('form.fields.geminiPlatform')}
+                      hint={t(`form.fields.geminiPlatformDesc.${geminiPlatform}`)}
+                    >
+                      <Select value={geminiPlatform} onValueChange={handleGeminiPlatformChange}>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent searchable={false}>
+                          {GEMINI_PLATFORMS.map((platform) => (
+                            <SelectItem key={platform} value={platform}>
+                              {t(`form.fields.geminiPlatforms.${platform}`)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </FormField>
+
+                    {isVertexAI ? (
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <FormField
+                          label={t('form.fields.geminiProjectId')}
+                          hint={t('form.fields.geminiProjectIdHint')}
+                          error={errors.geminiProjectId?.message}
+                        >
+                          <Input
+                            placeholder={t('form.fields.geminiProjectIdPlaceholder')}
+                            {...geminiProjectIdField}
+                          />
+                        </FormField>
+                        <FormField
+                          label={t('form.fields.geminiLocation')}
+                          hint={t('form.fields.geminiLocationHint')}
+                        >
+                          <Input
+                            placeholder="global"
+                            {...geminiLocationField}
+                            onChange={(event) => {
+                              const prevLocation = geminiLocation
+                              if (isGeminiDefaultOfficialBaseURL(baseUrl ?? '', 'vertex_ai', prevLocation)) {
+                                setValue('baseUrl', '', { shouldDirty: true })
+                              }
+                              geminiLocationField.onChange(event)
+                            }}
+                          />
+                        </FormField>
+                      </div>
+                    ) : null}
+
+                    <Controller
+                      control={control}
+                      name="geminiApiVersion"
+                      render={({ field }) => (
+                        <FormField
+                          label={t('form.fields.geminiApiVersion')}
+                          hint={t('form.fields.geminiApiVersionHint')}
+                        >
+                          <Select
+                            value={field.value || '__default__'}
+                            onValueChange={(value) => field.onChange(value === '__default__' ? '' : value)}
+                          >
+                            <SelectTrigger>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent searchable={false}>
+                              <SelectItem value="__default__">
+                                {t('form.fields.geminiApiVersionDefault', { version: geminiDefaultAPIVersion(geminiPlatform) })}
+                              </SelectItem>
+                              {geminiVersionChoices.map((version) => (
+                                <SelectItem key={version} value={version}>
+                                  {version}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </FormField>
+                      )}
+                    />
+                  </>
+                ) : null}
+
                 <FormField
                   label={t('form.fields.baseUrl')}
                   warning={
@@ -837,6 +1084,22 @@ export function SiteCreateDialog({
                     {...baseUrlField}
                   />
                 </FormField>
+
+                {isGoogleGemini ? (
+                  <div className="space-y-1.5 rounded-inner border border-separator bg-fill-3 px-3 py-2.5">
+                    <span className="block text-footnote font-medium text-label-2">
+                      {t('form.fields.geminiEndpointPreview')}
+                    </span>
+                    <code className="block break-all font-mono text-xs text-label">
+                      {geminiEndpointPreview}
+                    </code>
+                    {isVertexExpress ? (
+                      <p className="text-footnote text-label-2">
+                        {t('form.fields.geminiVertexExpressHint')}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
               </FormSection> : null}
 
               {isGrok && mode === 'create' ? (
@@ -1210,6 +1473,59 @@ export function SiteCreateDialog({
                             />
                           </div>
                         </div>
+
+                        <div className="space-y-3">
+                          <div>
+                            <span className="block text-body font-medium">{t('form.fields.throttlingSection')}</span>
+                            <p className="text-label-2 mt-1 text-footnote">{t('form.fields.throttlingSectionDesc')}</p>
+                          </div>
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <FormField
+                              label={t('form.fields.maxConcurrency')}
+                              hint={t('form.fields.maxConcurrencyHint')}
+                              error={errors.maxConcurrency?.message}
+                            >
+                              <Input
+                                inputMode="numeric"
+                                placeholder="1"
+                                {...register('maxConcurrency')}
+                              />
+                            </FormField>
+                            <FormField
+                              label={t('form.fields.maxCredentialConcurrency')}
+                              hint={t('form.fields.maxCredentialConcurrencyHint')}
+                              error={errors.maxCredentialConcurrency?.message}
+                            >
+                              <Input
+                                inputMode="numeric"
+                                placeholder="1"
+                                {...register('maxCredentialConcurrency')}
+                              />
+                            </FormField>
+                            <FormField
+                              label={t('form.fields.concurrencyWaitTimeoutMs')}
+                              hint={t('form.fields.concurrencyWaitTimeoutMsHint')}
+                              error={errors.concurrencyWaitTimeoutMs?.message}
+                            >
+                              <Input
+                                inputMode="numeric"
+                                placeholder="30000"
+                                {...register('concurrencyWaitTimeoutMs')}
+                              />
+                            </FormField>
+                            <FormField
+                              label={t('form.fields.minRequestIntervalMs')}
+                              hint={t('form.fields.minRequestIntervalMsHint')}
+                              error={errors.minRequestIntervalMs?.message}
+                            >
+                              <Input
+                                inputMode="numeric"
+                                placeholder="4000"
+                                {...register('minRequestIntervalMs')}
+                              />
+                            </FormField>
+                          </div>
+                        </div>
                       </>
                     ) : null}
 
@@ -1321,6 +1637,10 @@ export function SiteCreateDialog({
               onChange={setAPIKeyDraft}
               showAPIKey
               apiKeyOptional={allowEmptyAPIKey}
+              apiKeyLabel={isVertexAI ? t('form.fields.geminiVertexCredential') : undefined}
+              apiKeyPlaceholder={isVertexAI ? t('form.fields.geminiVertexCredentialPlaceholder') : undefined}
+              apiKeyHint={isVertexAI ? t('form.fields.geminiVertexCredentialHint') : undefined}
+              apiKeyMultiline={isVertexAI}
               showCostMultiplier={supportsAPIKeyCostMultiplier}
               t={t}
             />

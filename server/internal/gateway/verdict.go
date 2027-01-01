@@ -115,6 +115,8 @@ func failureVerdictFor(candidate routeengine.Candidate, result gatewayAttemptRes
 		credentialWide(store.CooldownReasonOpenCodeGoUsageLimitReached, openCodeGoUsageLimitCooldownDuration(result))
 	case result.errorType == "upstream_subscription_limit_exceeded" && credentialID != uuid.Nil:
 		credentialWide(store.CooldownReasonUpstreamSubscriptionLimitExceeded, result.cooldownDuration)
+	case googleGenericRateLimit(candidate, result):
+		siteModel(store.CooldownReasonGoogleRateLimited, googleRateLimitedCooldownDuration(result.retryAfterSeconds))
 	case result.errorType == "upstream_credential_limited" && credentialID != uuid.Nil:
 		reason := nonEmptyString(base.Reason, store.CooldownReasonUpstreamCredentialLimited)
 		duration := rateLimitedCooldownDuration(result.retryAfterSeconds)
@@ -170,7 +172,9 @@ func failureVerdictFor(candidate routeengine.Candidate, result gatewayAttemptRes
 		return verdict
 	}
 
-	if verdict.Scope == verdictScopeSiteModel {
+	if googleGenericRateLimit(candidate, result) {
+		verdict.Transient = true
+	} else if verdict.Scope == verdictScopeSiteModel {
 		verdict.Transient, verdict.RetryInPlace = transientSiteFailure(result)
 	}
 	verdict.Cooldown, verdict.HasCooldown = base, true
@@ -240,6 +244,16 @@ var (
 	rateLimitAccountPattern = regexp.MustCompile(`api[ _-]?key|\baccount\b|\borganization\b|密钥|账号|账户`)
 	rateLimitQuotaPattern   = regexp.MustCompile(`quota|limit|balance|额度|配额|余额|限流`)
 )
+
+func googleGenericRateLimit(candidate routeengine.Candidate, result gatewayAttemptResult) bool {
+	if !isGoogleSite(candidate.Site.SiteType) || !rateLimitedStatus(result) {
+		return false
+	}
+	if result.errorType == "upstream_subscription_limit_exceeded" || result.cooldownReason == store.CooldownReasonUpstreamInsufficientBalance {
+		return false
+	}
+	return !rateLimitTargetsCredential(candidate, result)
+}
 
 func rateLimitTargetsCredential(candidate routeengine.Candidate, result gatewayAttemptResult) bool {
 	failure := result.upstreamFailure

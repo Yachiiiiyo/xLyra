@@ -560,6 +560,38 @@ func (s *Service) Create(ctx context.Context, params CreateSiteParams) (store.Si
 		params.BaseURL = base
 	}
 
+	credentials, err := prepareCreateCredentialInputs(params.SiteType, credentialInputs(params.Credential, params.Credentials))
+	if err != nil {
+		return store.Site{}, nil, err
+	}
+
+	var normalizedGateway *GatewayConfig
+	if params.GatewayConfig != nil {
+		normalizedGateway, err = NormalizeGatewayConfig(params.GatewayConfig)
+		if err != nil {
+			return store.Site{}, nil, err
+		}
+	}
+	if params.SiteType == "google_gemini" {
+		ep := GoogleEndpointConfigFromGatewayConfig(normalizedGateway)
+		if ep.EffectivePlatform() == adapter.GooglePlatformVertexAI && ep.ProjectID == "" {
+			if projectID := firstGoogleServiceAccountProjectID(credentials); projectID != "" {
+				copied := GatewayConfig{}
+				if normalizedGateway != nil {
+					copied = *normalizedGateway
+				}
+				copied.GeminiProjectID = &projectID
+				normalizedGateway = &copied
+			}
+		}
+		if params.BaseURL == "" {
+			params.BaseURL = strings.TrimRight(GoogleEndpointConfigFromGatewayConfig(normalizedGateway).DefaultBaseURL(), "/")
+		}
+		if err := validateGoogleSiteConfig(params.SiteType, params.BaseURL, normalizedGateway, credentials); err != nil {
+			return store.Site{}, nil, err
+		}
+	}
+
 	if params.BaseURL == "" {
 		if module, ok := s.adapters.ModuleForSiteType(params.SiteType); ok {
 			if provider, ok := adapter.AsDefaultBaseURLProvider(module); ok {
@@ -590,18 +622,13 @@ func (s *Service) Create(ctx context.Context, params CreateSiteParams) (store.Si
 		return store.Site{}, nil, err
 	}
 
-	credentials, err := prepareCreateCredentialInputs(params.SiteType, credentialInputs(params.Credential, params.Credentials))
-	if err != nil {
-		return store.Site{}, nil, err
-	}
-
 	var created store.Site
 	var savedCredential *store.SiteCredential
 	err = s.db.WithinTx(ctx, func(tx store.Tx) error {
 		siteRepo := store.NewSiteRepository(tx)
 		credentialRepo := store.NewSiteCredentialRepository(tx)
 
-		meta, err := MergeSiteGatewayConfig(nil, params.GatewayConfig)
+		meta, err := MergeSiteGatewayConfig(nil, normalizedGateway)
 		if err != nil {
 			return err
 		}
@@ -683,17 +710,22 @@ func (s *Service) Update(ctx context.Context, params UpdateSiteParams) (store.Si
 	if params.ID == uuid.Nil {
 		return store.Site{}, nil, fmt.Errorf("site id is required")
 	}
-	if params.Name == "" || params.Slug == "" || params.BaseURL == "" {
+	isGoogle := params.SiteType == "google_gemini"
+	if params.Name == "" || params.Slug == "" || (!isGoogle && params.BaseURL == "") {
 		return store.Site{}, nil, fmt.Errorf("name, slug, and base_url are required")
 	}
-	if err := validateBaseURL(params.BaseURL); err != nil {
-		return store.Site{}, nil, err
+	if params.BaseURL != "" {
+		if err := validateBaseURL(params.BaseURL); err != nil {
+			return store.Site{}, nil, err
+		}
 	}
 	if _, ok := s.adapters.ModuleForSiteType(params.SiteType); !ok {
 		return store.Site{}, nil, fmt.Errorf("unsupported site_type %q", params.SiteType)
 	}
-	if err := validatePluginSiteBaseURL(params.SiteType, params.BaseURL); err != nil {
-		return store.Site{}, nil, err
+	if params.BaseURL != "" {
+		if err := validatePluginSiteBaseURL(params.SiteType, params.BaseURL); err != nil {
+			return store.Site{}, nil, err
+		}
 	}
 	if err := s.validateProxyID(params.ProxyID); err != nil {
 		return store.Site{}, nil, err
@@ -724,6 +756,23 @@ func (s *Service) Update(ctx context.Context, params UpdateSiteParams) (store.Si
 		if err != nil {
 			return err
 		}
+		resolvedBaseURL := params.BaseURL
+		if isGoogle {
+			mergedCfg := GatewayConfigFromSiteMeta(meta)
+			if resolvedBaseURL == "" {
+				resolvedBaseURL = strings.TrimRight(GoogleEndpointConfigFromGatewayConfig(mergedCfg).DefaultBaseURL(), "/")
+			}
+			if err := validateBaseURL(resolvedBaseURL); err != nil {
+				return err
+			}
+			if err := validatePluginSiteBaseURL(params.SiteType, resolvedBaseURL); err != nil {
+				return err
+			}
+			creds := credentialInputs(params.Credential, params.Credentials)
+			if err := s.validateGoogleSiteUpdateConfig(ctx, tx, existing.ID, params.SiteType, resolvedBaseURL, mergedCfg, creds); err != nil {
+				return err
+			}
+		}
 		meta = mergeStringMeta(meta, "proxy_id", params.ProxyID)
 		meta = mergeRequestHeadersMeta(meta, params.RequestHeaders, params.RequestHeadersSet)
 		meta = clearAutoDisabledMetaBytes(meta, params.Enabled)
@@ -733,7 +782,7 @@ func (s *Service) Update(ctx context.Context, params UpdateSiteParams) (store.Si
 			Name:            params.Name,
 			Slug:            params.Slug,
 			SiteType:        params.SiteType,
-			BaseURL:         params.BaseURL,
+			BaseURL:         resolvedBaseURL,
 			Status:          "active",
 			Enabled:         params.Enabled,
 			RoutingPriority: routingPriority,
@@ -1297,6 +1346,7 @@ func (s *Service) syncModelsLocked(ctx context.Context, siteID uuid.UUID) (SyncR
 	keyErrors := 0
 	enabledKeyCount := 0
 	permanentKeyErrors := 0
+	manualListingUnsupportedCount := 0
 	lastKeyError := error(nil)
 	recoverableKeyError := error(nil)
 	apiKeyStateRepo := store.NewSiteAPIKeyStateRepository(s.db.DB())
@@ -1319,6 +1369,7 @@ func (s *Service) syncModelsLocked(ctx context.Context, siteID uuid.UUID) (SyncR
 		}
 		var models []adapter.Model
 		var accountSummary *adapter.APIKeySummary
+		listingUnsupported := false
 		if err == nil {
 			if usesAccountSummary {
 				var summary adapter.APIKeySummary
@@ -1329,6 +1380,11 @@ func (s *Service) syncModelsLocked(ctx context.Context, siteID uuid.UUID) (SyncR
 				}
 			} else {
 				models, err = modelLister.ListModels(ctx, keySite, secret)
+				if errors.Is(err, adapter.ErrModelListingUnsupported) {
+					err = nil
+					listingUnsupported = true
+					manualListingUnsupportedCount++
+				}
 			}
 		}
 		if err != nil {
@@ -1391,7 +1447,9 @@ func (s *Service) syncModelsLocked(ctx context.Context, siteID uuid.UUID) (SyncR
 			}
 		}
 		s.recoverCredentialCooldownAfterRefresh(ctx, site.ID, apiKey.Credential.ID)
-		syncedCredentialIDs = append(syncedCredentialIDs, apiKey.Credential.ID)
+		if !listingUnsupported {
+			syncedCredentialIDs = append(syncedCredentialIDs, apiKey.Credential.ID)
+		}
 		now := time.Now()
 		syncedParams := store.UpsertSiteAPIKeyStateParams{
 			SiteCredentialID: apiKey.Credential.ID,
@@ -1463,6 +1521,30 @@ func (s *Service) syncModelsLocked(ctx context.Context, siteID uuid.UUID) (SyncR
 		}
 		model.Capabilities["api_keys"] = keyNamesByModel[name]
 		models = append(models, model)
+	}
+	if len(models) == 0 && manualListingUnsupportedCount > 0 {
+		var existing []store.SiteModel
+		if err := s.db.WithinTx(ctx, func(tx store.Tx) error {
+			repo := store.NewSiteModelRepository(tx)
+			if err := repo.MarkUnavailableExcept(ctx, site.ID, nil); err != nil {
+				return err
+			}
+			currentModels, err := repo.ListBySite(ctx, site.ID)
+			if err != nil {
+				return err
+			}
+			existing = visibleSiteModels(currentModels)
+			return nil
+		}); err != nil {
+			return SyncResult{}, err
+		}
+		return SyncResult{
+			SiteID:        site.ID,
+			ModelCount:    len(existing),
+			Models:        existing,
+			KeyErrors:     keyErrors,
+			KeyErrorTotal: enabledKeyCount,
+		}, nil
 	}
 	if len(models) == 0 {
 		return SyncResult{}, fmt.Errorf("no usable models available for model sync")
@@ -2420,6 +2502,17 @@ func (s *Service) toAdapterSite(ctx context.Context, site store.Site) adapter.Si
 	if len(site.Meta) > 0 {
 		_ = json.Unmarshal(site.Meta, &meta)
 	}
+	if normalizeSiteType(site.SiteType) == "google_gemini" && s != nil && s.db != nil {
+		if GoogleEndpointConfigFromGatewayConfig(GatewayConfigFromSiteMeta(site.Meta)).EffectivePlatform() != adapter.GooglePlatformAIStudio {
+			probeModels, candidates := s.googleVertexCandidateModels(ctx, site.ID)
+			if len(probeModels) > 0 {
+				meta[adapter.GoogleMetaProbeModelsKey] = probeModels
+			}
+			if len(candidates) > 0 {
+				meta[adapter.GoogleMetaCandidateModelsKey] = candidates
+			}
+		}
+	}
 	client, err := s.httpClientForSite(ctx, site, false)
 	if err != nil {
 		client = &http.Client{Transport: errorRoundTripper{err: err}}
@@ -2431,6 +2524,136 @@ func (s *Service) toAdapterSite(ctx context.Context, site store.Site) adapter.Si
 		BaseURL:  site.BaseURL,
 		Meta:     meta,
 		Client:   client,
+	}
+}
+
+func firstGoogleServiceAccountProjectID(credentials []CredentialInput) string {
+	for _, input := range credentials {
+		if projectID := adapter.ExtractGoogleServiceAccountProjectID(input.Secret); projectID != "" {
+			return projectID
+		}
+	}
+	return ""
+}
+
+var googleVertexBaselineCandidates = []adapter.GoogleCandidateModel{
+	{UpstreamName: "gemini-2.5-flash", DisplayName: "Gemini 2.5 Flash"},
+	{UpstreamName: "gemini-2.5-pro", DisplayName: "Gemini 2.5 Pro"},
+	{UpstreamName: "gemini-2.5-flash-lite", DisplayName: "Gemini 2.5 Flash-Lite"},
+	{UpstreamName: "gemini-3-flash-preview", DisplayName: "Gemini 3 Flash Preview"},
+	{UpstreamName: "gemini-3.1-pro-preview", DisplayName: "Gemini 3.1 Pro Preview"},
+}
+
+func filterGoogleVertexCandidateModels(canonicals []store.CanonicalModel) []adapter.GoogleCandidateModel {
+	catalogMatches := make([]adapter.GoogleCandidateModel, 0)
+	anyGoogleMatches := make([]adapter.GoogleCandidateModel, 0)
+	for _, model := range canonicals {
+		if model.Status != "active" || !strings.EqualFold(strings.TrimSpace(model.Provider), "google") {
+			continue
+		}
+		if !adapter.IsGoogleVertexCandidateModel(model.ModelKey, model.Category) {
+			continue
+		}
+		item := adapter.GoogleCandidateModel{
+			UpstreamName: strings.TrimSpace(model.ModelKey),
+			DisplayName:  strings.TrimSpace(model.DisplayName),
+		}
+		if item.DisplayName == "" {
+			item.DisplayName = item.UpstreamName
+		}
+		anyGoogleMatches = append(anyGoogleMatches, item)
+		if model.PricingSource == store.CanonicalPricingSourceCatalog {
+			catalogMatches = append(catalogMatches, item)
+		}
+	}
+	if len(catalogMatches) > 0 {
+		return catalogMatches
+	}
+	return anyGoogleMatches
+}
+
+func (s *Service) googleVertexCandidateModels(ctx context.Context, siteID uuid.UUID) ([]string, []adapter.GoogleCandidateModel) {
+	probeModels := make([]string, 0)
+	candidates := make([]adapter.GoogleCandidateModel, 0)
+	seen := map[string]struct{}{}
+	add := func(upstreamName string, displayName string) {
+		trimmed := strings.TrimSpace(upstreamName)
+		if trimmed == "" {
+			return
+		}
+		key := strings.ToLower(trimmed)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		display := strings.TrimSpace(displayName)
+		if display == "" {
+			display = trimmed
+		}
+		candidates = append(candidates, adapter.GoogleCandidateModel{
+			UpstreamName: trimmed,
+			DisplayName:  display,
+		})
+	}
+	if models, err := store.NewSiteModelRepository(s.db.DB()).ListBySite(ctx, siteID); err == nil {
+		for _, model := range models {
+			if model.Status == "active" && strings.TrimSpace(model.UpstreamName) != "" {
+				probeModels = append(probeModels, strings.TrimSpace(model.UpstreamName))
+				add(model.UpstreamName, model.DisplayName)
+			}
+		}
+	}
+	if canonicals, err := store.NewCanonicalModelRepository(s.db.DB()).ListAll(ctx); err == nil {
+		for _, item := range filterGoogleVertexCandidateModels(canonicals) {
+			add(item.UpstreamName, item.DisplayName)
+		}
+	}
+	for _, item := range googleVertexBaselineCandidates {
+		add(item.UpstreamName, item.DisplayName)
+	}
+	return probeModels, candidates
+}
+
+func validateGoogleSiteConfig(siteType string, baseURL string, cfg *GatewayConfig, credentials []CredentialInput) error {
+	if normalizeSiteType(siteType) != "google_gemini" {
+		return nil
+	}
+	ep := GoogleEndpointConfigFromGatewayConfig(cfg)
+	if ep.EffectivePlatform() != adapter.GooglePlatformVertexAI {
+		return nil
+	}
+	if ep.ProjectID != "" || adapter.GoogleBaseURLHasProjectPath(baseURL) {
+		return nil
+	}
+	if firstGoogleServiceAccountProjectID(credentials) != "" {
+		return nil
+	}
+	return fmt.Errorf("gemini_project_id is required for vertex_ai")
+}
+
+func (s *Service) validateGoogleSiteUpdateConfig(ctx context.Context, tx store.Tx, siteID uuid.UUID, siteType string, baseURL string, cfg *GatewayConfig, credentials []CredentialInput) error {
+	if err := validateGoogleSiteConfig(siteType, baseURL, cfg, credentials); err == nil {
+		return nil
+	} else if s == nil {
+		return err
+	} else {
+		existingCreds, listErr := store.NewSiteCredentialRepository(tx).ListBySite(ctx, siteID)
+		if listErr != nil {
+			return err
+		}
+		for _, cred := range existingCreds {
+			if !store.IsAPIKeyCredentialType(cred.CredentialType) {
+				continue
+			}
+			secret, decErr := s.credentials.Decrypt(cred.EncryptedSecret)
+			if decErr != nil {
+				continue
+			}
+			if adapter.ExtractGoogleServiceAccountProjectID(secret) != "" {
+				return nil
+			}
+		}
+		return err
 	}
 }
 

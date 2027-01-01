@@ -475,6 +475,34 @@ func retryAfterSeconds(headers http.Header, errorPayload map[string]any, root ma
 			return seconds, true
 		}
 	}
+	for _, details := range []any{errorPayload["details"], root["details"]} {
+		if seconds, ok := retryAfterSecondsFromGoogleDetails(details); ok {
+			return seconds, true
+		}
+	}
+	return 0, false
+}
+
+func retryAfterSecondsFromGoogleDetails(details any) (int64, bool) {
+	items, ok := details.([]any)
+	if !ok {
+		return 0, false
+	}
+	for _, item := range items {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		raw, ok := entry["retryDelay"].(string)
+		if !ok {
+			continue
+		}
+		d, err := time.ParseDuration(strings.TrimSpace(raw))
+		if err != nil || d <= 0 {
+			continue
+		}
+		return int64((d + time.Second - 1) / time.Second), true
+	}
 	return 0, false
 }
 

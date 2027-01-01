@@ -9,16 +9,18 @@ import (
 	"strings"
 	"time"
 
+	"xlyra/server/internal/adapter"
 	routeengine "xlyra/server/internal/router"
 )
 
-const defaultGoogleGeminiBaseURL = "https://generativelanguage.googleapis.com"
+const defaultGoogleGeminiBaseURL = adapter.GoogleAIStudioDefaultBaseURL
 
 type googleProtocolAdapter struct {
 	stream             bool
 	downstreamProtocol canonicalProtocol
 	upstreamModel      string
 	includeUsage       bool
+	endpointConfig     adapter.GoogleEndpointConfig
 }
 
 func newGoogleProtocolAdapter(request gatewayRequest) gatewayProtocolAdapter {
@@ -26,7 +28,12 @@ func newGoogleProtocolAdapter(request gatewayRequest) gatewayProtocolAdapter {
 		stream:             request.Stream,
 		downstreamProtocol: downstreamCanonicalProtocol(request.DownstreamPath),
 		includeUsage:       true,
+		endpointConfig:     adapter.DefaultGoogleEndpointConfig(),
 	}
+}
+
+func (g *googleProtocolAdapter) SetEndpointConfig(cfg adapter.GoogleEndpointConfig) {
+	g.endpointConfig = cfg.Normalized()
 }
 
 func (g *googleProtocolAdapter) ProtocolName() string {
@@ -77,22 +84,11 @@ func (g *googleProtocolAdapter) BuildUpstreamPayload(request gatewayRequest, can
 }
 
 func (g *googleProtocolAdapter) UpstreamPath(baseURL string) string {
-	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if base == "" {
-		base = defaultGoogleGeminiBaseURL
-	}
-	model := strings.TrimSpace(g.upstreamModel)
-	if model == "" {
-		model = "gemini-2.5-pro"
-	}
-	if g.stream {
-		return base + "/v1beta/models/" + model + ":streamGenerateContent?alt=sse"
-	}
-	return base + "/v1beta/models/" + model + ":generateContent"
+	return g.endpointConfig.ResolveGenerateURL(baseURL, g.upstreamModel, g.stream)
 }
 
 func (g *googleProtocolAdapter) ApplyUpstreamHeaders(req *http.Request, upstreamKey string, _ string, _ bool) {
-	applyGoogleGatewayHeaders(req, upstreamKey)
+	applyGoogleGatewayHeadersForConfig(req, upstreamKey, g.endpointConfig)
 }
 
 func (g *googleProtocolAdapter) TransformBufferedResponse(statusCode int, headers http.Header, body []byte) (gatewayBufferedResponse, error) {

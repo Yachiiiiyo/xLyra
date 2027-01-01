@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"xlyra/server/internal/adapter"
 	"xlyra/server/internal/jsplugin"
 )
 
@@ -23,6 +24,9 @@ const (
 	QuotaProbeTypeMoonshot = "moonshot"
 
 	QuotaProbePluginPrefix = "plugin:"
+
+	maxGatewayConcurrencyWaitTimeoutMS = 120000
+	maxGatewayMinRequestIntervalMS     = 60000
 )
 
 type GatewayConfig struct {
@@ -33,6 +37,8 @@ type GatewayConfig struct {
 	MaxConcurrency                 *int     `json:"max_concurrency,omitempty"`
 	MaxModelConcurrency            *int     `json:"max_model_concurrency,omitempty"`
 	MaxCredentialConcurrency       *int     `json:"max_credential_concurrency,omitempty"`
+	ConcurrencyWaitTimeoutMS       *int     `json:"concurrency_wait_timeout_ms,omitempty"`
+	MinRequestIntervalMS           *int     `json:"min_request_interval_ms,omitempty"`
 	MaxIdleConns                   *int     `json:"max_idle_conns,omitempty"`
 	MaxIdleConnsPerHost            *int     `json:"max_idle_conns_per_host,omitempty"`
 	MaxConnsPerHost                *int     `json:"max_conns_per_host,omitempty"`
@@ -47,6 +53,10 @@ type GatewayConfig struct {
 	// ALPN and header layout), which the OpenCode Zen free lane requires.
 	ImpersonateOpencodeClient *bool `json:"impersonate_opencode_client,omitempty"`
 	QuotaProbe                     *string  `json:"quota_probe,omitempty"`
+	GeminiPlatform                 *string  `json:"gemini_platform,omitempty"`
+	GeminiAPIVersion               *string  `json:"gemini_api_version,omitempty"`
+	GeminiProjectID                *string  `json:"gemini_project_id,omitempty"`
+	GeminiLocation                 *string  `json:"gemini_location,omitempty"`
 	// Plugins maps a per-site plugin kind (model_list, credential_check,
 	// error_classifier, pricing_parse) to the plugin id an admin bound to this site.
 	// Kept so sites saved before plugin_ids still load; new writes clear it.
@@ -211,6 +221,34 @@ func NormalizeGatewayConfig(input *GatewayConfig) (*GatewayConfig, error) {
 		}
 		normalized.QuotaProbe = &probeType
 	}
+	if normalized.GeminiPlatform != nil {
+		platform, err := adapter.NormalizeGooglePlatform(*normalized.GeminiPlatform)
+		if err != nil {
+			return nil, err
+		}
+		normalized.GeminiPlatform = &platform
+	}
+	if normalized.GeminiAPIVersion != nil {
+		apiVersion, err := adapter.NormalizeGoogleAPIVersion(*normalized.GeminiAPIVersion)
+		if err != nil {
+			return nil, err
+		}
+		normalized.GeminiAPIVersion = &apiVersion
+	}
+	if normalized.GeminiProjectID != nil {
+		projectID, err := adapter.NormalizeGoogleProjectID(*normalized.GeminiProjectID)
+		if err != nil {
+			return nil, err
+		}
+		normalized.GeminiProjectID = &projectID
+	}
+	if normalized.GeminiLocation != nil {
+		location, err := adapter.NormalizeGoogleLocation(*normalized.GeminiLocation)
+		if err != nil {
+			return nil, err
+		}
+		normalized.GeminiLocation = &location
+	}
 	normalized.Plugins = normalizeSitePlugins(normalized.Plugins)
 	normalized.PluginIDs = normalizePluginIDs(normalized.PluginIDs)
 	normalized.PluginSettings = normalizeSitePluginSettings(normalized.PluginSettings)
@@ -222,9 +260,6 @@ func NormalizeGatewayConfig(input *GatewayConfig) (*GatewayConfig, error) {
 		{name: "connect_timeout_ms", value: normalized.ConnectTimeoutMS},
 		{name: "response_header_timeout_ms", value: normalized.ResponseHeaderTimeoutMS},
 		{name: "first_output_timeout_ms", value: normalized.FirstOutputTimeoutMS},
-		{name: "max_concurrency", value: normalized.MaxConcurrency},
-		{name: "max_model_concurrency", value: normalized.MaxModelConcurrency},
-		{name: "max_credential_concurrency", value: normalized.MaxCredentialConcurrency},
 		{name: "max_idle_conns", value: normalized.MaxIdleConns},
 		{name: "max_idle_conns_per_host", value: normalized.MaxIdleConnsPerHost},
 		{name: "max_conns_per_host", value: normalized.MaxConnsPerHost},
@@ -232,6 +267,30 @@ func NormalizeGatewayConfig(input *GatewayConfig) (*GatewayConfig, error) {
 	} {
 		if field.value != nil && *field.value <= 0 {
 			return nil, fmt.Errorf("%s must be greater than 0", field.name)
+		}
+	}
+	for _, field := range []struct {
+		name   string
+		target **int
+		max    int
+	}{
+		{name: "max_concurrency", target: &normalized.MaxConcurrency},
+		{name: "max_model_concurrency", target: &normalized.MaxModelConcurrency},
+		{name: "max_credential_concurrency", target: &normalized.MaxCredentialConcurrency},
+		{name: "concurrency_wait_timeout_ms", target: &normalized.ConcurrencyWaitTimeoutMS, max: maxGatewayConcurrencyWaitTimeoutMS},
+		{name: "min_request_interval_ms", target: &normalized.MinRequestIntervalMS, max: maxGatewayMinRequestIntervalMS},
+	} {
+		if *field.target == nil {
+			continue
+		}
+		if **field.target < 0 {
+			return nil, fmt.Errorf("%s must be greater than or equal to 0", field.name)
+		}
+		if field.max > 0 && **field.target > field.max {
+			return nil, fmt.Errorf("%s must be less than or equal to %d", field.name, field.max)
+		}
+		if **field.target == 0 {
+			*field.target = nil
 		}
 	}
 
@@ -351,6 +410,21 @@ func MergeSiteGatewayConfig(existingRaw []byte, gateway *GatewayConfig) ([]byte,
 		normalized.PluginIDs = gateway.PluginIDs
 	}
 	normalized.PluginSettings = gateway.PluginSettings
+	if gateway.MaxConcurrency != nil {
+		normalized.MaxConcurrency = gateway.MaxConcurrency
+	}
+	if gateway.MaxModelConcurrency != nil {
+		normalized.MaxModelConcurrency = gateway.MaxModelConcurrency
+	}
+	if gateway.MaxCredentialConcurrency != nil {
+		normalized.MaxCredentialConcurrency = gateway.MaxCredentialConcurrency
+	}
+	if gateway.ConcurrencyWaitTimeoutMS != nil {
+		normalized.ConcurrencyWaitTimeoutMS = gateway.ConcurrencyWaitTimeoutMS
+	}
+	if gateway.MinRequestIntervalMS != nil {
+		normalized.MinRequestIntervalMS = gateway.MinRequestIntervalMS
+	}
 
 	root := map[string]any{}
 	if len(existingRaw) > 0 {
@@ -415,6 +489,8 @@ func mergeGatewayConfig(existing *GatewayConfig, patch *GatewayConfig) *GatewayC
 			clearLegacyPluginBindings(patch)
 		}
 		patch.PluginSettings = normalizeSitePluginSettings(patch.PluginSettings)
+		clearEmptyGeminiFields(patch)
+		clearZeroThrottlingFields(patch)
 		return patch
 	}
 	merged := *existing
@@ -430,15 +506,11 @@ func mergeGatewayConfig(existing *GatewayConfig, patch *GatewayConfig) *GatewayC
 	if patch.FirstOutputTimeoutMS != nil {
 		merged.FirstOutputTimeoutMS = patch.FirstOutputTimeoutMS
 	}
-	if patch.MaxConcurrency != nil {
-		merged.MaxConcurrency = patch.MaxConcurrency
-	}
-	if patch.MaxModelConcurrency != nil {
-		merged.MaxModelConcurrency = patch.MaxModelConcurrency
-	}
-	if patch.MaxCredentialConcurrency != nil {
-		merged.MaxCredentialConcurrency = patch.MaxCredentialConcurrency
-	}
+	mergeOptionalThrottleInt(&merged.MaxConcurrency, patch.MaxConcurrency)
+	mergeOptionalThrottleInt(&merged.MaxModelConcurrency, patch.MaxModelConcurrency)
+	mergeOptionalThrottleInt(&merged.MaxCredentialConcurrency, patch.MaxCredentialConcurrency)
+	mergeOptionalThrottleInt(&merged.ConcurrencyWaitTimeoutMS, patch.ConcurrencyWaitTimeoutMS)
+	mergeOptionalThrottleInt(&merged.MinRequestIntervalMS, patch.MinRequestIntervalMS)
 	if patch.MaxIdleConns != nil {
 		merged.MaxIdleConns = patch.MaxIdleConns
 	}
@@ -497,6 +569,10 @@ func mergeGatewayConfig(existing *GatewayConfig, patch *GatewayConfig) *GatewayC
 			}
 		}
 	}
+	mergeOptionalStringField(&merged.GeminiPlatform, patch.GeminiPlatform)
+	mergeOptionalStringField(&merged.GeminiAPIVersion, patch.GeminiAPIVersion)
+	mergeOptionalStringField(&merged.GeminiProjectID, patch.GeminiProjectID)
+	mergeOptionalStringField(&merged.GeminiLocation, patch.GeminiLocation)
 	if patch.PluginSettings != nil {
 		merged.PluginSettings = map[string]map[string]any{}
 		for id, vals := range existing.PluginSettings {
@@ -569,4 +645,81 @@ func SitePluginIDs(cfg *GatewayConfig) []string {
 		}
 	}
 	return normalizePluginIDs(ids)
+}
+
+func clearEmptyGeminiFields(cfg *GatewayConfig) {
+	if cfg == nil {
+		return
+	}
+	for _, field := range []**string{
+		&cfg.GeminiPlatform,
+		&cfg.GeminiAPIVersion,
+		&cfg.GeminiProjectID,
+		&cfg.GeminiLocation,
+	} {
+		if *field != nil && strings.TrimSpace(**field) == "" {
+			*field = nil
+		}
+	}
+}
+
+func clearZeroThrottlingFields(cfg *GatewayConfig) {
+	if cfg == nil {
+		return
+	}
+	for _, field := range []**int{
+		&cfg.MaxConcurrency,
+		&cfg.MaxModelConcurrency,
+		&cfg.MaxCredentialConcurrency,
+		&cfg.ConcurrencyWaitTimeoutMS,
+		&cfg.MinRequestIntervalMS,
+	} {
+		if *field != nil && **field == 0 {
+			*field = nil
+		}
+	}
+}
+
+func mergeOptionalThrottleInt(target **int, patch *int) {
+	if patch == nil {
+		return
+	}
+	if *patch == 0 {
+		*target = nil
+		return
+	}
+	value := *patch
+	*target = &value
+}
+
+func mergeOptionalStringField(target **string, patch *string) {
+	if patch == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(*patch)
+	if trimmed == "" {
+		*target = nil
+		return
+	}
+	*target = &trimmed
+}
+
+func GoogleEndpointConfigFromGatewayConfig(cfg *GatewayConfig) adapter.GoogleEndpointConfig {
+	if cfg == nil {
+		return adapter.DefaultGoogleEndpointConfig()
+	}
+	out := adapter.GoogleEndpointConfig{}
+	if cfg.GeminiPlatform != nil {
+		out.Platform = *cfg.GeminiPlatform
+	}
+	if cfg.GeminiAPIVersion != nil {
+		out.APIVersion = *cfg.GeminiAPIVersion
+	}
+	if cfg.GeminiProjectID != nil {
+		out.ProjectID = *cfg.GeminiProjectID
+	}
+	if cfg.GeminiLocation != nil {
+		out.Location = *cfg.GeminiLocation
+	}
+	return out.Normalized()
 }

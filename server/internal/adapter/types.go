@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -34,6 +35,8 @@ type SystemAuth struct {
 }
 
 type Capability string
+
+var ErrModelListingUnsupported = errors.New("upstream does not support model listing")
 
 const (
 	CapabilityDetect             Capability = "detect"

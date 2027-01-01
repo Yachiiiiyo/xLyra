@@ -890,12 +890,17 @@ export function SiteAPIKeysDraw({
     </>
   )
 
+  const isVertexAI = site?.site_type === 'google_gemini' && site?.gateway_config?.gemini_platform === 'vertex_ai'
   const addForm = (
     <SiteAPIKeyFormFields
       draft={newAPIKeyDraft}
       onChange={setNewAPIKeyDraft}
       showAPIKey
       apiKeyOptional={allowsEmptyAPIKey}
+      apiKeyLabel={isVertexAI ? t('form.fields.geminiVertexCredential') : undefined}
+      apiKeyPlaceholder={isVertexAI ? t('form.fields.geminiVertexCredentialPlaceholder') : undefined}
+      apiKeyHint={isVertexAI ? t('form.fields.geminiVertexCredentialHint') : undefined}
+      apiKeyMultiline={isVertexAI}
       showCostMultiplier={supportsCostMultiplier}
       t={t}
     />

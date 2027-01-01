@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"xlyra/server/internal/adapter"
 	routeengine "xlyra/server/internal/router"
 )
 
@@ -230,5 +231,47 @@ func TestGoogleProtocolProxyStreamConvertsGeminiStreamToChat(t *testing.T) {
 	assertGatewayBodyContainsAll(t, rec.Body.String(), `"delta":{"content":"Hi"}`)
 	if capture.usage.TotalTokens != 3 {
 		t.Fatalf("usage total = %d, want 3", capture.usage.TotalTokens)
+	}
+}
+
+func TestGoogleProtocolSupportsVertexExpressAndVertexAI(t *testing.T) {
+	t.Parallel()
+
+	express := newGoogleProtocolAdapter(gatewayRequest{}).(*googleProtocolAdapter)
+	express.SetEndpointConfig(adapter.GoogleEndpointConfig{
+		Platform: adapter.GooglePlatformVertexExpress,
+	})
+	express.upstreamModel = "gemini-4-hydrogen"
+	if got := express.UpstreamPath(""); got != "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-4-hydrogen:generateContent" {
+		t.Fatalf("express UpstreamPath = %q", got)
+	}
+	expressReq, _ := http.NewRequest(http.MethodPost, express.UpstreamPath(""), nil)
+	expressReq.Header.Set("Authorization", "Bearer old")
+	express.ApplyUpstreamHeaders(expressReq, "express-key", "", false)
+	if got := expressReq.Header.Get("x-goog-api-key"); got != "express-key" {
+		t.Fatalf("x-goog-api-key = %q", got)
+	}
+	if got := expressReq.Header.Get("Authorization"); got != "" {
+		t.Fatalf("Authorization should be cleared, got %q", got)
+	}
+
+	vertex := newGoogleProtocolAdapter(gatewayRequest{Stream: true}).(*googleProtocolAdapter)
+	vertex.SetEndpointConfig(adapter.GoogleEndpointConfig{
+		Platform:  adapter.GooglePlatformVertexAI,
+		ProjectID: "test-project",
+		Location:  "us-central1",
+	})
+	vertex.upstreamModel = "gemini-2.5-pro"
+	if got := vertex.UpstreamPath(""); got != "https://us-central1-aiplatform.googleapis.com/v1/projects/test-project/locations/us-central1/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse" {
+		t.Fatalf("vertex UpstreamPath = %q", got)
+	}
+	vertexReq, _ := http.NewRequest(http.MethodPost, vertex.UpstreamPath(""), nil)
+	vertexReq.Header.Set("x-goog-api-key", "old-key")
+	vertex.ApplyUpstreamHeaders(vertexReq, "ya29.test-token", "", true)
+	if got := vertexReq.Header.Get("Authorization"); got != "Bearer ya29.test-token" {
+		t.Fatalf("Authorization = %q", got)
+	}
+	if got := vertexReq.Header.Get("x-goog-api-key"); got != "" {
+		t.Fatalf("x-goog-api-key should be cleared, got %q", got)
 	}
 }

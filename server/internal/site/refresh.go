@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -231,6 +232,9 @@ func (s *Service) shouldSkipBulkRefresh(ctx context.Context, item store.Site) (b
 	if pluginProviderUnavailable(item.SiteType) {
 		return true, pluginProviderUnavailableDetail(item.SiteType, "skipped by bulk refresh")
 	}
+	if isGoogleVertexExpressSite(item) {
+		return true, "vertex express mode uses countTokens probing; skipped by bulk refresh"
+	}
 	if !item.Enabled {
 		if !siteAutoDisabledByRefresh(item) {
 			return true, "site is disabled; skipped by bulk refresh"
@@ -240,6 +244,13 @@ func (s *Service) shouldSkipBulkRefresh(ctx context.Context, item store.Site) (b
 		}
 	}
 	return s.shouldSkipBulkOAuthRefresh(ctx, item)
+}
+
+func isGoogleVertexExpressSite(item store.Site) bool {
+	if normalizeSiteType(item.SiteType) != "google_gemini" {
+		return false
+	}
+	return GoogleEndpointConfigFromGatewayConfig(GatewayConfigFromSiteMeta(item.Meta)).EffectivePlatform() == adapter.GooglePlatformVertexExpress
 }
 
 func shouldSkipAutoDisabledBulkRefreshAt(item store.Site, now time.Time) (bool, string) {
@@ -1388,7 +1399,11 @@ func (s *Service) RefreshSingleAPIKey(ctx context.Context, siteID uuid.UUID, cre
 		}
 	} else {
 		listed, err := modelLister.ListModels(ctx, adapterSite, apiKey)
-		if err != nil {
+		if errors.Is(err, adapter.ErrModelListingUnsupported) {
+			syncStatus = "synced"
+			syncMessage = ""
+			modelsSynced = false
+		} else if err != nil {
 			syncStatus = "failed"
 			syncMessage = err.Error()
 			if upstream.ClassifyError(err).CredentialInvalid() {

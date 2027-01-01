@@ -106,6 +106,7 @@ export type ResponsesHostedTool = 'image_generation'
 export type ResponsesImageGenerationPolicy =
   'passthrough' | 'strip_auto_tool' | 'disabled'
 export type QuotaProbeType = 'none' | 'sub2api' | 'newapi' | 'xlyra' | 'kimi' | 'glm' | 'deepseek' | 'moonshot'
+export type GeminiPlatform = 'ai_studio' | 'vertex_express' | 'vertex_ai'
 
 export type SiteQuotaProbeSummary = {
   status?: string
@@ -160,6 +161,8 @@ export type SiteGatewayConfig = {
   max_concurrency?: number
   max_model_concurrency?: number
   max_credential_concurrency?: number
+  concurrency_wait_timeout_ms?: number
+  min_request_interval_ms?: number
   max_idle_conns?: number
   max_idle_conns_per_host?: number
   max_conns_per_host?: number
@@ -170,6 +173,10 @@ export type SiteGatewayConfig = {
   impersonate_codex_client?: boolean
   impersonate_claude_code_client?: boolean
   quota_probe?: string
+  gemini_platform?: GeminiPlatform
+  gemini_api_version?: string
+  gemini_project_id?: string
+  gemini_location?: string
   /** Plugins mounted on this site, in hook-search order. */
   plugin_ids?: string[]
   /** Per-plugin setting overrides for this site, keyed by plugin id. */
@@ -611,6 +618,14 @@ export type SiteUpsertInput = {
     impersonateCodexClient?: boolean
     impersonateClaudeCodeClient?: boolean
     quotaProbe?: QuotaProbeType
+    geminiPlatform?: GeminiPlatform
+    geminiApiVersion?: string
+    geminiProjectId?: string
+    geminiLocation?: string
+    maxConcurrency?: number
+    maxCredentialConcurrency?: number
+    concurrencyWaitTimeoutMs?: number
+    minRequestIntervalMs?: number
   }
   skipRefresh?: boolean
 }
@@ -789,6 +804,26 @@ function siteUpsertBody(input: SiteUpsertInput) {
           impersonate_claude_code_client:
             input.gateway.impersonateClaudeCodeClient,
           quota_probe: input.gateway.quotaProbe ?? 'none',
+          ...(input.gateway.maxConcurrency !== undefined
+            ? { max_concurrency: input.gateway.maxConcurrency }
+            : {}),
+          ...(input.gateway.maxCredentialConcurrency !== undefined
+            ? { max_credential_concurrency: input.gateway.maxCredentialConcurrency }
+            : {}),
+          ...(input.gateway.concurrencyWaitTimeoutMs !== undefined
+            ? { concurrency_wait_timeout_ms: input.gateway.concurrencyWaitTimeoutMs }
+            : {}),
+          ...(input.gateway.minRequestIntervalMs !== undefined
+            ? { min_request_interval_ms: input.gateway.minRequestIntervalMs }
+            : {}),
+          ...(input.siteType === 'google_gemini'
+            ? {
+                gemini_platform: input.gateway.geminiPlatform ?? 'ai_studio',
+                gemini_api_version: input.gateway.geminiApiVersion ?? '',
+                gemini_project_id: input.gateway.geminiProjectId ?? '',
+                gemini_location: input.gateway.geminiLocation ?? '',
+              }
+            : {}),
         }
       : undefined,
     api_key: input.openAICompatibleApiKey || undefined,
@@ -855,6 +890,27 @@ export async function createManualSiteModel(
       enabled: input.enabled ?? true,
     },
   })
+}
+
+export async function createManualSiteModelsBatch(
+  siteId: string,
+  items: CreateManualSiteModelInput[],
+) {
+  return apiFetch<{ items: SiteModel[]; meta?: { count?: number } }>(
+    `/api/v1/sites/${siteId}/models/batch`,
+    {
+      method: 'POST',
+      body: {
+        items: items.map((input) => ({
+          upstream_model_name: input.upstreamModelName,
+          canonical_model_id: input.canonicalModelId,
+          supported_endpoint_types: input.supportedEndpointTypes,
+          site_credential_ids: input.siteCredentialIds ?? [],
+          enabled: input.enabled ?? true,
+        })),
+      },
+    },
+  )
 }
 
 export async function deleteSiteModel(siteId: string, modelId: string) {

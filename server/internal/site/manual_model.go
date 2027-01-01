@@ -32,18 +32,102 @@ var allowedManualEndpointTypes = map[string]struct{}{
 	"typesafe-systemone":  {},
 }
 
+const maxManualSiteModelBatchSize = 200
+
+func validateManualSiteModelParams(params CreateManualSiteModelParams) (string, []string, error) {
+	upstreamName := strings.TrimSpace(params.UpstreamModelName)
+	if upstreamName == "" {
+		return "", nil, fmt.Errorf("upstream_model_name is required")
+	}
+	if params.CanonicalModelID == uuid.Nil {
+		return "", nil, fmt.Errorf("canonical_model_id is required")
+	}
+	endpointTypes, err := normalizeManualEndpointTypes(params.SupportedEndpointTypes)
+	if err != nil {
+		return "", nil, err
+	}
+	return upstreamName, endpointTypes, nil
+}
+
 func (s *Service) CreateManualSiteModel(ctx context.Context, params CreateManualSiteModelParams) (store.SiteModel, error) {
 	if params.SiteID == uuid.Nil {
 		return store.SiteModel{}, fmt.Errorf("site id is required")
 	}
-	upstreamName := strings.TrimSpace(params.UpstreamModelName)
-	if upstreamName == "" {
-		return store.SiteModel{}, fmt.Errorf("upstream_model_name is required")
+	if _, _, err := validateManualSiteModelParams(params); err != nil {
+		return store.SiteModel{}, err
 	}
-	if params.CanonicalModelID == uuid.Nil {
-		return store.SiteModel{}, fmt.Errorf("canonical_model_id is required")
+	var created store.SiteModel
+	err := s.db.WithinTx(ctx, func(tx store.Tx) error {
+		site, err := store.NewSiteRepository(tx).GetByID(ctx, params.SiteID)
+		if err != nil {
+			return err
+		}
+		model, err := createManualSiteModelInTx(ctx, tx, site, params, time.Now())
+		if err != nil {
+			return err
+		}
+		created = model
+		return catalog.ReconcileCanonicalCategories(ctx, tx, params.CanonicalModelID)
+	})
+	if err != nil {
+		return store.SiteModel{}, err
 	}
-	endpointTypes, err := normalizeManualEndpointTypes(params.SupportedEndpointTypes)
+	return created, nil
+}
+
+func (s *Service) CreateManualSiteModels(ctx context.Context, siteID uuid.UUID, items []CreateManualSiteModelParams) ([]store.SiteModel, error) {
+	if siteID == uuid.Nil {
+		return nil, fmt.Errorf("site id is required")
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("items is required")
+	}
+	if len(items) > maxManualSiteModelBatchSize {
+		return nil, fmt.Errorf("too many models in one batch (max %d)", maxManualSiteModelBatchSize)
+	}
+	for _, item := range items {
+		if _, _, err := validateManualSiteModelParams(item); err != nil {
+			return nil, err
+		}
+	}
+	created := make([]store.SiteModel, 0, len(items))
+	err := s.db.WithinTx(ctx, func(tx store.Tx) error {
+		site, err := store.NewSiteRepository(tx).GetByID(ctx, siteID)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		canonicalIDs := make([]uuid.UUID, 0, len(items))
+		seenCanonical := map[uuid.UUID]struct{}{}
+		for _, item := range items {
+			item.SiteID = siteID
+			model, err := createManualSiteModelInTx(ctx, tx, site, item, now)
+			if err != nil {
+				return err
+			}
+			created = append(created, model)
+			if item.CanonicalModelID != uuid.Nil {
+				if _, ok := seenCanonical[item.CanonicalModelID]; !ok {
+					seenCanonical[item.CanonicalModelID] = struct{}{}
+					canonicalIDs = append(canonicalIDs, item.CanonicalModelID)
+				}
+			}
+		}
+		for _, canonicalID := range canonicalIDs {
+			if err := catalog.ReconcileCanonicalCategories(ctx, tx, canonicalID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+func createManualSiteModelInTx(ctx context.Context, tx store.Tx, site store.Site, params CreateManualSiteModelParams, now time.Time) (store.SiteModel, error) {
+	upstreamName, endpointTypes, err := validateManualSiteModelParams(params)
 	if err != nil {
 		return store.SiteModel{}, err
 	}
@@ -53,70 +137,55 @@ func (s *Service) CreateManualSiteModel(ctx context.Context, params CreateManual
 		status = "active"
 	}
 
-	var created store.SiteModel
-	err = s.db.WithinTx(ctx, func(tx store.Tx) error {
-		siteRepo := store.NewSiteRepository(tx)
-		siteModelRepo := store.NewSiteModelRepository(tx)
-		canonicalRepo := store.NewCanonicalModelRepository(tx)
+	siteModelRepo := store.NewSiteModelRepository(tx)
+	canonicalRepo := store.NewCanonicalModelRepository(tx)
 
-		site, err := siteRepo.GetByID(ctx, params.SiteID)
-		if err != nil {
-			return err
-		}
+	canonical, err := canonicalRepo.GetByID(ctx, params.CanonicalModelID)
+	if err != nil {
+		return store.SiteModel{}, err
+	}
+	if canonical.Status != "active" {
+		return store.SiteModel{}, fmt.Errorf("canonical model must be active")
+	}
 
-		canonical, err := canonicalRepo.GetByID(ctx, params.CanonicalModelID)
-		if err != nil {
-			return err
-		}
-		if canonical.Status != "active" {
-			return fmt.Errorf("canonical model must be active")
-		}
+	if normalizeSiteType(site.SiteType) == "newapi" && len(uniqueUUIDs(params.SiteCredentialIDs)) == 0 {
+		return store.SiteModel{}, fmt.Errorf("site_credential_ids is required for newapi sites")
+	}
 
-		if normalizeSiteType(site.SiteType) == "newapi" && len(uniqueUUIDs(params.SiteCredentialIDs)) == 0 {
-			return fmt.Errorf("site_credential_ids is required for newapi sites")
-		}
+	displayName := strings.TrimSpace(canonical.DisplayName)
+	if displayName == "" {
+		displayName = upstreamName
+	}
 
-		displayName := strings.TrimSpace(canonical.DisplayName)
-		if displayName == "" {
-			displayName = upstreamName
-		}
-
-		capabilities := store.JSON(jsonBytes(manualSiteModelCapabilities(endpointTypes)))
-		model, err := siteModelRepo.Upsert(ctx, store.UpsertSiteModelParams{
-			SiteID:       site.ID,
-			UpstreamName: upstreamName,
-			DisplayName:  displayName,
-			Capabilities: capabilities,
-			Status:       status,
-		})
-		if err != nil {
-			return err
-		}
-
-		model, err = siteModelRepo.UpdateStatus(ctx, site.ID, model.ID, status)
-		if err != nil {
-			return err
-		}
-
-		now := time.Now()
-		model, err = siteModelRepo.UpdateCanonical(ctx, model.ID, canonical.ID, "manual", 100, now)
-		if err != nil {
-			return err
-		}
-
-		if normalizeSiteType(site.SiteType) == "newapi" {
-			if err := syncManualNewAPISiteAPIKeyModels(ctx, tx, site.ID, model, params.SiteCredentialIDs, now); err != nil {
-				return err
-			}
-		}
-
-		created = model
-		return catalog.ReconcileCanonicalCategories(ctx, tx, params.CanonicalModelID)
+	capabilities := store.JSON(jsonBytes(manualSiteModelCapabilities(endpointTypes)))
+	model, err := siteModelRepo.Upsert(ctx, store.UpsertSiteModelParams{
+		SiteID:       site.ID,
+		UpstreamName: upstreamName,
+		DisplayName:  displayName,
+		Capabilities: capabilities,
+		Status:       status,
 	})
 	if err != nil {
 		return store.SiteModel{}, err
 	}
-	return created, nil
+
+	model, err = siteModelRepo.UpdateStatus(ctx, site.ID, model.ID, status)
+	if err != nil {
+		return store.SiteModel{}, err
+	}
+
+	model, err = siteModelRepo.UpdateCanonical(ctx, model.ID, canonical.ID, "manual", 100, now)
+	if err != nil {
+		return store.SiteModel{}, err
+	}
+
+	if normalizeSiteType(site.SiteType) == "newapi" || (SupportsMultipleAPIKeys(site.SiteType) && len(uniqueUUIDs(params.SiteCredentialIDs)) > 0) {
+		if err := syncManualSiteAPIKeyModels(ctx, tx, site.ID, site.SiteType, model, params.SiteCredentialIDs, now); err != nil {
+			return store.SiteModel{}, err
+		}
+	}
+
+	return model, nil
 }
 
 func (s *Service) DeleteManualSiteModel(ctx context.Context, siteID uuid.UUID, modelID uuid.UUID) error {
@@ -196,9 +265,16 @@ func manualSiteModelCapabilities(endpointTypes []string) map[string]any {
 }
 
 func syncManualNewAPISiteAPIKeyModels(ctx context.Context, tx store.Tx, siteID uuid.UUID, model store.SiteModel, credentialIDs []uuid.UUID, now time.Time) error {
+	return syncManualSiteAPIKeyModels(ctx, tx, siteID, "newapi", model, credentialIDs, now)
+}
+
+func syncManualSiteAPIKeyModels(ctx context.Context, tx store.Tx, siteID uuid.UUID, siteType string, model store.SiteModel, credentialIDs []uuid.UUID, now time.Time) error {
 	credentialIDs = uniqueUUIDs(credentialIDs)
 	if len(credentialIDs) == 0 {
-		return fmt.Errorf("site_credential_ids is required for newapi sites")
+		if normalizeSiteType(siteType) == "newapi" {
+			return fmt.Errorf("site_credential_ids is required for newapi sites")
+		}
+		return nil
 	}
 
 	credentialRepo := store.NewSiteCredentialRepository(tx)

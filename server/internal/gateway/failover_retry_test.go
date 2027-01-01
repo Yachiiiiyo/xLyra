@@ -149,6 +149,48 @@ func TestRoundFailures(t *testing.T) {
 			}
 		}
 	}
+	var googleFailures roundFailures
+	googleCandidate := resolverCooldownCandidate("google_gemini")
+	googleFailures.add(googleCandidate, unhinted, false)
+	if !googleFailures.waitable || !googleFailures.onlyRateLimits() {
+		t.Fatalf("google unhinted 429 failures = %+v, want waitable and onlyRateLimits", googleFailures)
+	}
+	if got := googleFailures.replanDelay(0); got < 2*time.Second || got >= 3*time.Second {
+		t.Fatalf("google unhinted 429 replan delay = %s, want ~2s", got)
+	}
+}
+
+func TestGoogleGenericRateLimitReplansAndClearsCooldown(t *testing.T) {
+	t.Parallel()
+
+	google429 := `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Resource exhausted. Please try again later."}}`
+	googleOK := `{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":1,"totalTokenCount":6}}`
+	f := newAttemptFixture(t, attemptSite{
+		slug:      "a",
+		siteType:  "google_gemini",
+		models:    []string{"m-a"},
+		endpoints: `"google-gemini"`,
+		replies: []attemptReply{
+			failing(http.StatusTooManyRequests, google429),
+			{body: googleOK},
+		},
+	})
+	f.persist = true
+	recorder := f.chat(attemptChatBody)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s, trace = %v", recorder.Code, recorder.Body.String(), f.events())
+	}
+	assertWaits(t, f, 2*time.Second)
+	if got := callSites(f); !slices.Equal(got, []string{"a", "a"}) {
+		t.Fatalf("calls = %v, want [a a]", got)
+	}
+	assertCooldowns(t, f, "a google_rate_limited")
+	events := f.events()
+	recoveredIdx := slices.Index(events, "log a attempt=2 status=200 ok=true error=")
+	if recoveredIdx < 0 || !slices.Contains(events[recoveredIdx+1:], "clear a") {
+		t.Fatalf("expected google_rate_limited cooldown to be cleared after recovery, trace = %v", events)
+	}
 }
 
 func TestReplanWaitsBackOffAndRespectHints(t *testing.T) {

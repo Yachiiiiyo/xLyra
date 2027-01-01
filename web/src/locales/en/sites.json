@@ -124,6 +124,30 @@
       "baseUrl": "Base URL",
       "baseUrlPlaceholder": "https://api.example.com",
       "baseUrlBuiltinHint": "Leave blank to use the built-in official address: {{url}}",
+      "geminiPlatform": "Platform",
+      "geminiPlatforms": {
+        "ai_studio": "Google AI Studio",
+        "vertex_express": "Vertex AI Express Mode",
+        "vertex_ai": "Vertex AI (Google Cloud Project)"
+      },
+      "geminiPlatformDesc": {
+        "ai_studio": "Connect via the Gemini Developer API (generativelanguage.googleapis.com) using an API key.",
+        "vertex_express": "Connect via the Vertex AI global express endpoint (aiplatform.googleapis.com/v1/publishers/google) using an API key.",
+        "vertex_ai": "Connect via a project-scoped Vertex AI endpoint using an OAuth2 Bearer token or Service Account JSON."
+      },
+      "geminiApiVersion": "API Version",
+      "geminiApiVersionDefault": "Default ({{version}})",
+      "geminiApiVersionHint": "Leave on default to use the platform standard version; keep default when using a custom proxy path.",
+      "geminiProjectId": "Project ID",
+      "geminiProjectIdPlaceholder": "your-gcp-project-id",
+      "geminiProjectIdHint": "Used for projects/{project} in the Vertex AI URL. Optional if the Base URL already includes the project path or the credential is a Service Account JSON.",
+      "geminiLocation": "Location",
+      "geminiLocationHint": "Defaults to global; or specify a region such as us-central1 or europe-west4.",
+      "geminiEndpointPreview": "Effective generate endpoint",
+      "geminiVertexExpressHint": "Saving or refreshing automatically probes available Gemini models for this key using free :countTokens calls. Any remaining models can be batch-selected or added manually in the Models drawer.",
+      "geminiVertexCredential": "Vertex AI Credential (Service Account JSON or Access Token)",
+      "geminiVertexCredentialPlaceholder": "Paste a Service Account JSON key, or enter an OAuth2 Bearer access token",
+      "geminiVertexCredentialHint": "When a Service Account JSON is provided, OAuth2 access tokens are minted and cached automatically.",
       "baseUrlBuiltinDomesticHint": "Leave blank to use the built-in China region official address: {{url}}. For an international or other region, enter its Base URL; protocol paths are handled automatically.",
       "baseUrlOptionalHint": "Leave blank to use the built-in official address.",
       "apiKey": "Upstream API Key",
@@ -175,7 +199,17 @@
       "headerValuePlaceholder": "Header value",
       "quotaProbe": "Upstream software (balance probe)",
       "quotaProbeDesc": "Select the software actually running behind this site; the gateway periodically probes each credential's available balance via its API. Applies to API-key credential sites only.",
-      "quotaProbeNone": "Disabled"
+      "quotaProbeNone": "Disabled",
+      "throttlingSection": "Concurrency & pacing",
+      "throttlingSectionDesc": "Smooths continuous Agent traffic. Leave blank for no limit. For single-key Vertex Express, try concurrency 1, queue wait 30000 ms, interval 3000-6000 ms.",
+      "maxConcurrency": "Max site concurrency",
+      "maxConcurrencyHint": "Maximum concurrent upstream requests across the site.",
+      "maxCredentialConcurrency": "Max key concurrency",
+      "maxCredentialConcurrencyHint": "Maximum concurrent upstream requests per credential.",
+      "concurrencyWaitTimeoutMs": "Queue wait timeout (ms)",
+      "concurrencyWaitTimeoutMsHint": "Max time to wait in queue when saturated (1-120000).",
+      "minRequestIntervalMs": "Min request interval (ms)",
+      "minRequestIntervalMsHint": "Minimum spacing between requests on the same key/site (1-60000)."
     },
     "categories": {
       "official": "Official",
@@ -186,7 +220,7 @@
       "opencode_go": "Connect an OpenCode Go plan API key",
       "openai": "Connect with an OpenAI platform API key",
       "anthropic": "Connect with an Anthropic Messages API key",
-      "google_gemini": "Connect with a Google AI Studio API key",
+      "google_gemini": "Connect via Google AI Studio or Vertex AI",
       "deepseek": "Connect with a DeepSeek platform API key",
       "minimax": "Connect with a MiniMax platform API key",
       "xiaomi_mimo": "Connect with a Xiaomi MiMo API key",
@@ -213,7 +247,11 @@
       "userIdNumeric": "User ID must be numeric",
       "headerNameRequired": "Please enter a header name",
       "responsesToolRequired": "Select at least one disabled tool in compatibility mode",
-      "urlContainsV1": "No need to include /v1 — it will be added automatically"
+      "urlContainsV1": "No need to include /v1 — it will be added automatically",
+      "geminiProjectIdRequired": "Project ID is required for Vertex AI unless the Base URL includes projects/{project}/locations/{location}",
+      "positiveInteger": "Enter an integer >= 1",
+      "concurrencyWaitTimeoutRange": "Enter an integer between 1 and 120000",
+      "minRequestIntervalRange": "Enter an integer between 1 and 60000"
     },
     "actions": {
       "save": "Save Changes",
@@ -502,7 +540,18 @@
       "emptyOptions": "No options",
       "enabled": "Enable model",
       "cancel": "Cancel",
-      "submit": "Create"
+      "submit": "Create",
+      "modeSingle": "Single",
+      "modeBatch": "Batch select",
+      "batchSearchPlaceholder": "Search model key or display name...",
+      "batchFilterGoogleOnly": "Google candidates",
+      "batchFilterAll": "All active",
+      "batchSelectAll": "Select visible",
+      "batchClear": "Clear",
+      "batchAlreadyAdded": "Added",
+      "batchSelectedCount": "{{count}} selected",
+      "batchEmpty": "No selectable models",
+      "batchSubmit": "Add selected ({{count}})"
     },
     "keyDisabled": "Disabled",
     "collapseKey": "Collapse {{name}}",
@@ -524,6 +573,7 @@
       "updateFailed": "Model update failed",
       "createFailed": "Model creation failed",
       "createSuccess": "Model created",
+      "batchCreateSuccess": "Added {{count}} models",
       "deleteFailed": "Model deletion failed",
       "deleteSuccess": "Model deleted"
     }

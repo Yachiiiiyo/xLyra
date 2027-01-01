@@ -108,7 +108,7 @@ var siteTypeRegistry = []SiteTypeDescriptor{
 	{
 		SiteType:                     "google_gemini",
 		DisplayName:                  "Google Gemini",
-		Subtitle:                     "Google AI Studio API Key 接入",
+		Subtitle:                     "Google AI Studio / Vertex AI 接入",
 		CredentialKey:                "google_gemini",
 		APICredentialType:            "api_key",
 		CredentialCategory:           "api_key",

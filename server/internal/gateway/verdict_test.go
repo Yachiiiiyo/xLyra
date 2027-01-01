@@ -116,6 +116,58 @@ func TestRateLimitScope(t *testing.T) {
 	}
 }
 
+func TestGoogleGenericRateLimitUsesHalfOpenModelCooldown(t *testing.T) {
+	t.Parallel()
+
+	candidate := resolverCooldownCandidate("google_gemini")
+	generic := gatewayAttemptResult{
+		statusCode:         http.StatusTooManyRequests,
+		upstreamStatusCode: http.StatusTooManyRequests,
+		errorType:          "upstream_credential_limited",
+		credentialID:       uuid.New(),
+		upstreamFailure: upstream.Failure{
+			Class:      upstream.FailureLimited,
+			StatusCode: http.StatusTooManyRequests,
+			Message:    "Resource exhausted. Please try again later.",
+		},
+	}
+	verdict := failureVerdictFor(candidate, generic)
+	if verdict.Scope != verdictScopeSiteModel || !verdict.NextKey || !verdict.Transient || verdict.RetryInPlace || verdict.Breaker || !verdict.HasCooldown {
+		t.Fatalf("generic google 429 verdict = %+v", verdict)
+	}
+	if verdict.Cooldown.SiteCredentialID != nil || verdict.Cooldown.SiteModelID == nil {
+		t.Fatalf("generic google 429 cooldown must be model-scoped without credential id: %#v", verdict.Cooldown)
+	}
+	if verdict.Cooldown.Reason != store.CooldownReasonGoogleRateLimited || verdict.Cooldown.Duration != 15*time.Second {
+		t.Fatalf("generic google 429 cooldown = %#v, want reason=%s duration=15s", verdict.Cooldown, store.CooldownReasonGoogleRateLimited)
+	}
+	if escalatableModelCooldown(verdict.Cooldown, generic) {
+		t.Fatal("google_rate_limited cooldown must be excluded from escalation")
+	}
+
+	handler := newSoftMappingHandler(t, &softMappingHarness{})
+	modelID := candidate.Model.SiteModelID
+	widened := handler.widenRateLimitCooldown(context.Background(), routeengine.CooldownInput{
+		SiteID:      candidate.Site.ID,
+		SiteModelID: &modelID,
+		Reason:      store.CooldownReasonGoogleRateLimited,
+	})
+	if widened.SiteModelID == nil || widened.SiteCredentialID != nil {
+		t.Fatalf("google_rate_limited cooldown must never widen to credential: %#v", widened)
+	}
+
+	accountQuota := generic
+	accountQuota.upstreamFailure = upstream.Failure{
+		Class:      upstream.FailureLimited,
+		StatusCode: http.StatusTooManyRequests,
+		Message:    "You exceeded your current quota, please check your plan and billing details.",
+	}
+	accountVerdict := failureVerdictFor(candidate, accountQuota)
+	if accountVerdict.Scope != verdictScopeCredential || accountVerdict.Cooldown.SiteCredentialID == nil || accountVerdict.Cooldown.SiteModelID != nil {
+		t.Fatalf("google account quota verdict = %+v, want credential-wide cooldown", accountVerdict)
+	}
+}
+
 func TestWidenRateLimitCooldown(t *testing.T) {
 	t.Parallel()
 

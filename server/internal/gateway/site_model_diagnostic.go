@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"xlyra/server/internal/adapter"
 	routeengine "xlyra/server/internal/router"
 	sitepkg "xlyra/server/internal/site"
 	"xlyra/server/internal/store"
@@ -391,6 +392,19 @@ func (h Handler) forwardSiteModelTestRequest(
 		result.requestLogID = h.recordAttempt(ctx, requestID, uuid.Nil, canonicalModelID, candidate, result, nil)
 		return result
 	}
+	var googleEndpointCfg adapter.GoogleEndpointConfig
+	if isGoogleSite(candidate.Site.SiteType) {
+		var prepErr error
+		upstreamKey, googleEndpointCfg, prepErr = prepareGoogleUpstream(ctx, upstreamClient, siteConfig, protocol, upstreamKey)
+		if prepErr != nil {
+			result.statusCode = http.StatusBadGateway
+			result.errorType = "google_oauth_token_failed"
+			result.errorMessage = prepErr.Error()
+			result.latencyMS = time.Since(startedAt).Milliseconds()
+			result.requestLogID = h.recordAttempt(ctx, requestID, uuid.Nil, canonicalModelID, candidate, result, nil)
+			return result
+		}
+	}
 	claudeCodeSessionID := applyGatewayClientImpersonationPayloadForAccount(payload, siteConfig, protocol, request, candidate, accountID)
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -427,7 +441,7 @@ func (h Handler) forwardSiteModelTestRequest(
 		applyCodexGatewayHeaders(req, accountID, upstreamStream)
 	}
 	if isGoogleSite(candidate.Site.SiteType) {
-		applyGoogleGatewayHeaders(req, upstreamKey)
+		applyGoogleGatewayHeadersForConfig(req, upstreamKey, googleEndpointCfg)
 	}
 	if headerAdapter, ok := protocol.(gatewayProtocolHeaderAdapter); ok {
 		headerAdapter.ApplyUpstreamHeaders(req, upstreamKey, accountID, upstreamStream)

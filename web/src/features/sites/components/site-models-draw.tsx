@@ -7,14 +7,17 @@ import { BrandMark } from '@/components/common/brand-mark'
 import { copyToClipboard } from '@/components/common/copy-to-clipboard'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { MultiSelect, type MultiSelectOption } from '@/components/ui/multi-select'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from '@/lib/toast'
 import {
   createManualSiteModel,
+  createManualSiteModelsBatch,
   deleteSiteModel,
   listCanonicalModels,
   listSiteAPIKeys,
@@ -30,6 +33,7 @@ import {
 } from '@/features/sites/api/sites'
 import { replaceAPIKey } from '@/features/sites/lib/site-cache'
 import { modelNameIconInfo, siteModelIconInfo } from '@/features/sites/lib/model-icon'
+import { isGoogleVertexCandidateModel } from '@/features/sites/lib/gemini-endpoint'
 import { buildDisplayModelItems } from '@/features/sites/lib/site-model-items'
 import { formatEndpointTypeLabel } from '@/features/models/lib/model-helpers'
 import {
@@ -62,8 +66,12 @@ export function SiteModelsDraw({
   const isMobile = useMobileLayout()
   const open = Boolean(site)
   const [addOpen, setAddOpen] = useState(false)
+  const [addMode, setAddMode] = useState<'single' | 'batch'>('single')
   const [upstreamModelName, setUpstreamModelName] = useState('')
   const [canonicalModelId, setCanonicalModelId] = useState('')
+  const [batchSearch, setBatchSearch] = useState('')
+  const [batchGoogleOnly, setBatchGoogleOnly] = useState(true)
+  const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([])
   const [endpointTypes, setEndpointTypes] = useState<string[]>([])
   const [siteCredentialIds, setSiteCredentialIds] = useState<string[]>([])
   const [enabled, setEnabled] = useState(true)
@@ -220,6 +228,35 @@ export function SiteModelsDraw({
     },
     onError: (error) => toast.error(t('models.toast.createFailed'), { description: error.message }),
   })
+  const batchCreateMutation = useMutation({
+    mutationFn: () => {
+      if (!site) throw new Error('site required')
+      const payloadItems = selectedBatchModels.map((model) => ({
+        upstreamModelName: model.model_key,
+        canonicalModelId: model.id,
+        supportedEndpointTypes:
+          isGoogleGeminiSite && model.category === 'image' && !endpointTypes.includes('openai-image')
+            ? [...endpointTypes, 'openai-image']
+            : endpointTypes,
+        siteCredentialIds,
+        enabled,
+      }))
+      return createManualSiteModelsBatch(site.id, payloadItems)
+    },
+    onSuccess: async (result) => {
+      if (!site) return
+      queryClient.setQueryData(sitesQueryKeys.models(site.id), (current: { items?: SiteModel[] } | undefined) => ({
+        items: result.items.reduce((acc, model) => upsertModel(acc, model), current?.items ?? []),
+      }))
+      await queryClient.invalidateQueries({ queryKey: apiKeysQueryKey })
+      resetAddForm()
+      setAddOpen(false)
+      setManualManage(false)
+      onModelsChanged?.()
+      toast.success(t('models.toast.batchCreateSuccess', { count: result.items.length }))
+    },
+    onError: (error) => toast.error(t('models.toast.createFailed'), { description: error.message }),
+  })
   const deleteMutation = useMutation({
     mutationFn: ({ modelId }: { modelId: string }) => {
       if (!site) throw new Error('site required')
@@ -269,6 +306,31 @@ export function SiteModelsDraw({
     () => (canonicalModelsQuery.data?.items ?? []).filter((model) => model.status === 'active'),
     [canonicalModelsQuery.data?.items],
   )
+  const isGoogleGeminiSite = site?.site_type === 'google_gemini'
+  const isVertexSite =
+    isGoogleGeminiSite &&
+    (site?.gateway_config?.gemini_platform === 'vertex_express' ||
+      site?.gateway_config?.gemini_platform === 'vertex_ai')
+  const existingUpstreamNames = new Set(items.map((item) => item.upstream_model_name.trim().toLowerCase()))
+  const batchQuery = batchSearch.trim().toLowerCase()
+  const batchFilteredModels = activeCanonicalModels.filter((model) => {
+    if (isGoogleGeminiSite && batchGoogleOnly) {
+      if (model.provider.toLowerCase() !== 'google') return false
+      if (!isGoogleVertexCandidateModel(model.model_key, model.category)) return false
+    }
+    if (!batchQuery) return true
+    return (
+      model.model_key.toLowerCase().includes(batchQuery) ||
+      model.display_name.toLowerCase().includes(batchQuery)
+    )
+  })
+  const selectableBatchIds = batchFilteredModels
+    .filter((model) => !existingUpstreamNames.has(model.model_key.trim().toLowerCase()))
+    .map((model) => model.id)
+  const selectedBatchSet = new Set(selectedBatchIds)
+  const selectedBatchModels = activeCanonicalModels.filter(
+    (model) => selectedBatchSet.has(model.id) && !existingUpstreamNames.has(model.model_key.trim().toLowerCase()),
+  )
   const sortedAPIKeys = useMemo(
     () => [...liveAPIKeys].sort((left, right) => {
       const priority = (right.routing_priority ?? 1) - (left.routing_priority ?? 1)
@@ -293,6 +355,12 @@ export function SiteModelsDraw({
     endpointTypes.length &&
     (!showCredentialPicker || siteCredentialIds.length),
   )
+  const canBatchCreate = Boolean(
+    selectedBatchModels.length &&
+    endpointTypes.length &&
+    (!showCredentialPicker || siteCredentialIds.length),
+  )
+  const addPending = createMutation.isPending || batchCreateMutation.isPending
   const canonicalMap = useMemo(
     () => new Map((canonicalModelsQuery.data?.items ?? []).map((model) => [model.id, model])),
     [canonicalModelsQuery.data?.items],
@@ -337,18 +405,47 @@ export function SiteModelsDraw({
   const panelTitle = title ?? t('models.title')
 
   function resetAddForm() {
+    setAddMode('single')
     setUpstreamModelName('')
     setCanonicalModelId('')
+    setBatchSearch('')
+    setBatchGoogleOnly(true)
+    setSelectedBatchIds([])
     setEndpointTypes(defaultManualEndpointTypes(site))
     setSiteCredentialIds(showCredentialPicker ? sortedAPIKeys.filter((apiKey) => apiKey.enabled).map((apiKey) => apiKey.id) : [])
     setEnabled(true)
   }
 
   function openAddForm() {
+    setAddMode(isVertexSite ? 'batch' : 'single')
+    setBatchGoogleOnly(isGoogleGeminiSite)
+    setBatchSearch('')
+    setSelectedBatchIds([])
     setEndpointTypes(defaultManualEndpointTypes(site))
     setSiteCredentialIds(showCredentialPicker ? sortedAPIKeys.filter((apiKey) => apiKey.enabled).map((apiKey) => apiKey.id) : [])
     setEnabled(true)
     setAddOpen(true)
+  }
+
+  function toggleBatchModel(modelId: string, checked: boolean) {
+    setSelectedBatchIds((current) => {
+      if (checked) {
+        return current.includes(modelId) ? current : [...current, modelId]
+      }
+      return current.filter((id) => id !== modelId)
+    })
+  }
+
+  function selectAllVisibleBatchModels() {
+    setSelectedBatchIds((current) => {
+      const merged = new Set(current)
+      for (const id of selectableBatchIds) merged.add(id)
+      return Array.from(merged)
+    })
+  }
+
+  function clearBatchSelection() {
+    setSelectedBatchIds([])
   }
 
   function handleShellOpenChange(nextOpen: boolean) {
@@ -369,7 +466,7 @@ export function SiteModelsDraw({
   }
 
   function closeNested() {
-    if (addOpen && !createMutation.isPending) {
+    if (addOpen && !addPending) {
       setAddOpen(false)
       resetAddForm()
       return
@@ -398,7 +495,7 @@ export function SiteModelsDraw({
     <>
       <Dialog open={addOpen} onOpenChange={(nextOpen) => {
         setAddOpen(nextOpen)
-        if (!nextOpen && !createMutation.isPending) resetAddForm()
+        if (!nextOpen && !addPending) resetAddForm()
       }}>
         <DialogContent
           overlayClassName="z-[60]"
@@ -410,33 +507,132 @@ export function SiteModelsDraw({
             <DialogTitle>{t('models.add.action')}</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-5 px-6 py-6">
-            <div className="space-y-2.5">
-              <span className="block text-body font-medium text-label">{t('models.add.upstreamName')}</span>
-              <Input
-                value={upstreamModelName}
-                onChange={(event) => setUpstreamModelName(event.target.value)}
-                placeholder={t('models.add.upstreamPlaceholder')}
-              />
-            </div>
-            <div className="space-y-2.5">
-              <span className="block text-body font-medium text-label">{t('models.add.canonicalModel')}</span>
-              <Select value={canonicalModelId} onValueChange={setCanonicalModelId}>
-                <SelectTrigger>
-                  <SelectValue placeholder={t('models.add.canonicalPlaceholder')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {activeCanonicalModels.map((model) => (
-                    <SelectItem
-                      key={model.id}
-                      value={model.id}
-                      textValue={`${model.model_key} ${model.provider}`}
+            <Tabs value={addMode} onValueChange={(value) => setAddMode(value === 'batch' ? 'batch' : 'single')}>
+              <TabsList>
+                <TabsTrigger value="single">{t('models.add.modeSingle')}</TabsTrigger>
+                <TabsTrigger value="batch">{t('models.add.modeBatch')}</TabsTrigger>
+              </TabsList>
+              <TabsContent value="single" className="space-y-5">
+                <div className="space-y-2.5">
+                  <span className="block text-body font-medium text-label">{t('models.add.upstreamName')}</span>
+                  <Input
+                    value={upstreamModelName}
+                    onChange={(event) => setUpstreamModelName(event.target.value)}
+                    placeholder={t('models.add.upstreamPlaceholder')}
+                  />
+                </div>
+                <div className="space-y-2.5">
+                  <span className="block text-body font-medium text-label">{t('models.add.canonicalModel')}</span>
+                  <Select value={canonicalModelId} onValueChange={setCanonicalModelId}>
+                    <SelectTrigger>
+                      <SelectValue placeholder={t('models.add.canonicalPlaceholder')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {activeCanonicalModels.map((model) => (
+                        <SelectItem
+                          key={model.id}
+                          value={model.id}
+                          textValue={`${model.model_key} ${model.provider}`}
+                        >
+                          <span className="truncate">{model.model_key}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </TabsContent>
+              <TabsContent value="batch" className="space-y-3">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-label-3" />
+                  <Input
+                    value={batchSearch}
+                    onChange={(event) => setBatchSearch(event.target.value)}
+                    placeholder={t('models.add.batchSearchPlaceholder')}
+                    className="pl-9"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isGoogleGeminiSite ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={batchGoogleOnly ? 'default' : 'secondary'}
+                        onClick={() => setBatchGoogleOnly((value) => !value)}
+                      >
+                        {batchGoogleOnly ? t('models.add.batchFilterGoogleOnly') : t('models.add.batchFilterAll')}
+                      </Button>
+                    ) : null}
+                    <span className="text-footnote text-label-2">
+                      {t('models.add.batchSelectedCount', { count: selectedBatchModels.length })}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={!selectableBatchIds.length}
+                      onClick={selectAllVisibleBatchModels}
                     >
-                      <span className="truncate">{model.model_key}</span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+                      {t('models.add.batchSelectAll')}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={!selectedBatchIds.length}
+                      onClick={clearBatchSelection}
+                    >
+                      {t('models.add.batchClear')}
+                    </Button>
+                  </div>
+                </div>
+                <div className="max-h-64 divide-y divide-separator overflow-y-auto rounded-inner border border-separator bg-fill-3">
+                  {batchFilteredModels.length ? (
+                    batchFilteredModels.map((model) => {
+                      const alreadyAdded = existingUpstreamNames.has(model.model_key.trim().toLowerCase())
+                      const checked = !alreadyAdded && selectedBatchIds.includes(model.id)
+                      return (
+                        <div
+                          key={model.id}
+                          className={cn(
+                            'flex items-center justify-between gap-3 px-3 py-2.5',
+                            !alreadyAdded && 'cursor-pointer hover:bg-fill-4',
+                            alreadyAdded && 'opacity-55',
+                          )}
+                          onClick={() => {
+                            if (!alreadyAdded) toggleBatchModel(model.id, !checked)
+                          }}
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span onClick={(event) => event.stopPropagation()}>
+                              <Checkbox
+                                checked={checked}
+                                disabled={alreadyAdded}
+                                ariaLabel={model.model_key}
+                                onCheckedChange={(nextChecked) => toggleBatchModel(model.id, nextChecked)}
+                              />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate font-mono text-xs text-label">{model.model_key}</p>
+                              {model.display_name && model.display_name !== model.model_key ? (
+                                <p className="truncate text-footnote text-label-2">{model.display_name}</p>
+                              ) : null}
+                            </div>
+                          </div>
+                          {alreadyAdded ? (
+                            <Badge variant="outline">{t('models.add.batchAlreadyAdded')}</Badge>
+                          ) : null}
+                        </div>
+                      )
+                    })
+                  ) : (
+                    <p className="py-8 text-center text-body text-label-2">{t('models.add.batchEmpty')}</p>
+                  )}
+                </div>
+              </TabsContent>
+            </Tabs>
             <div className="space-y-2.5">
               <span className="block text-body font-medium text-label">{t('models.add.endpointTypes')}</span>
               <MultiSelect
@@ -469,14 +665,23 @@ export function SiteModelsDraw({
           <DialogFooter
             className="gap-4 px-6 py-5"
             cancel={(
-              <Button type="button" variant="secondary" onClick={() => { resetAddForm(); setAddOpen(false) }}>
+              <Button type="button" variant="secondary" disabled={addPending} onClick={() => { resetAddForm(); setAddOpen(false) }}>
                 {t('models.add.cancel')}
               </Button>
             )}
-            confirm={(
+            confirm={addMode === 'batch' ? (
               <Button
                 type="button"
-                disabled={!canCreate || createMutation.isPending}
+                disabled={!canBatchCreate || addPending}
+                onClick={() => batchCreateMutation.mutate()}
+              >
+                {batchCreateMutation.isPending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : null}
+                {t('models.add.batchSubmit', { count: selectedBatchModels.length })}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                disabled={!canCreate || addPending}
                 onClick={() => createMutation.mutate()}
               >
                 {createMutation.isPending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : null}
@@ -827,6 +1032,7 @@ function defaultManualEndpointTypes(site: Site | null) {
     case 'claude_code':
       return ['anthropic-messages']
     case 'google':
+    case 'google_gemini':
       return ['google-gemini']
     case 'codex':
       return ['openai-response']
